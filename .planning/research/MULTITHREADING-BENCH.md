@@ -46,12 +46,12 @@ execution is cheaper than that should never be dispatched.
 
 ## Pool end-to-end (`sort.asc`, submit → result)
 
-| Size | 1 thread | 8 threads | Sequential  |
-| ---- | -------- | --------- | ----------- |
-| 1k   | 71.4 µs  | 66.0 µs   | 11.7 µs     |
-| 10k  | 285 µs   | 542 µs    | —           |
-| 100k | 3.53 ms  | 4.71 ms   | 2.70 ms     |
-| 1M   | 38.0 ms  | 26.2 ms   | 32.4 ms     |
+| Size | 1 thread | 8 threads | Sequential |
+| ---- | -------- | --------- | ---------- |
+| 1k   | 71.4 µs  | 66.0 µs   | 11.7 µs    |
+| 10k  | 285 µs   | 542 µs    | —          |
+| 100k | 3.53 ms  | 4.71 ms   | 2.70 ms    |
+| 1M   | 38.0 ms  | 26.2 ms   | 32.4 ms    |
 
 ## Crossover findings (the honest version)
 
@@ -71,7 +71,7 @@ execution is cheaper than that should never be dispatched.
   pool, 8 threads (26.2 ms) beat 1 thread (38.0 ms) by 1.45× and
   beat sequential (32.4 ms) — but only at 1M; at 100k and below,
   dispatch and coordination overheads make the pool the wrong
-  choice, and at 10k an 8-thread pool is ~2× *slower* than 1 thread.
+  choice, and at 10k an 8-thread pool is ~2× _slower_ than 1 thread.
 - **Thread scaling is not monotonic for light kernels.** More
   threads only help when per-element work is heavy enough to
   amortise coordination. This is a property of the workloads, not a

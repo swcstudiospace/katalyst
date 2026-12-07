@@ -16,8 +16,8 @@
   },
   "private": true,
   "scripts": {
-    "build": "napi build --platform --release --manifest-path crates/native/Cargo.toml --output-dir .",
-    "build:debug": "napi build --platform --manifest-path crates/native/Cargo.toml --output-dir .",
+    "build": "PATH=\"$HOME/.cargo/bin:$PATH\" napi build --platform --release --manifest-path crates/native/Cargo.toml --output-dir .",
+    "build:debug": "PATH=\"$HOME/.cargo/bin:$PATH\" napi build --platform --manifest-path crates/native/Cargo.toml --output-dir .",
     "lint": "biome check .",
     "test": "node --test test/*.test.js"
   },
