@@ -3,6 +3,7 @@ import { createRootRoute, createRoute, createRouter, Link, Outlet } from '@tanst
 import { TanStackRouterDevtools } from '@tanstack/react-router-devtools'
 import AboutPage from './pages/AboutPage'
 import HomePage from './pages/HomePage'
+import MultithreadingPage from './pages/MultithreadingPage'
 import ShowcasePage from './pages/ShowcasePage'
 
 function RootLayout() {
@@ -17,6 +18,9 @@ function RootLayout() {
         </Link>
         <Link to="/about" activeProps={{ className: 'nav-active' }}>
           About
+        </Link>
+        <Link to="/multithreading" activeProps={{ className: 'nav-active' }}>
+          Multithreading
         </Link>
       </nav>
       <Outlet />
@@ -45,7 +49,18 @@ const aboutRoute = createRoute({
   component: AboutPage,
 })
 
-const routeTree = rootRoute.addChildren([indexRoute, showcaseRoute, aboutRoute])
+const multithreadingRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/multithreading',
+  component: MultithreadingPage,
+})
+
+const routeTree = rootRoute.addChildren([
+  indexRoute,
+  showcaseRoute,
+  aboutRoute,
+  multithreadingRoute,
+])
 
 export const router = createRouter({ routeTree })
 

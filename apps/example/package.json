@@ -38,7 +38,7 @@
     "@tanstack/react-virtual": "3.14.32",
     "@tanstack/table-core": "9.3.1",
     "geist": "1.9.2",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0"
+    "react": "18.2.0",
+    "react-dom": "18.2.0"
   }
 }
