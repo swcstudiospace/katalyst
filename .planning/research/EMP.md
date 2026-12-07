@@ -52,7 +52,7 @@ Minimal config:
 ```ts
 import { defineConfig } from '@empjs/cli'
 import pluginReact from '@empjs/plugin-react'
-export default defineConfig(store => ({ plugins: [pluginReact()] }))
+export default defineConfig((store) => ({ plugins: [pluginReact()] }))
 ```
 
 ## Implications

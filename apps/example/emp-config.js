@@ -1,7 +1,7 @@
-import {defineConfig} from '@empjs/cli'
+import { defineConfig } from '@empjs/cli'
 import ReactPlugin from '@empjs/plugin-react'
-import {pluginRspackEmpShare} from '@empjs/share'
-export default defineConfig(store => {
+import { pluginRspackEmpShare } from '@empjs/share'
+export default defineConfig((store) => {
   return {
     plugins: [
       ReactPlugin(),
