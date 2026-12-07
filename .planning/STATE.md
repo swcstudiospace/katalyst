@@ -146,7 +146,52 @@ lint/format; merges via PR with all CI green; Greptile review skipped.
     exposed it reading a dependency's dist mid-rebuild), and the
     multithreading build script puts `~/.cargo/bin` on PATH so
     `turbo build` works from any shell.
-- Phases 5-7: not started.
+- Phase 5 (Multithreading TS surface + useKatalyst hooks,
+  SPE-46115): **COMPLETE** on branch `phase-5-ts-surface`
+  (from `phase-4-rust-core` tip `cdcf4e7`). Per-plan evidence:
+  `.planning/phases/05-ts-surface/SUMMARY.md`. Final verification
+  on the branch tip: `cargo test --workspace` exit 0 (28 tests),
+  clippy `-D warnings` exit 0, fmt exit 0, `turbo build lint
+  typecheck test --force` 27/27 exit 0 (rstest: multithreading
+  74, react hooks 9, example 6 incl. demo), `biome check` exit 0,
+  Vite package presence 0, example `deno task build` exit 0,
+  browser bundle free of native references. Not merged — PR route
+  still waits on the GitHub-home decision.
+  - SPE-46116 (Isomorphic interface + routing): DONE. One `Pool`
+    contract, kernel registry mirror, typed error taxonomy,
+    export conditions (node/browser/default + ./worker-entry).
+    Routing cites MULTITHREADING-BENCH.md: sort pools at >= 1M
+    elements (crossover band 100k-1M); light kernels have no pool
+    crossover <= 1M, so they pool only above 1M with explicit
+    `preferPool`.
+  - SPE-46117 (Native + fallback backends): DONE. NativePool over
+    the napi pool (typed QueueFull, no silent retry; AbortSignal =
+    reject + discard mid-flight — no cancel handle in the
+    binding). FallbackPool: pure-TS kernels at exact Rust
+    semantics (BigInt i32 reduces, total-order f64 sort). Package
+    is `"type": "module"`; napi loader is `index.cjs`, smoke
+    suite `test/pool.test.cjs` 15/15.
+  - SPE-46118 (Browser backend): DONE. `crates/wasm`
+    (wasm-bindgen =0.2.125 pinned pair, cargo + CLI build;
+    artifact 605,541 bytes, git-ignored). Rayon on wasm32 needs
+    the single-thread global pool install (root fix). Worker
+    pool core + protocol: bounded queue, transferables by
+    default, SAB only opt-in + crossOriginIsolated. Verified at
+    kernel-layer + protocol depth in Node — no real-browser
+    proof exists in this environment (stated in the SUMMARY).
+  - SPE-46119 (Hooks): DONE. `useKatalyst` + `useKatalystQuery`
+    in `@swcstudio/react` `./multithreading` subpath over a
+    refcounted singleton pool. Repo pins React 18.2.0 (brief said
+    19): hooks use the 18/19-common Suspense contract, no
+    React-19-only APIs — recorded in DECISIONS.md.
+  - SPE-46120 (Contract tests + demo): DONE. One suite, 38 tests
+    x 4 backend configurations (native, fallback, WASM layer,
+    WASM protocol). Demo page at `apps/example/multithreading`.
+    Two latent defects fixed at the root en route: apps/example
+    pinned to React 18.2.0 (workspace had drifted to two React
+    instances) and `@swcstudio/react` now builds with
+    pluginReact (dist was not self-contained).
+- Phases 6-7: not started.
 
 ## Open items
 
