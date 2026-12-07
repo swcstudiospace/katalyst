@@ -20,6 +20,8 @@ export default defineConfig({
     entry: {
       index: './src/index.ts',
       node: './src/node.ts',
+      browser: './src/browser.ts',
+      'worker-entry': './src/browser/worker-entry.ts',
     },
   },
 })

@@ -1,0 +1,18 @@
+[package]
+name = "katalyst-wasm"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "wasm-bindgen bindings for the Katalyst kernel crate: the same Rust kernels, bound for browser Web Workers."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+katalyst-kernels = { path = "../kernels" }
+rayon.workspace = true
+# Pinned to the wasm-bindgen CLI on the build box (0.2.125): the CLI
+# refuses artifacts produced by a different crate version.
+wasm-bindgen = "=0.2.125"
+js-sys = "0.3"
