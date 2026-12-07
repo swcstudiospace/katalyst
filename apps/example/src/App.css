@@ -1,8 +1,13 @@
 body {
   margin: 0;
   color: #fff;
-  font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
+  font-family: "Geist Sans", Inter, Avenir, Helvetica, Arial, sans-serif;
   background-image: linear-gradient(to bottom, #020917, #101725);
+}
+
+code,
+.mono {
+  font-family: "Geist Mono", ui-monospace, monospace;
 }
 
 .content {
@@ -11,7 +16,9 @@ body {
   line-height: 1.1;
   text-align: center;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
+  padding: 2rem 1rem 4rem;
+  box-sizing: border-box;
 }
 
 .content h1 {
@@ -23,4 +30,111 @@ body {
   font-size: 1.2rem;
   font-weight: 400;
   opacity: 0.5;
+}
+
+.nav {
+  display: flex;
+  gap: 1.5rem;
+  justify-content: center;
+  margin-bottom: 2rem;
+}
+
+.nav a {
+  color: #fff;
+  font-size: 1.1rem;
+  opacity: 0.6;
+  text-decoration: none;
+}
+
+.nav a.nav-active {
+  opacity: 1;
+  text-decoration: underline;
+}
+
+.project-list {
+  list-style: none;
+  margin: 1rem auto;
+  max-width: 42rem;
+  padding: 0;
+  text-align: left;
+}
+
+.project-list li {
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 0.5rem;
+  margin-bottom: 0.75rem;
+  padding: 1rem;
+}
+
+.badge {
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 999px;
+  font-size: 0.8rem;
+  padding: 0.1rem 0.6rem;
+}
+
+.showcase {
+  margin: 0 auto;
+  max-width: 60rem;
+  text-align: left;
+  width: 100%;
+}
+
+.showcase section {
+  margin-bottom: 3rem;
+}
+
+.showcase table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.showcase th,
+.showcase td {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+  padding: 0.4rem 0.6rem;
+  text-align: left;
+}
+
+.showcase th button {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+  padding: 0;
+}
+
+.showcase form {
+  display: grid;
+  gap: 0.75rem;
+  max-width: 24rem;
+}
+
+.showcase input {
+  font: inherit;
+  padding: 0.4rem 0.6rem;
+}
+
+.field-error {
+  color: #ff9c9c;
+  font-size: 0.9rem;
+}
+
+.virtual-scroll {
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 0.5rem;
+  overflow-y: auto;
+  position: relative;
+}
+
+.virtual-row {
+  align-items: center;
+  display: flex;
+  left: 0;
+  padding: 0 0.6rem;
+  position: absolute;
+  top: 0;
+  width: 100%;
 }
