@@ -1,0 +1,30 @@
+{
+  "dependencies": {
+    "@tanstack/react-router": "1.171.0",
+    "@tanstack/react-start": "1.170.1",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "srvx": "1.0.8"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@rsbuild/core": "2.3.8",
+    "@rsbuild/plugin-react": "2.1.1",
+    "@rstest/core": "0.12.6",
+    "@types/react": "^18.2.30",
+    "@types/react-dom": "^18.2.14",
+    "typescript": "^5.3.0"
+  },
+  "name": "@swcstudio/start-rsbuild",
+  "private": true,
+  "scripts": {
+    "build": "rsbuild build",
+    "dev": "rsbuild dev",
+    "lint": "biome check .",
+    "test": "rstest run",
+    "typecheck": "tsc --noEmit",
+    "start": "node server.mjs"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}
