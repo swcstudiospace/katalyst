@@ -25,8 +25,13 @@ lint/format; merges via PR with all CI green; Greptile review skipped.
 
 ## Current position
 
-- Phase 1: not started. Repo initialised at program setup (initial commit
-  contains `.planning/`, README, .gitignore only — no code yet).
+- Phase 1: IN PROGRESS on branch `phase-1-foundation` (Linear SPE-46092).
+  - SPE-46093 (EMP base import): DONE. EMP React+TS template scaffolded via
+    `npm create emp@latest` (create-emp 0.0.9, PTY run, Ove-approved) and
+    imported as `apps/example` (`@swcstudio/example`). Template junk dropped
+    (template README/.gitignore); template typo `boostrap.tsx` renamed to
+    `bootstrap.tsx` (async MF bootstrap boundary kept).
+  - SPE-46094/46095/46096/46097: pending (waves 2-4).
 - Phases 2-7: not started.
 
 ## Open items
@@ -35,3 +40,21 @@ lint/format; merges via PR with all CI green; Greptile review skipped.
   archived repo. The new repo is local-only until Ove decides the GitHub
   home (rename/archive-old vs new name vs org). Blocks: first push, PR
   flow and CI on GitHub — not local Phase 1 work.
+
+## Pinned versions (Phase 1, Wave 1 — 2026-12-08)
+
+- `@empjs/cli` **4.0.1**, `@empjs/plugin-react` **4.0.1**, `@empjs/share`
+  **4.0.1** (exact pins in `apps/example/package.json`, locked in lockfile).
+  EMP published a unified v4 line after the research pass (research had
+  recorded the split: cli 3.12.3 / share 4.0.1). Mixing cli 3.12.x
+  (Rspack 1.7) with share 4 (MF2 on Rspack 2) would clash, so the whole
+  EMP line is pinned at 4.0.1 — this is the locked "@empjs/share v4 /
+  Module Federation 2" line: resolved `@module-federation/*` 2.9.7,
+  `@rspack/core` 2.2.1.
+- Node baseline verified BEFORE the Deno spike: `pnpm install` exit 0,
+  `emp build` exit 0 (EMP 4.0.1, dist + mf-manifest.json emitted),
+  `tsc --noEmit` exit 0, `grep -c vite pnpm-lock.yaml` = 0.
+- Toolchain on the VPS: Node v24.18.0, npm 11.16.0, pnpm 11.8.0,
+  Deno 2.9.6 (`/root/.deno/bin/deno`). pnpm 11 note: build-script approval
+  lives in `pnpm-workspace.yaml` as an `allowBuilds` map (the pnpm-10
+  `onlyBuiltDependencies` field is ignored).
