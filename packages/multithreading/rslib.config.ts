@@ -19,6 +19,7 @@ export default defineConfig({
   source: {
     entry: {
       index: './src/index.ts',
+      node: './src/node.ts',
     },
   },
 })

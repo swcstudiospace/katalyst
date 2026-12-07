@@ -1,10 +1,10 @@
 // Node smoke tests for the @swcstudio/multithreading napi bindings
-// (SPE-46112). Run with `node --test test/` after `pnpm run build`.
+// (SPE-46112). Run with `node --test test/*.test.cjs` after `pnpm run build`.
 
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 
-const { KatalystPool } = require('../index.js')
+const { KatalystPool } = require('../index.cjs')
 
 test('pool constructs and stats reflect the configuration', () => {
   const pool = new KatalystPool({ threads: 2, queueCapacity: 8 })

@@ -34,11 +34,11 @@
   "private": true,
   "scripts": {
     "build": "pnpm run build:native && pnpm run build:ts",
-    "build:debug": "PATH=\"$HOME/.cargo/bin:$PATH\" napi build --platform --manifest-path crates/native/Cargo.toml --output-dir .",
-    "build:native": "PATH=\"$HOME/.cargo/bin:$PATH\" napi build --platform --release --manifest-path crates/native/Cargo.toml --output-dir .",
+    "build:debug": "PATH=\"$HOME/.cargo/bin:$PATH\" napi build --platform --manifest-path crates/native/Cargo.toml --output-dir . --js index.cjs",
+    "build:native": "PATH=\"$HOME/.cargo/bin:$PATH\" napi build --platform --release --manifest-path crates/native/Cargo.toml --output-dir . --js index.cjs",
     "build:ts": "rslib build",
     "lint": "biome check .",
-    "test": "node --test test/*.test.js && rstest run",
+    "test": "node --test test/*.test.cjs && rstest run",
     "typecheck": "tsc --noEmit"
   },
   "type": "module",
