@@ -31,7 +31,24 @@ lint/format; merges via PR with all CI green; Greptile review skipped.
     imported as `apps/example` (`@swcstudio/example`). Template junk dropped
     (template README/.gitignore); template typo `boostrap.tsx` renamed to
     `bootstrap.tsx` (async MF bootstrap boundary kept).
-  - SPE-46094/46095/46096/46097: pending (waves 2-4).
+  - SPE-46094 (pnpm workspaces + Turborepo): DONE. Root `package.json`
+    (private, `packageManager: pnpm@11.8.0`), `pnpm-workspace.yaml`
+    (apps/*, packages/*, pnpm-11 `allowBuilds`), `turbo.json`
+    (build/lint/typecheck/test). Verified: root `pnpm install` exit 0,
+    `turbo build` / `turbo lint` / `turbo typecheck` / `turbo test` all
+    exit 0, root lockfile `grep -c vite` = 0. (No package has a test
+    script yet — Rstest arrives in Phase 2; the test pipeline currently
+    exercises its build dependency only.)
+  - SPE-46095 (Biome + CI skeleton): DONE. Root `biome.json` (Biome
+    2.6.10, sole lint/format; `biome check --write` applied, check now
+    exit 0 with 3 warnings / 1 info, incl. the template's non-null
+    assertion in bootstrap.tsx), `.github/workflows/ci.yml` skeleton
+    (activates once a GitHub remote exists; says so in its header).
+  - SPE-46096 (Deno spike): DONE — verdict WORKS, no HITL blocker.
+    `deno run` with granular permissions + `--allow-ffi` runs the EMP
+    4.0.1 CLI under Deno 2.9.6: build exit 0, dev server HTTP 200 on
+    :8000. Full evidence: `.planning/research/DENO-SPIKE.md`.
+  - SPE-46097 (example app under Deno): see below.
 - Phases 2-7: not started.
 
 ## Open items
