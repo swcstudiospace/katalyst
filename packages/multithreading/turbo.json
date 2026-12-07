@@ -1,8 +1,7 @@
 {
   "extends": ["//"],
   "tasks": {
-    "build": {
-      "outputs": ["dist/**", "*.node", "index.js", "index.d.ts"]
-    }
+    "build": { "outputs": ["dist/**", "wasm/**", "*.node", "index.js", "index.d.ts"] },
+    "typecheck": { "dependsOn": ["build"] }
   }
 }
