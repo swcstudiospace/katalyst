@@ -33,7 +33,7 @@ lint/format; merges via PR with all CI green; Greptile review skipped.
     `bootstrap.tsx` (async MF bootstrap boundary kept).
   - SPE-46094 (pnpm workspaces + Turborepo): DONE. Root `package.json`
     (private, `packageManager: pnpm@11.8.0`), `pnpm-workspace.yaml`
-    (apps/*, packages/*, pnpm-11 `allowBuilds`), `turbo.json`
+    (apps/_, packages/_, pnpm-11 `allowBuilds`), `turbo.json`
     (build/lint/typecheck/test). Verified: root `pnpm install` exit 0,
     `turbo build` / `turbo lint` / `turbo typecheck` / `turbo test` all
     exit 0, root lockfile `grep -c vite` = 0. (No package has a test
