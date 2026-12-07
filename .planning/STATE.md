@@ -108,7 +108,45 @@ lint/format; merges via PR with all CI green; Greptile review skipped.
   - SPE-46107 (Timebox report): DONE. Verdict in START-SPIKE.md;
     DECISIONS.md TanStack Start entry updated from Defer to the
     verdict; the Vite guardrail is now a package-presence check.
-- Phases 4-7: not started.
+- Phase 4 (Multithreading Rust core, SPE-46109): **COMPLETE** on
+  branch `phase-4-rust-core`. Per-plan evidence:
+  `.planning/phases/04-rust-core/SUMMARY.md`; benchmarks:
+  `.planning/research/MULTITHREADING-BENCH.md`. Final verification
+  on the branch tip: `cargo test` exit 0 (28 tests), clippy
+  `-D warnings` exit 0, Node smoke tests 15/15 (5 consecutive runs),
+  `turbo build lint typecheck test --force` 25/25 exit 0,
+  `biome check` exit 0, Vite package presence 0. Not merged —
+  branched from `phase-3-start-spike`, PR route still waits on the
+  GitHub-home decision.
+  - SPE-46110 (Kernel crate + registry): DONE. `katalyst-kernels`
+    (pure Rust, no napi types): typed `(id, version)` registry, 12
+    built-in kernels; JS closures cannot run on Rust threads —
+    stated in the crate docs.
+  - SPE-46111 (Pool): DONE. Dedicated rayon pool + bounded
+    crossbeam queue, dispatcher-held slot accounted (effective
+    backlog = capacity + 1), typed `QueueFull`, parent/child
+    cancel tokens, `catch_unwind` -> `Panicked`, drain/cancel
+    shutdown, measured-only stats.
+  - SPE-46113 (Batch ops): DONE. Correctness vs sequential
+    reference at sizes 0, 1, 8191, 8192, 8193, 100003, 1000001
+    (Rust suites + Node checks).
+  - SPE-46112 (napi bindings): DONE. napi 3.17.0 / derive 3.8.0 /
+    build 2.7.0, @napi-rs/cli 3.12.0, rustc 1.98.1.
+    `KatalystPool` (constructor / submit -> Promise / stats /
+    close), per-Env discipline, TSFN progress with binding-layer
+    monotonic forwarding, env cleanup hook backstop, typed-prefix
+    rejection errors, i64 results as BigInt.
+  - SPE-46114 (Benchmarks): DONE. Dispatch overhead ~5-15 us;
+    `sort.asc` 1M elements 12.5 ms kernel-level vs 32.4 ms
+    sequential (genuinely parallel); light streaming kernels have
+    no crossover <= 1M elements — Phase 5 routing guidance is in
+    MULTITHREADING-BENCH.md.
+  - Verification-infra fixes landed with this phase: turbo
+    `typecheck` now depends on `^build` (a forced parallel run
+    exposed it reading a dependency's dist mid-rebuild), and the
+    multithreading build script puts `~/.cargo/bin` on PATH so
+    `turbo build` works from any shell.
+- Phases 5-7: not started.
 
 ## Open items
 
