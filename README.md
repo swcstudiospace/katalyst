@@ -18,5 +18,10 @@ rayon (multithreading) · packages under `@swcstudio/*` · **no Vite**.
 
 Program launched 2026-12-08 (gsd-poteto: GSD-Core phases, Linear issues
 mirrored in Notion, PRs with all-green CI, Greptile skipped). Planning
-lives in `.planning/` — start with `.planning/ROADMAP.md`. No framework
-code yet; Phase 1 (Foundation) is next.
+lives in `.planning/` — start with `.planning/ROADMAP.md`. Phase 1
+(Foundation) is complete on branch `phase-1-foundation`: EMP base
+pinned (@empjs 4.0.1 / MF2), pnpm + Turborepo + Biome green, and the
+example app builds and serves under Deno, the runtime of record
+(spike verdict: works). Phase 2 (Ecosystem integration) is next. The
+branch is not yet merged — the PR route waits on the GitHub-home
+decision.

@@ -25,7 +25,12 @@ lint/format; merges via PR with all CI green; Greptile review skipped.
 
 ## Current position
 
-- Phase 1: IN PROGRESS on branch `phase-1-foundation` (Linear SPE-46092).
+- Phase 1: **COMPLETE** on branch `phase-1-foundation` (Linear SPE-46092).
+  Per-plan evidence: `.planning/phases/01-foundation/SUMMARY.md`.
+  Final verification on the branch tip: `pnpm install`, `turbo build`,
+  `turbo lint`, `turbo typecheck`, `turbo test`, `biome check` all
+  exit 0; lockfile `grep -c vite` = 0. Not merged to main — the PR
+  route waits on the GitHub-home decision (see Open items).
   - SPE-46093 (EMP base import): DONE. EMP React+TS template scaffolded via
     `npm create emp@latest` (create-emp 0.0.9, PTY run, Ove-approved) and
     imported as `apps/example` (`@swcstudio/example`). Template junk dropped
@@ -48,8 +53,13 @@ lint/format; merges via PR with all CI green; Greptile review skipped.
     `deno run` with granular permissions + `--allow-ffi` runs the EMP
     4.0.1 CLI under Deno 2.9.6: build exit 0, dev server HTTP 200 on
     :8000. Full evidence: `.planning/research/DENO-SPIKE.md`.
-  - SPE-46097 (example app under Deno): see below.
-- Phases 2-7: not started.
+  - SPE-46097 (example app under Deno): DONE. `apps/example/deno.json`
+    wires `dev`/`build`/`start` tasks in the granular-permission
+    `deno run` form (E7 flag set). Close-out smoke: `deno task build`
+    from a clean dist exit 0; `deno task dev` served HTTP 200 on :8000,
+    then stopped cleanly.
+- Phase 2 (Ecosystem integration, SPE-46098): NEXT, not started.
+- Phases 3-7: not started.
 
 ## Open items
 
