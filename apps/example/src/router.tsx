@@ -3,6 +3,7 @@ import { createRootRoute, createRoute, createRouter, Link, Outlet } from '@tanst
 import { TanStackRouterDevtools } from '@tanstack/react-router-devtools'
 import AboutPage from './pages/AboutPage'
 import HomePage from './pages/HomePage'
+import ShowcasePage from './pages/ShowcasePage'
 
 function RootLayout() {
   return (
@@ -10,6 +11,9 @@ function RootLayout() {
       <nav className="nav">
         <Link to="/" activeProps={{ className: 'nav-active' }}>
           Home
+        </Link>
+        <Link to="/showcase" activeProps={{ className: 'nav-active' }}>
+          Showcase
         </Link>
         <Link to="/about" activeProps={{ className: 'nav-active' }}>
           About
@@ -29,13 +33,19 @@ const indexRoute = createRoute({
   component: HomePage,
 })
 
+const showcaseRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/showcase',
+  component: ShowcasePage,
+})
+
 const aboutRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/about',
   component: AboutPage,
 })
 
-const routeTree = rootRoute.addChildren([indexRoute, aboutRoute])
+const routeTree = rootRoute.addChildren([indexRoute, showcaseRoute, aboutRoute])
 
 export const router = createRouter({ routeTree })
 
