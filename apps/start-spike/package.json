@@ -4,12 +4,12 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build:spike": "emp build",
     "dev": "emp dev",
-    "build": "emp build",
-    "start": "emp serve",
-    "typecheck": "tsc --noEmit",
     "lint": "biome check .",
-    "test": "rstest run"
+    "start": "emp serve",
+    "test": "rstest run",
+    "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
