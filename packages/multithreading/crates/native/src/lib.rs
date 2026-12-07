@@ -23,7 +23,7 @@
 //!   `InvalidParams:`, `Cancelled:`, `Panicked:`, `Kernel:`.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use katalyst_kernels::pool::{Pool, PoolConfig, PoolError};
@@ -289,9 +289,20 @@ impl KatalystPool {
                 }),
             );
             callback_id = Some(id);
+            // Pool threads report chunk completions concurrently, so
+            // raw reports can arrive out of order (a 0.99 report can
+            // land after the final 1.0). The JS-visible contract is a
+            // monotonic sequence ending at exactly 1.0, so the
+            // binding forwards only strictly increasing fractions
+            // (f32 bit order matches value order on [0, 1]).
+            let max_forwarded = Arc::new(AtomicU32::new(0));
             progress = Some(Arc::new(move |fraction: f32| {
-                if let Some(t) = tsfn.lock().unwrap().as_ref() {
-                    let _ = t.call(f64::from(fraction), ThreadsafeFunctionCallMode::NonBlocking);
+                let bits = fraction.to_bits();
+                if max_forwarded.fetch_max(bits, Ordering::Relaxed) < bits {
+                    if let Some(t) = tsfn.lock().unwrap().as_ref() {
+                        let _ =
+                            t.call(f64::from(fraction), ThreadsafeFunctionCallMode::NonBlocking);
+                    }
                 }
             }));
         }
