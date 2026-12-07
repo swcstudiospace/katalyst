@@ -1,0 +1,8 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "outputs": ["dist/**", "*.node", "index.js", "index.d.ts"]
+    }
+  }
+}

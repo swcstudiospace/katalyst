@@ -11,7 +11,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 katalyst-kernels = { path = "../kernels" }
-napi = { version = "3", features = ["async", "serde-json"] }
+napi = { version = "3", features = ["async", "napi6", "serde-json"] }
 napi-derive = "3"
 
 [build-dependencies]

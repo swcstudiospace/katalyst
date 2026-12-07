@@ -1,0 +1,26 @@
+{
+  "description": "Katalyst multithreading: napi-rs v3 bindings over the pure-Rust kernel registry and rayon pool (katalyst-kernels).",
+  "devDependencies": {
+    "@napi-rs/cli": "3.12.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "main": "index.js",
+  "name": "@swcstudio/multithreading",
+  "napi": {
+    "binaryName": "katalyst-native",
+    "targets": [
+      "x86_64-unknown-linux-gnu"
+    ]
+  },
+  "private": true,
+  "scripts": {
+    "build": "napi build --platform --release --manifest-path crates/native/Cargo.toml --output-dir .",
+    "build:debug": "napi build --platform --manifest-path crates/native/Cargo.toml --output-dir .",
+    "lint": "biome check .",
+    "test": "node --test test/*.test.js"
+  },
+  "types": "index.d.ts",
+  "version": "0.1.0"
+}

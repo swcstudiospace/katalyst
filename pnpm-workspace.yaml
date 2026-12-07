@@ -4,3 +4,5 @@ packages:
 allowBuilds:
   "@parcel/watcher": true
   core-js: true
+minimumReleaseAgeExclude:
+  - '@napi-rs/cli@3.12.0'
