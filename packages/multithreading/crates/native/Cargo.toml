@@ -1,0 +1,18 @@
+[package]
+name = "katalyst-native"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "napi-rs v3 bindings for the Katalyst multithreading core (KatalystPool)."
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+katalyst-kernels = { path = "../kernels" }
+napi = { version = "3", features = ["async", "serde-json"] }
+napi-derive = "3"
+
+[build-dependencies]
+napi-build = "2"
