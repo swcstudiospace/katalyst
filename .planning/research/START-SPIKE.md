@@ -14,7 +14,7 @@ EMP 4.0.1, React 18.
 `@rsbuild/core` likewise. After `pnpm install` (exit 0):
 
 - `grep -c vite pnpm-lock.yaml` = **23** (was 0 in Phases 1–2). Every
-  hit is metadata, not a package: peer-dependency *spec strings* in
+  hit is metadata, not a package: peer-dependency _spec strings_ in
   other packages' records, plus `vitefu@1.1.4`.
 - `grep -cE "^  vite@" pnpm-lock.yaml` = **0** and there is no
   `vite@*` directory in `node_modules/.pnpm`: **the vite package
@@ -38,15 +38,15 @@ wrapper: it builds `corePluginOpts` and delegates to
 That core (dist/esm/rsbuild/, ~116 KB) is an **Rsbuild-environment
 program**, not a set of Rspack plugins:
 
-| Piece (source file) | Mechanism | EMP equivalent |
-| --- | --- | --- |
-| Two compilations: `environments: { client, server }` injected via `api.modifyRsbuildConfig` (plugin.js, planning.js) | Rsbuild environments API; server env is a node-target compilation with its own entry/output | **None.** EMP builds one web compilation per app |
-| Start compiler: server-fn splitting, import-protection metadata (`start-compiler-host.js`) | `api.transform()` — Rsbuild loader-pipeline hook, `enforce: "post"`, plus a metadata loader tapped into `NormalModule` compilation hooks, keyed **per environment** (client build strips handlers to RPC stubs; server build keeps them) | **None.** EMP has no transform-pipeline hook; its SWC rules are owned by @empjs/plugin-react |
-| Router generation + code splitting (`start-router-plugin.js`) | Plain Rspack plugins `TanStackRouterGeneratorRspack` / `TanStackRouterCodeSplitterRspack` from `@tanstack/router-plugin/rspack`, appended per environment via `api.modifyRspackConfig` | **Portable in principle** — EMP plugins can add Rspack plugins via `store.chain.plugin(name).use(...)` |
-| Virtual modules: client entry, server entry, start entry, server-fn manifest/resolver (`virtual-modules.js`) | `rspack.experiments.VirtualModulesPlugin`, one instance per environment | Partially portable (Rspack built-in), but the module contents reference per-environment state |
-| Dev SSR + server-fn HTTP handling (`server-middleware.js`) | `api.onBeforeStartDevServer` — Rsbuild dev-server lifecycle hook; loads the server-environment bundle and answers requests | **None.** EMP plugin type is exactly `{ name, rsConfig(store) }` (@empjs/cli dist/types/plugin.d.ts); no dev-server hook exists |
-| Post-build assembly (`post-build.js`, `normalized-client-build.js`) | `api.onAfterBuild` / `api.onAfterEnvironmentCompile` lifecycle hooks | **None** in the EMP plugin surface |
-| Import protection (`import-protection.js`) | Rspack plugin + loader via `api.modifyRspackConfig` | Portable in principle |
+| Piece (source file)                                                                                                  | Mechanism                                                                                                                                                                                                                                | EMP equivalent                                                                                                                  |
+| -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Two compilations: `environments: { client, server }` injected via `api.modifyRsbuildConfig` (plugin.js, planning.js) | Rsbuild environments API; server env is a node-target compilation with its own entry/output                                                                                                                                              | **None.** EMP builds one web compilation per app                                                                                |
+| Start compiler: server-fn splitting, import-protection metadata (`start-compiler-host.js`)                           | `api.transform()` — Rsbuild loader-pipeline hook, `enforce: "post"`, plus a metadata loader tapped into `NormalModule` compilation hooks, keyed **per environment** (client build strips handlers to RPC stubs; server build keeps them) | **None.** EMP has no transform-pipeline hook; its SWC rules are owned by @empjs/plugin-react                                    |
+| Router generation + code splitting (`start-router-plugin.js`)                                                        | Plain Rspack plugins `TanStackRouterGeneratorRspack` / `TanStackRouterCodeSplitterRspack` from `@tanstack/router-plugin/rspack`, appended per environment via `api.modifyRspackConfig`                                                   | **Portable in principle** — EMP plugins can add Rspack plugins via `store.chain.plugin(name).use(...)`                          |
+| Virtual modules: client entry, server entry, start entry, server-fn manifest/resolver (`virtual-modules.js`)         | `rspack.experiments.VirtualModulesPlugin`, one instance per environment                                                                                                                                                                  | Partially portable (Rspack built-in), but the module contents reference per-environment state                                   |
+| Dev SSR + server-fn HTTP handling (`server-middleware.js`)                                                           | `api.onBeforeStartDevServer` — Rsbuild dev-server lifecycle hook; loads the server-environment bundle and answers requests                                                                                                               | **None.** EMP plugin type is exactly `{ name, rsConfig(store) }` (@empjs/cli dist/types/plugin.d.ts); no dev-server hook exists |
+| Post-build assembly (`post-build.js`, `normalized-client-build.js`)                                                  | `api.onAfterBuild` / `api.onAfterEnvironmentCompile` lifecycle hooks                                                                                                                                                                     | **None** in the EMP plugin surface                                                                                              |
+| Import protection (`import-protection.js`)                                                                           | Rspack plugin + loader via `api.modifyRspackConfig`                                                                                                                                                                                      | Portable in principle                                                                                                           |
 
 EMP plugin contract (verified in @empjs/cli 4.0.1,
 `dist/types/plugin.d.ts`): `EMP3PluginType = { name: string,
@@ -181,9 +181,9 @@ an EMP app. What was proven instead, about the runtime itself:
      in factory form, `createStart(() => ({}))`; the no-arg call
      threw `getOptions is not a function`. Fixed in `src/start.ts`;
      it was not the blocker — the manifest module is.)
-  The smoke test is therefore committed as `it.skip` with this
-  chain documented in the test file; the working server-function
-  proof is delivered by the fallback app over HTTP (SPE-46108).
+     The smoke test is therefore committed as `it.skip` with this
+     chain documented in the test file; the working server-function
+     proof is delivered by the fallback app over HTTP (SPE-46108).
 - **SSR / streaming inside EMP:** not reachable — there is no server
   bundle and no dev-server hook to serve one (EMP plugin type has
   no lifecycle surface; EMP's own HTML plugin owns the document,
@@ -192,3 +192,100 @@ an EMP app. What was proven instead, about the runtime itself:
   run. The Deno question is answered for the fallback instead
   (SPE-46108): whether the Rsbuild-produced server bundle runs
   under Deno is a material input to the final verdict.
+
+## SPE-46108 — fallback: standalone Rsbuild app (required by the FAILS verdict)
+
+`apps/start-rsbuild` — the same route/server-function sources as the
+spike app, hosted the official way: `rsbuild.config.ts` with
+`plugins: [pluginReact(), tanstackStart()]`
+(`@tanstack/react-start/plugin/rsbuild`), `@rsbuild/core` 2.3.8,
+`@rsbuild/plugin-react` 2.1.1 pinned exactly. Receipts:
+
+- `pnpm install` (workspace): exit 0. `pnpm --filter
+  @swcstudio/start-rsbuild add -E srvx@1.0.8`: exit 0 (srvx is
+  Start's own server library; the built server bundle exports a
+  fetch-shaped entry, and srvx hosts it — see `server.mjs`, which
+  also serves `dist/client` statics).
+- Route-tree generation needs no app-side script: an initial
+  attempt to reuse the spike's generator script failed (exit 1,
+  `@tanstack/router-generator` is not a dependency of this app) and
+  the script was deleted — the Rsbuild plugin generates
+  `src/routeTree.gen.ts` itself during the build (verified present
+  after build).
+- `pnpm build` (`rsbuild build`): **exit 0**. Two environments
+  built — client in 0.55s (265.3 kB total) and ssr in 0.23s
+  (767.6 kB total, `dist/server/index.js` 686.6 kB). The two
+  environments EMP cannot express are right there in the output.
+- Serve + SSR proof (Node): `node server.mjs` (PORT=3210), then
+  `curl http://localhost:3210/` → **HTTP 200**, and the response
+  body is real SSR markup, not a client shell:
+
+  ```html
+  <main><h1>Katalyst x TanStack Start — EMP spike</h1><p>Hello from the server (TanStack Start server function)</p></main>
+  ```
+
+  The `<p>` content is `getServerMessage()`'s return value,
+  produced server-side by the route loader during SSR; the streamed
+  loader payload in the same response carries the same message with
+  `ssr:!0`, and React's streaming markers (`<!--$-->`) are present —
+  server function, SSR and streaming SSR all proven over HTTP.
+- Serve + SSR proof (Deno, runtime of record): the identical
+  `server.mjs` + build output under `deno run -A server.mjs`
+  (Deno 2.9.6, PORT=3211) → `curl` **HTTP 200** with the same
+  server-rendered `<p>` content. srvx binds through `Deno.serve`;
+  the only log noise is Deno's legacy request-signal abort
+  advisory. **The fallback runs under Deno.**
+- App checks: `pnpm lint` (biome) exit 0, `pnpm typecheck`
+  (tsc --noEmit) exit 0, `pnpm test` (rstest) exit 0 — 1 passed
+  (module-integrity smoke test; the behavioural proof is the HTTP
+  evidence above, since server functions cannot execute bare
+  in-process — see SPE-46106).
+
+## Verdict (SPE-46107)
+
+**FAILS — TanStack Start cannot be integrated into EMP 4.0.1.**
+
+Root cause, established by two attempts failing at two depths of
+the same wall: Start's Rsbuild integration is an
+**environments-and-transforms program**, not a set of Rspack
+plugins. It requires (1) two build environments (web client +
+node-target server) with per-environment config, (2) a compiler
+transform that severs server-function modules from the client
+graph and replaces them with RPC stubs plus a generated manifest,
+(3) plugin-generated virtual modules the runtime imports
+(`#tanstack-*`, `tanstack-start-manifest:v`), and (4) dev-server
+lifecycle hooks to serve SSR and server-fn requests. EMP 4.0.1's
+entire plugin surface is `{ name, rsConfig(store) }` over a single
+web compilation with one rspack-chain (verified in
+`@empjs/cli/dist/types/plugin.d.ts`) — it offers none of the four.
+Attempt 1 (the Rsbuild plugin placed in EMP's plugin array) died
+at EMP's plugin contract itself (`t.rsConfig is not a function`,
+exit 1). Attempt 2 (an EMP-shaped plugin carrying the portable
+router Rspack plugins) compiled until the untransformed
+server-function graph dragged `@tanstack/start-server-core`'s
+`node:async_hooks` import into the web bundle (exit 1) — exactly
+the severing the missing transform performs in the Rsbuild flow.
+
+What this means for Katalyst:
+
+- **Start is available to the program today, as standalone Rsbuild
+  apps** — proven end-to-end by `apps/start-rsbuild` (build exit 0,
+  SSR + server function + streaming over HTTP, app checks green),
+  **including under Deno**, the runtime of record. This extends
+  the Phase 2 Rsbuild seam (RSTACK-SEAM.md: Rsbuild reserved for
+  standalone apps) rather than contradicting it.
+- **Start inside an EMP micro-frontend is not a configuration
+  problem to revisit later**; it would require EMP to grow an
+  environments model and a transform pipeline, or Start to publish
+  an EMP/Rspack-native integration. Neither exists as of
+  @tanstack/react-start 1.170.1 / @empjs 4.0.1.
+- **Vite finding (guardrail):** installing Start does NOT install
+  Vite. `@tanstack/react-start@1.170.1` declares `vite: >=8.0.0`
+  as an optional peer; after install, `grep -cE "^ vite@"
+  pnpm-lock.yaml` is 0 and no `vite@*` package directory exists.
+  The lockfile does gain 23 `vite` string hits (peer-spec metadata)
+  plus `vitefu@1.1.4` (a real dependency of
+  `@tanstack/start-plugin-core` whose own vite peer is optional and
+  unresolved) — so the Phase 1/2 string-grep guardrail is retired
+  in favour of the package-presence check recorded in
+  docs/DECISIONS.md. The production tree stays Vite-free.
