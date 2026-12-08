@@ -55,5 +55,8 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - run: cargo install wasm-bindgen-cli --version 0.2.125
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: 2.9.6
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @swcstudio/create-katalyst test:scaffold
