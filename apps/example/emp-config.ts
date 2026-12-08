@@ -57,6 +57,41 @@ export default defineConfig(() => {
         },
       },
     ],
+    html: {
+      title: 'Katalyst',
+      favicon: 'src/assets/brand/favicon.ico',
+      tags: [
+        {
+          tagName: 'link',
+          voidTag: true,
+          attributes: {
+            rel: 'icon',
+            type: 'image/png',
+            sizes: '32x32',
+            href: '/icons/favicon-32.png',
+          },
+        },
+        {
+          tagName: 'link',
+          voidTag: true,
+          attributes: {
+            rel: 'icon',
+            type: 'image/png',
+            sizes: '16x16',
+            href: '/icons/favicon-16.png',
+          },
+        },
+        {
+          tagName: 'link',
+          voidTag: true,
+          attributes: {
+            rel: 'apple-touch-icon',
+            sizes: '180x180',
+            href: '/icons/apple-touch-icon.png',
+          },
+        },
+      ],
+    },
     build: {
       polyfill: {
         entryCdn: `https://unpkg.com/@empjs/polyfill@0.0.1/dist/es.js`,
