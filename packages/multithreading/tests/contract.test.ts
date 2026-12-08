@@ -21,6 +21,17 @@
  * summation order (integer-valued data; products over a
  * power-of-two pattern), because the Rust kernels tree-reduce
  * chunk partials while the fallback combines them in order.
+ *
+ * `physics.integrate` (SPE-46327) is held to a STRONGER rule:
+ * bitwise equality across backends and against the independent
+ * reference below. The algorithm is per-particle independent
+ * with a fixed operation order and no reductions, and every
+ * operation is IEEE-exact (`sqrt` is correctly rounded in Rust
+ * and JS engines alike; damping is the rational
+ * `1 / (1 + damping * dt)`, never `exp`). So any bitwise drift
+ * is a real divergence, and the suite asserts it with a
+ * Uint32-view comparison — not the NaN/-0-tolerant
+ * `expectResult` the reduction kernels use.
  */
 
 import { readFileSync } from 'node:fs'
@@ -28,12 +39,13 @@ import { beforeAll, describe, expect, it } from '@rstest/core'
 import type { KernelExecutor, WorkerEndpoint, WorkerRequest, WorkerResponse } from '../src/browser'
 import { createWorkerHandler, WorkerPoolCore } from '../src/browser'
 import { initWasm, runWasmKernel, wasmKernelList } from '../src/browser/wasm-kernels'
-import type { KernelPayload, KernelResult, Pool, PoolStats } from '../src/index'
+import type { KernelPayload, KernelResult, PhysicsParams, Pool, PoolStats } from '../src/index'
 import {
   CancelledError,
   KatalystError,
   KERNELS,
   PanickedError,
+  physicsParamsArray,
   QueueFullError,
   UnknownKernelError,
 } from '../src/index'
@@ -186,6 +198,126 @@ function expectResult(actual: KernelResult, expected: KernelResult): void {
     }
   } else {
     expect(actual).toBe(expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// physics.integrate: data, independent reference, bitwise comparison
+// ---------------------------------------------------------------------------
+
+/** Deterministic particle state: LCG values / 100, in [-10, 10]. */
+function particleData(particles: number, seed = 13): Float64Array {
+  const raw = intData(particles * 6, seed)
+  const out = new Float64Array(raw.length)
+  for (let i = 0; i < raw.length; i++) {
+    out[i] = (raw[i] as number) / 100
+  }
+  return out
+}
+
+const PHYSICS_PARAMS: PhysicsParams = {
+  dt: 0.016,
+  steps: 3,
+  gravity: 9.8,
+  damping: 0.1,
+  attractor: 5,
+  center: [0.5, -0.5, 0.25],
+  bounds: [-10, 10],
+  restitution: 0.7,
+}
+const PHYSICS_ARRAY = physicsParamsArray(PHYSICS_PARAMS)
+
+function refBounce(
+  pos: number,
+  vel: number,
+  lo: number,
+  hi: number,
+  rest: number,
+): [number, number] {
+  let p = pos
+  let v = vel
+  if (p < lo) {
+    p = 2 * lo - p
+    v = -v * rest
+  } else if (p > hi) {
+    p = 2 * hi - p
+    v = -v * rest
+  }
+  if (p < lo) {
+    p = lo
+  } else if (p > hi) {
+    p = hi
+  }
+  return [p, v]
+}
+
+/**
+ * Independent reference for `physics.integrate`, restated from
+ * the kernel's spec (semi-implicit Euler substeps; softened
+ * central attraction; gravity on −Y; rational damping;
+ * mirror-bounce with clamp) — no code shared with any backend.
+ * The operation order is part of the spec, so the reference
+ * performs the same operations in the same order.
+ */
+function refPhysics(state: Float64Array, params: readonly number[]): Float64Array {
+  const [dt, steps, gravity, damping, attractor, cx, cy, cz, lo, hi, rest] = params as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ]
+  const out = Float64Array.from(state)
+  const damp = 1 / (1 + damping * dt)
+  for (let step = 0; step < steps; step++) {
+    for (let o = 0; o < out.length; o += 6) {
+      const px = out[o] as number
+      const py = out[o + 1] as number
+      const pz = out[o + 2] as number
+      const dx = cx - px
+      const dy = cy - py
+      const dz = cz - pz
+      const r2 = dx * dx + dy * dy + dz * dz + 0.0001
+      const pull = attractor * (1 / (r2 * Math.sqrt(r2)))
+      const vx = ((out[o + 3] as number) + dx * pull * dt) * damp
+      const vy = ((out[o + 4] as number) + (dy * pull - gravity) * dt) * damp
+      const vz = ((out[o + 5] as number) + dz * pull * dt) * damp
+      const bx = refBounce(px + vx * dt, vx, lo, hi, rest)
+      const by = refBounce(py + vy * dt, vy, lo, hi, rest)
+      const bz = refBounce(pz + vz * dt, vz, lo, hi, rest)
+      out[o] = bx[0]
+      out[o + 1] = by[0]
+      out[o + 2] = bz[0]
+      out[o + 3] = bx[1]
+      out[o + 4] = by[1]
+      out[o + 5] = bz[1]
+    }
+  }
+  return out
+}
+
+/** Bitwise f64 comparison (both 32-bit halves of every element). */
+function expectBitwiseEqual(actual: Float64Array, expected: Float64Array): void {
+  expect(actual).toBeInstanceOf(Float64Array)
+  expect(actual.length).toBe(expected.length)
+  const a = new Uint32Array(actual.buffer, actual.byteOffset, actual.length * 2)
+  const b = new Uint32Array(expected.buffer, expected.byteOffset, expected.length * 2)
+  let mismatch = -1
+  for (let i = 0; i < b.length; i++) {
+    if (a[i] !== b[i]) {
+      mismatch = i
+      break
+    }
+  }
+  if (mismatch >= 0) {
+    const el = Math.floor(mismatch / 2)
+    throw new Error(`bitwise mismatch at element ${el}: got ${actual[el]}, want ${expected[el]}`)
   }
 }
 
@@ -395,6 +527,162 @@ function contractSuite(name: string, makePool: () => Pool | Promise<Pool>): void
   })
 }
 
+// ---------------------------------------------------------------------------
+// physics.integrate contract (SPE-46327)
+// ---------------------------------------------------------------------------
+
+const PARTICLE_LADDER = [0, 1, 8191, 8192, 8193, 20_000]
+
+function physicsSuite(name: string, makePool: () => Pool | Promise<Pool>): void {
+  describe(`contract: ${name} — physics.integrate`, () => {
+    it('matches the independent reference BITWISE across the particle ladder', async () => {
+      const pool = await makePool()
+      for (const n of PARTICLE_LADDER) {
+        const state = particleData(n)
+        const before = state.slice()
+        const out = (await pool.run('physics.integrate', state, {
+          params: PHYSICS_ARRAY,
+        })) as Float64Array
+        expectBitwiseEqual(out, refPhysics(state, PHYSICS_ARRAY))
+        // The input state is never mutated.
+        expectBitwiseEqual(state, before)
+      }
+      await pool.close()
+    })
+
+    it('hand-computed free fall and boundary bounce', async () => {
+      const pool = await makePool()
+      const fall = physicsParamsArray({
+        dt: 0.5,
+        steps: 1,
+        gravity: 10,
+        damping: 0,
+        attractor: 0,
+        center: [0, 0, 0],
+        bounds: [-100, 100],
+        restitution: 0.5,
+      })
+      const fell = (await pool.run('physics.integrate', new Float64Array(6), {
+        params: fall,
+      })) as Float64Array
+      expect([...fell]).toEqual([0, -2.5, 0, 0, -5, 0])
+      const bounce = physicsParamsArray({
+        dt: 0.1,
+        steps: 1,
+        gravity: 0,
+        damping: 0,
+        attractor: 0,
+        center: [0, 0, 0],
+        bounds: [-10, 10],
+        restitution: 0.5,
+      })
+      const bounced = (await pool.run(
+        'physics.integrate',
+        new Float64Array([0, -9.9, 0, 0, -10, 0]),
+        { params: bounce },
+      )) as Float64Array
+      expect([...bounced]).toEqual([0, -9.1, 0, 0, 5, 0])
+      await pool.close()
+    })
+
+    it('steps compose: steps=2 in one call is bitwise two steps=1 calls', async () => {
+      const pool = await makePool()
+      const state = particleData(500)
+      const two = physicsParamsArray({ ...PHYSICS_PARAMS, steps: 2 })
+      const one = physicsParamsArray({ ...PHYSICS_PARAMS, steps: 1 })
+      const batched = (await pool.run('physics.integrate', state, { params: two })) as Float64Array
+      const mid = (await pool.run('physics.integrate', state, { params: one })) as Float64Array
+      const split = (await pool.run('physics.integrate', mid, { params: one })) as Float64Array
+      expectBitwiseEqual(batched, split)
+      await pool.close()
+    })
+
+    it('NaN particles stay NaN and neighbours are unaffected', async () => {
+      const pool = await makePool()
+      const state = new Float64Array([
+        1,
+        2,
+        3,
+        0.5,
+        0.5,
+        0.5,
+        Number.NaN,
+        0,
+        0,
+        1,
+        1,
+        1,
+        -1,
+        -2,
+        -3,
+        -0.5,
+        -0.5,
+        -0.5,
+      ])
+      const out = (await pool.run('physics.integrate', state, {
+        params: PHYSICS_ARRAY,
+      })) as Float64Array
+      // The NaN particle: position x is NaN, and every component
+      // derived from it (vx via the attraction) is NaN too.
+      expect(Number.isNaN(out[6] as number)).toBe(true)
+      expect(Number.isNaN(out[9] as number)).toBe(true)
+      // Neighbours match the reference exactly (bitwise on the
+      // non-NaN slices).
+      const want = refPhysics(state, PHYSICS_ARRAY)
+      expectBitwiseEqual(out.slice(0, 6), want.slice(0, 6))
+      expectBitwiseEqual(out.slice(12), want.slice(12))
+      await pool.close()
+    })
+
+    it('error taxonomy: params, stride and dtype violations carry typed codes', async () => {
+      const pool = await makePool()
+      const good = particleData(4)
+      const codeOf = async (run: Promise<KernelResult>): Promise<string> => {
+        const err = await run.catch((e: unknown) => e)
+        expect(err).toBeInstanceOf(KatalystError)
+        return (err as KatalystError).code
+      }
+      // Wrong parameter count (10 of 11).
+      expect(
+        await codeOf(pool.run('physics.integrate', good, { params: PHYSICS_ARRAY.slice(0, 10) })),
+      ).toBe('InvalidParams')
+      // dt = 0.
+      expect(
+        await codeOf(
+          pool.run('physics.integrate', good, {
+            params: physicsParamsArray({ ...PHYSICS_PARAMS, dt: 0 }),
+          }),
+        ),
+      ).toBe('InvalidParams')
+      // Non-integer steps.
+      expect(
+        await codeOf(
+          pool.run('physics.integrate', good, {
+            params: physicsParamsArray({ ...PHYSICS_PARAMS, steps: 2.5 }),
+          }),
+        ),
+      ).toBe('InvalidParams')
+      // Inverted bounds.
+      expect(
+        await codeOf(
+          pool.run('physics.integrate', good, {
+            params: physicsParamsArray({ ...PHYSICS_PARAMS, bounds: [10, -10] }),
+          }),
+        ),
+      ).toBe('InvalidParams')
+      // State length not a multiple of the 6-element stride.
+      expect(
+        await codeOf(pool.run('physics.integrate', new Float64Array(5), { params: PHYSICS_ARRAY })),
+      ).toBe('InvalidInput')
+      // i32 payload: the kernel is f64-only.
+      expect(
+        await codeOf(pool.run('physics.integrate', new Int32Array(6), { params: PHYSICS_ARRAY })),
+      ).toBe('TypeMismatch')
+      await pool.close()
+    })
+  })
+}
+
 beforeAll(async () => {
   const bytes = readFileSync(new URL('../wasm/katalyst_wasm_bg.wasm', import.meta.url))
   await initWasm(bytes)
@@ -404,6 +692,11 @@ contractSuite('native', () => new NativePool({ threads: 4 }))
 contractSuite('fallback', () => new FallbackPool())
 contractSuite('wasm (kernel layer, in Node)', () => wasmDirectPool)
 contractSuite('wasm-protocol (full browser stack minus transport)', () => makeWasmProtocolPool())
+
+physicsSuite('native', () => new NativePool({ threads: 4 }))
+physicsSuite('fallback', () => new FallbackPool())
+physicsSuite('wasm (kernel layer, in Node)', () => wasmDirectPool)
+physicsSuite('wasm-protocol (full browser stack minus transport)', () => makeWasmProtocolPool())
 
 describe('contract: registry anti-drift', () => {
   it('the WASM registry and the TS mirror agree on ids, versions, kinds, inputs', () => {
