@@ -226,8 +226,40 @@ lint/format; merges via PR with all CI green; Greptile review skipped.
     `linkWorkspacePackages: true` in the framework, and generated
     overrides in the scaffold's `pnpm-workspace.yaml`. Full
     record: `docs/DECISIONS.md` Phase 6 section.
-- Phase 7: not started. It scaffolds the Portfolio as an external
-  project via create-katalyst (see the Phase 6 SUMMARY's notes).
+- Phase 7 (Portfolio scaffold, SPE-46126): **COMPLETE** on branch
+  `phase-7-portfolio` (from `phase-6-create-cli` tip `cad6011`).
+  Acceptance: `.planning/phases/07-portfolio/ACCEPTANCE.md`;
+  per-plan summary: `.planning/phases/07-portfolio/SUMMARY.md`.
+  - SPE-46127 (Scaffold): DONE. The Phase 6 recipe ran as proven:
+    framework `pnpm build` exit 0, then `create-katalyst portfolio
+    --dir /root/src/repos/Portfolio` exit 0 (35 files, external
+    mode, CLI's own install done). No hand-edits to the scaffold
+    output; no CLI/template defect surfaced.
+  - SPE-46128 (Verify from scaffold output alone): DONE. Portfolio
+    pipeline all exit 0 (install idempotent, build, lint,
+    typecheck, test — Rstest 4 files / 6 tests). Served HTTP 200
+    on `/` and `/multithreading` under Node `pnpm dev` AND under
+    Deno (`deno task build` exit 0 from clean dist; `deno task dev`
+    serving process verified as the Deno task). Portfolio is its
+    own git repo: initial commit `9aa75c0` on `main`, no remote.
+  - SPE-46129 (Acceptance receipt): DONE. ACCEPTANCE.md records
+    every command + exit code, the serve/curl evidence, and the
+    program summary (all 7 phases -> branch tips + outcomes).
+    Framework final verification on this branch: `turbo build lint
+    typecheck test --force` 31/31 exit 0, `biome check` exit 0
+    (after a formatting-only fix, commit `4a1c701`, to the drifted
+    Phase 5/6 SUMMARY files), Vite presence 0.
+
+## Program status: COMPLETE
+
+All 7 phases of the v0.1.0 Framework Foundation milestone are
+complete (2026-12-08). The framework is built, the multithreading
+module ships in three backends, `create-katalyst` scaffolds working
+projects, and the Portfolio — the program's acceptance proof —
+exists at `/root/src/repos/Portfolio`, green from scaffold output
+alone. The seven phase branches remain stacked and unmerged: the
+PR-to-main route waits on the GitHub-home decision (see Open
+items), which is the program's only carried blocker.
 
 ## Open items
 
