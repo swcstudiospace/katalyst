@@ -20,3 +20,7 @@ harness = false
 [[bench]]
 name = "pool"
 harness = false
+
+[[bench]]
+name = "physics"
+harness = false

@@ -57,8 +57,8 @@ describe('error taxonomy (mirrors the Rust PoolError/KernelError names)', () => 
 })
 
 describe('kernel registry mirror', () => {
-  it('lists the 12 built-ins at version 1', () => {
-    expect(KERNELS).toHaveLength(12)
+  it('lists the 13 built-ins at version 1', () => {
+    expect(KERNELS).toHaveLength(13)
     expect(KERNELS.every((k) => k.version === 1)).toBe(true)
     expect(lookupKernel('sort.asc').kind).toBe('sort')
     expect(lookupKernel('debug.panic').kind).toBe('debug')
@@ -105,6 +105,15 @@ describe('routing table (Phase 4 bench evidence)', () => {
     // thread), never the default.
     expect(decideRoute(square, 1_000_001, { preferPool: true }, true)).toBe('pool')
     expect(decideRoute(square, 1_000_000, { preferPool: true }, true)).toBe('fallback')
+  })
+
+  it('physics routes to the pool from the measured 10k-particle threshold', () => {
+    const physics = lookupKernel('physics.integrate')
+    // decideRoute sees state elements: 10,000 particles x 6.
+    expect(decideRoute(physics, 59_999, undefined, true)).toBe('fallback')
+    expect(decideRoute(physics, 60_000, undefined, true)).toBe('pool')
+    expect(decideRoute(physics, 600_000, undefined, true)).toBe('pool')
+    expect(decideRoute(physics, 600_000, undefined, false)).toBe('fallback')
   })
 
   it('debug.panic goes to the pool (its panic path is the point)', () => {

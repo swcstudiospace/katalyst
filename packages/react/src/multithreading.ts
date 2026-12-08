@@ -23,7 +23,11 @@
 import {
   type BackendKind,
   CancelledError,
+  closePool,
   createPool,
+  definePool,
+  getPool,
+  hasPool,
   type KernelPayload,
   type KernelResult,
   type Pool,
@@ -32,7 +36,7 @@ import {
   type RunOutcome,
 } from '@swcstudio/multithreading'
 import { type UseSuspenseQueryResult, useSuspenseQuery } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { createElement, Fragment, type ReactNode, useEffect, useRef, useState } from 'react'
 
 // ---------------------------------------------------------------------------
 // The refcounted app-singleton pool
@@ -439,4 +443,113 @@ export function useKatalystQuery(
       })
     },
   })
+}
+
+// ---------------------------------------------------------------------------
+// Named pools: PoolsProvider + useNamedPool (SPE-46325)
+// ---------------------------------------------------------------------------
+
+/** One pool a {@link PoolsProvider} defines: a name, or a name + options. */
+export type PoolDefinition = string | { name: string; options?: PoolOptions }
+
+export interface PoolsProviderProps {
+  pools: readonly PoolDefinition[]
+  children: ReactNode
+}
+
+/**
+ * Names a provider defined (as opposed to names defined manually
+ * outside React, which providers borrow but never close).
+ */
+const providerDefinedNames = new Set<string>()
+const namedPoolRefCounts = new Map<string, number>()
+const namedPoolCloseTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+function retainNamedPool(name: string): void {
+  const timer = namedPoolCloseTimers.get(name)
+  if (timer) {
+    clearTimeout(timer)
+    namedPoolCloseTimers.delete(name)
+  }
+  namedPoolRefCounts.set(name, (namedPoolRefCounts.get(name) ?? 0) + 1)
+}
+
+function releaseNamedPool(name: string): void {
+  const refs = Math.max(0, (namedPoolRefCounts.get(name) ?? 0) - 1)
+  if (refs > 0) {
+    namedPoolRefCounts.set(name, refs)
+    return
+  }
+  namedPoolRefCounts.delete(name)
+  if (!providerDefinedNames.has(name)) {
+    return
+  }
+  // The same grace period as the shared singleton: a StrictMode
+  // remount (or a quick route change) re-retains the name and
+  // cancels this close instead of churning the pool.
+  const timer = setTimeout(() => {
+    namedPoolCloseTimers.delete(name)
+    if ((namedPoolRefCounts.get(name) ?? 0) === 0 && providerDefinedNames.has(name)) {
+      providerDefinedNames.delete(name)
+      void closePool(name).catch(() => {
+        // Already closed manually — nothing to do.
+      })
+    }
+  }, CLOSE_GRACE_MS)
+  namedPoolCloseTimers.set(name, timer)
+}
+
+/**
+ * Define a set of named pools for a subtree and close them when
+ * the last provider using them unmounts.
+ *
+ * Definitions happen during render, deliberately: child effects
+ * run before parent effects on mount, so defining in an effect
+ * would be too late for a child's first {@link useNamedPool}.
+ * `definePool` is define-once and lazy (no pool instance exists
+ * until the first `getPool`), so defining in render is cheap and
+ * safe across StrictMode re-renders — a name that is already
+ * defined (by an ancestor provider, or manually via
+ * `definePool`) is borrowed, never redefined and never closed by
+ * this provider.
+ *
+ * Lifetime is refcounted across providers, mirroring the shared
+ * singleton above: when the last provider naming a pool
+ * unmounts, the pool closes after the 250 ms grace period.
+ */
+export function PoolsProvider({ pools, children }: PoolsProviderProps): ReactNode {
+  const names: string[] = []
+  for (const definition of pools) {
+    const name = typeof definition === 'string' ? definition : definition.name
+    const options = typeof definition === 'string' ? undefined : definition.options
+    names.push(name)
+    if (!hasPool(name)) {
+      definePool(name, options)
+      providerDefinedNames.add(name)
+    }
+  }
+  const namesKey = names.join('\n')
+  useEffect(() => {
+    const list = namesKey === '' ? [] : namesKey.split('\n')
+    for (const name of list) {
+      retainNamedPool(name)
+    }
+    return () => {
+      for (const name of list) {
+        releaseNamedPool(name)
+      }
+    }
+  }, [namesKey])
+  return createElement(Fragment, null, children)
+}
+
+/**
+ * The pool defined under `name` by an ancestor
+ * {@link PoolsProvider} (or by a manual `definePool`). Throws
+ * the registry's typed `PoolNotFoundError` during render when no
+ * pool is defined under the name — surface it with an error
+ * boundary, like any other render failure.
+ */
+export function useNamedPool(name: string): Pool {
+  return getPool(name)
 }

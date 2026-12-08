@@ -13,7 +13,7 @@ use rayon::prelude::*;
 
 use crate::{
     ArrayData, DType, JobContext, KernelEntry, KernelError, KernelKind, KernelOutput, KernelParams,
-    Scalar,
+    PhysicsParams, Scalar,
 };
 
 /// Elements processed per parallel chunk. Chunk boundaries are where
@@ -357,6 +357,171 @@ fn sort_asc(
     Ok(KernelOutput::Array(out))
 }
 
+// ---- physics ---------------------------------------------------------------
+
+/// Elements per particle in the interleaved physics state:
+/// `[px, py, pz, vx, vy, vz]`.
+pub(crate) const PARTICLE_STRIDE: usize = 6;
+
+/// Softening length squared of the central attraction
+/// (Plummer-style): keeps the force finite at the centre. A
+/// constant of the kernel's physics — the TS fallback mirrors
+/// this exact value, and the cross-backend contract test asserts
+/// bitwise parity, so change it in both places or neither.
+pub(crate) const PHYSICS_SOFTENING2: f64 = 1e-4;
+
+/// Validate the physics parameter record. Every violation is an
+/// `InvalidParams` error; the fallback backend applies the same
+/// checks in the same order with the same messages.
+fn validate_physics(p: &PhysicsParams) -> Result<u32, KernelError> {
+    let bad = |message: &str| KernelError::InvalidParams {
+        kernel: "physics.integrate".to_string(),
+        message: message.to_string(),
+    };
+    if !p.dt.is_finite() || p.dt <= 0.0 {
+        return Err(bad("dt must be a positive finite number"));
+    }
+    if !p.steps.is_finite() || p.steps.fract() != 0.0 || !(1.0..=10_000.0).contains(&p.steps) {
+        return Err(bad("steps must be an integer in 1..=10000"));
+    }
+    if !p.gravity.is_finite() {
+        return Err(bad("gravity must be finite"));
+    }
+    if !p.damping.is_finite() || p.damping < 0.0 {
+        return Err(bad("damping must be a finite number >= 0"));
+    }
+    if !p.attractor.is_finite() {
+        return Err(bad("attractor must be finite"));
+    }
+    if !p.center.iter().all(|c| c.is_finite()) {
+        return Err(bad("center coordinates must be finite"));
+    }
+    if !p.bounds.iter().all(|b| b.is_finite()) || p.bounds[0] >= p.bounds[1] {
+        return Err(bad("bounds must be finite with boundMin < boundMax"));
+    }
+    if !p.restitution.is_finite() || !(0.0..=1.0).contains(&p.restitution) {
+        return Err(bad("restitution must be in [0, 1]"));
+    }
+    Ok(p.steps as u32)
+}
+
+/// Reflect one axis at the cube bounds: mirror the position
+/// about the wall it crossed and flip the velocity scaled by
+/// restitution, then clamp into the box (a step larger than the
+/// box can reflect past the far wall; the velocity stays
+/// reflected once). NaN positions pass through untouched — every
+/// comparison is false — so NaN particles stay NaN.
+fn bounce_axis(pos: f64, vel: f64, lo: f64, hi: f64, restitution: f64) -> (f64, f64) {
+    let (mut pos, mut vel) = (pos, vel);
+    if pos < lo {
+        pos = 2.0 * lo - pos;
+        vel = -vel * restitution;
+    } else if pos > hi {
+        pos = 2.0 * hi - pos;
+        vel = -vel * restitution;
+    }
+    let pos = if pos < lo {
+        lo
+    } else if pos > hi {
+        hi
+    } else {
+        pos
+    };
+    (pos, vel)
+}
+
+/// One semi-implicit Euler substep for a single particle, in
+/// place. The operation order here IS the numerical contract:
+/// the TS fallback performs the identical operations in the
+/// identical order, and the contract suite asserts bitwise-equal
+/// results across backends.
+fn integrate_particle(s: &mut [f64; PARTICLE_STRIDE], p: &PhysicsParams, damp_factor: f64) {
+    let (px, py, pz) = (s[0], s[1], s[2]);
+    let (mut vx, mut vy, mut vz) = (s[3], s[4], s[5]);
+    let dx = p.center[0] - px;
+    let dy = p.center[1] - py;
+    let dz = p.center[2] - pz;
+    let r2 = dx * dx + dy * dy + dz * dz + PHYSICS_SOFTENING2;
+    let inv_r3 = 1.0 / (r2 * r2.sqrt());
+    let pull = p.attractor * inv_r3;
+    vx = (vx + dx * pull * p.dt) * damp_factor;
+    vy = (vy + (dy * pull - p.gravity) * p.dt) * damp_factor;
+    vz = (vz + dz * pull * p.dt) * damp_factor;
+    let (lo, hi) = (p.bounds[0], p.bounds[1]);
+    let (nx, vx) = bounce_axis(px + vx * p.dt, vx, lo, hi, p.restitution);
+    let (ny, vy) = bounce_axis(py + vy * p.dt, vy, lo, hi, p.restitution);
+    let (nz, vz) = bounce_axis(pz + vz * p.dt, vz, lo, hi, p.restitution);
+    s[0] = nx;
+    s[1] = ny;
+    s[2] = nz;
+    s[3] = vx;
+    s[4] = vy;
+    s[5] = vz;
+}
+
+/// `physics.integrate`: advance an interleaved particle state by
+/// `steps` semi-implicit Euler substeps — softened central
+/// attraction plus gravity, rational velocity damping
+/// (`1 / (1 + damping * dt)`, chosen over `exp` so every backend
+/// computes the identical bits), and cube-bounds bounce.
+///
+/// Particles are independent within a substep, so the state is
+/// processed in parallel particle chunks; the result is bitwise
+/// identical to the sequential fallback by construction (only
+/// IEEE-exact operations in a fixed order; `sqrt` is correctly
+/// rounded on both Rust and JS engines).
+fn physics_integrate(
+    ctx: &JobContext,
+    data: &ArrayData,
+    params: &KernelParams,
+) -> Result<KernelOutput, KernelError> {
+    let p = params.physics("physics.integrate")?;
+    let steps = validate_physics(&p)?;
+    let input = match data {
+        ArrayData::F64(v) => v,
+        other => {
+            return Err(KernelError::TypeMismatch {
+                kernel: "physics.integrate".to_string(),
+                expected: "f64",
+                actual: other.dtype(),
+            })
+        }
+    };
+    if input.len() % PARTICLE_STRIDE != 0 {
+        return Err(KernelError::InvalidInput {
+            kernel: "physics.integrate".to_string(),
+            message: format!(
+                "state length {} is not a multiple of the {}-element particle stride",
+                input.len(),
+                PARTICLE_STRIDE
+            ),
+        });
+    }
+    if input.is_empty() {
+        ctx.report(1.0);
+        return Ok(KernelOutput::Array(ArrayData::F64(Vec::new())));
+    }
+    let damp_factor = 1.0 / (1.0 + p.damping * p.dt);
+    let mut state = input.clone();
+    for step in 0..steps {
+        state.par_chunks_mut(CHUNK * PARTICLE_STRIDE).try_for_each(
+            |chunk| -> Result<(), KernelError> {
+                if ctx.is_cancelled() {
+                    return Err(KernelError::Cancelled);
+                }
+                // The state length is a validated multiple of
+                // the stride, so the as_chunks remainder is empty.
+                for particle in chunk.as_chunks_mut::<PARTICLE_STRIDE>().0 {
+                    integrate_particle(particle, &p, damp_factor);
+                }
+                Ok(())
+            },
+        )?;
+        ctx.report((step + 1) as f32 / steps as f32);
+    }
+    Ok(KernelOutput::Array(ArrayData::F64(state)))
+}
+
 /// Diagnostic kernel that always panics. It exists so the pool's
 /// panic-to-error conversion (and, from JS, promise rejection with the
 /// process surviving) can be verified end to end in production builds,
@@ -471,6 +636,14 @@ pub fn builtin_kernels() -> Vec<KernelEntry> {
             description: "Diagnostic kernel that always panics; verifies panic-to-error conversion.",
             func: debug_panic,
         },
+        KernelEntry {
+            id: "physics.integrate",
+            version: 1,
+            kind: KernelKind::Physics,
+            inputs: &[DType::F64],
+            description: "Advance an interleaved particle state [px,py,pz,vx,vy,vz]*N by `steps` semi-implicit Euler substeps: softened central attraction + gravity, rational damping, cube-bounds bounce. f64 only.",
+            func: physics_integrate,
+        },
     ]
 }
 
@@ -492,7 +665,7 @@ mod tests {
     #[test]
     fn registry_lists_all_builtins() {
         let registry = global_registry();
-        assert_eq!(registry.len(), 12);
+        assert_eq!(registry.len(), 13);
         let ids: Vec<&str> = registry.list().iter().map(|e| e.id).collect();
         assert!(ids.contains(&"map.square"));
         assert!(ids.contains(&"sort.asc"));
@@ -774,5 +947,128 @@ mod tests {
         let err =
             (entry.func)(&ctx, &ArrayData::F64(vec![1.0, 2.0]), &KernelParams::None).unwrap_err();
         assert_eq!(err, KernelError::Cancelled);
+    }
+
+    // ---- physics.integrate ----
+
+    fn phys_params() -> PhysicsParams {
+        PhysicsParams {
+            dt: 0.1,
+            steps: 1.0,
+            gravity: 0.0,
+            damping: 0.0,
+            attractor: 0.0,
+            center: [0.0, 0.0, 0.0],
+            bounds: [-10.0, 10.0],
+            restitution: 0.5,
+        }
+    }
+
+    fn run_physics(data: ArrayData, p: PhysicsParams) -> Result<KernelOutput, KernelError> {
+        run("physics.integrate", data, KernelParams::Physics(p))
+    }
+
+    #[test]
+    fn physics_free_fall_one_step() {
+        // v starts at rest; gravity 10, dt 0.5: vy = -5, py = -2.5.
+        let mut p = phys_params();
+        p.dt = 0.5;
+        p.gravity = 10.0;
+        p.bounds = [-100.0, 100.0];
+        let out = run_physics(ArrayData::F64(vec![0.0; 6]), p).unwrap();
+        let KernelOutput::Array(ArrayData::F64(v)) = out else {
+            panic!("expected f64 array")
+        };
+        assert_eq!(v, vec![0.0, -2.5, 0.0, 0.0, -5.0, 0.0]);
+    }
+
+    #[test]
+    fn physics_bounce_reflects_position_and_velocity() {
+        // py = -9.9 moving at vy = -10 for dt 0.1 lands at -10.9,
+        // reflects about -10 to -9.1 with vy = +10 * 0.5.
+        let p = phys_params();
+        let out = run_physics(ArrayData::F64(vec![0.0, -9.9, 0.0, 0.0, -10.0, 0.0]), p).unwrap();
+        let KernelOutput::Array(ArrayData::F64(v)) = out else {
+            panic!("expected f64 array")
+        };
+        assert_eq!(v, vec![0.0, -9.1, 0.0, 0.0, 5.0, 0.0]);
+    }
+
+    #[test]
+    fn physics_steps_compose_exactly() {
+        let state = vec![
+            1.0, 2.0, 3.0, 0.5, -0.25, 2.0, -4.0, 0.0, 1.0, 1.0, 1.0, -1.0,
+        ];
+        let mut p2 = phys_params();
+        p2.gravity = 3.0;
+        p2.attractor = 2.0;
+        p2.steps = 2.0;
+        let mut p1 = p2;
+        p1.steps = 1.0;
+        let KernelOutput::Array(ArrayData::F64(two)) =
+            run_physics(ArrayData::F64(state.clone()), p2).unwrap()
+        else {
+            panic!("expected f64 array")
+        };
+        let KernelOutput::Array(ArrayData::F64(mid)) =
+            run_physics(ArrayData::F64(state), p1).unwrap()
+        else {
+            panic!("expected f64 array")
+        };
+        let KernelOutput::Array(ArrayData::F64(split)) =
+            run_physics(ArrayData::F64(mid), p1).unwrap()
+        else {
+            panic!("expected f64 array")
+        };
+        assert_eq!(two, split);
+    }
+
+    #[test]
+    fn physics_rejects_bad_inputs() {
+        let good = || ArrayData::F64(vec![0.0; 6]);
+        let mut p = phys_params();
+        p.dt = 0.0;
+        assert!(matches!(
+            run_physics(good(), p),
+            Err(KernelError::InvalidParams { .. })
+        ));
+        let mut p = phys_params();
+        p.steps = 2.5;
+        assert!(matches!(
+            run_physics(good(), p),
+            Err(KernelError::InvalidParams { .. })
+        ));
+        let mut p = phys_params();
+        p.restitution = 1.5;
+        assert!(matches!(
+            run_physics(good(), p),
+            Err(KernelError::InvalidParams { .. })
+        ));
+        let mut p = phys_params();
+        p.bounds = [5.0, -5.0];
+        assert!(matches!(
+            run_physics(good(), p),
+            Err(KernelError::InvalidParams { .. })
+        ));
+        assert!(matches!(
+            run_physics(ArrayData::F64(vec![0.0; 5]), phys_params()),
+            Err(KernelError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            run_physics(ArrayData::I32(vec![0; 6]), phys_params()),
+            Err(KernelError::TypeMismatch {
+                expected: "f64",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn physics_empty_state_is_empty() {
+        let out = run_physics(ArrayData::F64(vec![]), phys_params()).unwrap();
+        let KernelOutput::Array(ArrayData::F64(v)) = out else {
+            panic!("expected f64 array")
+        };
+        assert!(v.is_empty());
     }
 }

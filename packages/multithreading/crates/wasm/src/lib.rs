@@ -22,8 +22,8 @@ use std::sync::Once;
 
 use js_sys::{Float64Array, Int32Array};
 use katalyst_kernels::{
-    global_registry, ArrayData, JobContext, KernelError, KernelOutput, KernelParams, ProgressFn,
-    Scalar,
+    global_registry, ArrayData, JobContext, KernelError, KernelOutput, KernelParams, PhysicsParams,
+    ProgressFn, Scalar,
 };
 use wasm_bindgen::prelude::*;
 
@@ -69,6 +69,28 @@ fn to_js_error(err: KernelError) -> JsError {
 }
 
 fn parse_params(kernel_id: &str, raw: &[f64]) -> Result<KernelParams, JsError> {
+    // The physics kernel takes an 11-number parameter record
+    // (SPE-46326); every other kernel takes 0, 1 or 2.
+    if kernel_id == "physics.integrate" {
+        return match raw {
+            [dt, steps, gravity, damping, attractor, cx, cy, cz, lo, hi, restitution] => {
+                Ok(KernelParams::Physics(PhysicsParams {
+                    dt: *dt,
+                    steps: *steps,
+                    gravity: *gravity,
+                    damping: *damping,
+                    attractor: *attractor,
+                    center: [*cx, *cy, *cz],
+                    bounds: [*lo, *hi],
+                    restitution: *restitution,
+                }))
+            }
+            xs => Err(JsError::new(&format!(
+                "InvalidParams: kernel {kernel_id}: expected exactly 11 numeric parameters, got {}",
+                xs.len()
+            ))),
+        };
+    }
     match raw {
         [] => Ok(KernelParams::None),
         [x] => Ok(KernelParams::One(*x)),

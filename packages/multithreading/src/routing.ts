@@ -46,6 +46,16 @@ export const SORT_POOL_MIN_ELEMENTS = 1_000_000
 export const LIGHT_POOL_MIN_ELEMENTS = 1_000_000
 
 /**
+ * Pool-dispatch `physics.integrate` from this state size
+ * (10,000 particles x 6 elements): the smallest size the
+ * ENGINE-BENCH gate measured, where the pool already beats the
+ * fallback 1.8x (native) / 2.6x (WASM kernel layer) at steps = 4
+ * and 2.3x at steps = 1 (100k). See
+ * `.planning/research/ENGINE-BENCH.md`.
+ */
+export const PHYSICS_POOL_MIN_ELEMENTS = 60_000
+
+/**
  * Decide where one call executes in an auto pool. An explicit
  * `options.backend` always wins; `poolAvailable` is the caller's
  * knowledge that a pool backend exists in this environment (when
@@ -73,6 +83,14 @@ export function decideRoute(
       // The diagnostic kernel exists to verify the pool's
       // panic-to-error path; run it where that path lives.
       return 'pool'
+    case 'physics':
+      // Compute-dense per element (~14 ns per particle-step,
+      // ~55x the map.square class): pooled beat the fallback at
+      // every measured size from 10k particles up, steps 1 and 4
+      // alike (ENGINE-BENCH.md, SPE-46329). Below the threshold a
+      // call costs <= 2.5 ms on the fallback and dispatch is not
+      // worth paying.
+      return size >= PHYSICS_POOL_MIN_ELEMENTS ? 'pool' : 'fallback'
     default:
       // map / reduce / filter — light streaming class.
       return options?.preferPool === true && size > LIGHT_POOL_MIN_ELEMENTS ? 'pool' : 'fallback'
