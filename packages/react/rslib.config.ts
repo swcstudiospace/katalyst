@@ -1,6 +1,8 @@
+import { pluginReact } from '@rsbuild/plugin-react'
 import { defineConfig } from '@rslib/core'
 
 export default defineConfig({
+  plugins: [pluginReact()],
   lib: [
     {
       format: 'esm',
@@ -14,6 +16,7 @@ export default defineConfig({
   source: {
     entry: {
       index: './src/index.tsx',
+      multithreading: './src/multithreading.ts',
     },
   },
 })

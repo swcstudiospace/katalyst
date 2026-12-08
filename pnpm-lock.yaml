@@ -31,31 +31,31 @@ importers:
         version: link:../../packages/react
       '@tanstack/react-form':
         specifier: 1.33.6
-        version: 1.33.6(@types/react@18.3.32)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        version: 1.33.6(@types/react@18.3.32)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)
       '@tanstack/react-query':
         specifier: 5.108.6
-        version: 5.108.6(@types/react@18.3.32)(react@18.3.1)
+        version: 5.108.6(@types/react@18.3.32)(react@18.2.0)
       '@tanstack/react-router':
         specifier: 1.171.0
-        version: 1.171.0(@types/react@18.3.32)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        version: 1.171.0(@types/react@18.3.32)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)
       '@tanstack/react-table':
         specifier: 9.3.1
-        version: 9.3.1(@types/react@18.3.32)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        version: 9.3.1(@types/react@18.3.32)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)
       '@tanstack/react-virtual':
         specifier: 3.14.32
-        version: 3.14.32(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        version: 3.14.32(react-dom@18.2.0(react@18.2.0))(react@18.2.0)
       '@tanstack/table-core':
         specifier: 9.3.1
         version: 9.3.1
       geist:
         specifier: 1.9.2
-        version: 1.9.2(next@16.5.0(@babel/core@7.29.17)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2))
+        version: 1.9.2(next@16.5.0(@babel/core@7.29.17)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)(sass@1.108.2))
       react:
-        specifier: ^18.2.0
-        version: 18.3.1
+        specifier: 18.2.0
+        version: 18.2.0
       react-dom:
-        specifier: ^18.2.0
-        version: 18.3.1(react@18.3.1)
+        specifier: 18.2.0
+        version: 18.2.0(react@18.2.0)
     devDependencies:
       '@biomejs/biome':
         specifier: 2.6.10
@@ -74,13 +74,13 @@ importers:
         version: 0.12.6(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(jsdom@31.0.1)
       '@tanstack/react-router-devtools':
         specifier: 1.167.5
-        version: 1.167.5(@tanstack/react-router@1.171.0(@types/react@18.3.32)(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@tanstack/router-core@1.172.0)(csstype@3.2.4)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        version: 1.167.5(@tanstack/react-router@1.171.0(@types/react@18.3.32)(react-dom@18.2.0(react@18.2.0))(react@18.2.0))(@tanstack/router-core@1.172.0)(csstype@3.2.4)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)
       '@testing-library/dom':
         specifier: 10.4.2
         version: 10.4.2
       '@testing-library/react':
         specifier: 16.3.3
-        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@18.3.7(@types/react@18.3.32))(@types/react@18.3.32)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@18.3.7(@types/react@18.3.32))(@types/react@18.3.32)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)
       '@types/react':
         specifier: ^18.2.30
         version: 18.3.32
@@ -194,7 +194,7 @@ importers:
         version: 2.6.10
       '@rslib/core':
         specifier: 1.1.1
-        version: 1.1.1(core-js@3.51.0)(typescript@5.9.3)
+        version: 1.1.1(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(typescript@5.9.3)
       '@rstest/core':
         specifier: 0.12.6
         version: 0.12.6(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(jsdom@31.0.1)
@@ -209,7 +209,7 @@ importers:
         version: 2.6.10
       '@rslib/core':
         specifier: 1.1.1
-        version: 1.1.1(core-js@3.51.0)(typescript@5.9.3)
+        version: 1.1.1(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(typescript@5.9.3)
       '@rstest/core':
         specifier: 0.12.6
         version: 0.12.6(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(jsdom@31.0.1)
@@ -219,12 +219,30 @@ importers:
 
   packages/multithreading:
     devDependencies:
+      '@biomejs/biome':
+        specifier: 2.6.10
+        version: 2.6.10
       '@napi-rs/cli':
         specifier: 3.12.0
         version: 3.12.0(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(@types/node@26.6.11)
+      '@rslib/core':
+        specifier: 1.1.1
+        version: 1.1.1(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(typescript@5.9.3)
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(jsdom@31.0.1)
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: ^5.3.0
+        version: 5.9.3
 
   packages/react:
     dependencies:
+      '@swcstudio/multithreading':
+        specifier: workspace:*
+        version: link:../multithreading
       '@tanstack/react-query':
         specifier: 5.108.6
         version: 5.108.6(@types/react@18.3.32)(react@18.2.0)
@@ -235,15 +253,30 @@ importers:
       '@biomejs/biome':
         specifier: 2.6.10
         version: 2.6.10
+      '@rsbuild/plugin-react':
+        specifier: 2.1.1
+        version: 2.1.1(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0))(@rspack/core@2.3.6(@module-federation/runtime-tools@2.9.7)(@swc/helpers@0.5.24))
       '@rslib/core':
         specifier: 1.1.1
-        version: 1.1.1(core-js@3.51.0)(typescript@5.9.3)
+        version: 1.1.1(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(typescript@5.9.3)
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(jsdom@31.0.1)
+      '@testing-library/dom':
+        specifier: 10.4.2
+        version: 10.4.2
+      '@testing-library/react':
+        specifier: 16.3.3
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@18.3.7(@types/react@18.3.32))(@types/react@18.3.32)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)
       '@types/react':
         specifier: ^18.2.30
         version: 18.3.32
       '@types/react-dom':
         specifier: ^18.2.14
         version: 18.3.7(@types/react@18.3.32)
+      jsdom:
+        specifier: 31.0.1
+        version: 31.0.1
       react:
         specifier: 18.2.0
         version: 18.2.0
@@ -4376,11 +4409,6 @@ packages:
     peerDependencies:
       react: ^18.2.0
 
-  react-dom@18.3.1:
-    resolution: {integrity: sha512-5m4nQKp+rZRb09LNH59GM4BxTh9251/ylbKIbpe7TpGxfJ+9kv6BLkLBXIjjspbgbnIBNqlI23tRnTWT0snUIw==}
-    peerDependencies:
-      react: ^18.3.1
-
   react-is@17.0.2:
     resolution: {integrity: sha512-w2GsyukL62IJnlaff/nRegPQR94C/XXamvMWmSHRJ4y7Ts/4ocGRmTHvOs8PSE6pB3dWOrD/nueuU5sduBsQ4w==}
 
@@ -4394,10 +4422,6 @@ packages:
 
   react@18.2.0:
     resolution: {integrity: sha512-/3IjMdb2L9QbBdWiW5e3P2/npwMBaU9mHCSCUzNln0ZCYbcfTsGbTJrU/kGemdH2IWmB2ioZ+zkxtmq6g09fGQ==}
-    engines: {node: '>=0.10.0'}
-
-  react@18.3.1:
-    resolution: {integrity: sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==}
     engines: {node: '>=0.10.0'}
 
   readdirp@4.1.2:
@@ -7179,7 +7203,7 @@ snapshots:
       - '@rspack/core'
       - webpack
 
-  '@rslib/core@1.1.1(core-js@3.51.0)(typescript@5.9.3)':
+  '@rslib/core@1.1.1(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(typescript@5.9.3)':
     dependencies:
       '@rsbuild/core': 2.3.8(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)
       rsbuild-plugin-dts: 1.1.1(@rsbuild/core@2.3.8(core-js@3.51.0))(typescript@5.9.3)
@@ -7678,11 +7702,11 @@ snapshots:
       solid-transition-group: 0.2.3(solid-js@1.9.20)
       superjson: 2.2.7
 
-  '@tanstack/react-form@1.33.6(@types/react@18.3.32)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+  '@tanstack/react-form@1.33.6(@types/react@18.3.32)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)':
     dependencies:
       '@tanstack/form-core': 1.33.6
-      '@tanstack/react-store': 0.11.4(@types/react@18.3.32)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
-      react: 18.3.1
+      '@tanstack/react-store': 0.11.4(@types/react@18.3.32)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)
+      react: 18.2.0
     transitivePeerDependencies:
       - '@types/react'
       - react-dom
@@ -7702,19 +7726,12 @@ snapshots:
     optionalDependencies:
       '@types/react': 18.3.32
 
-  '@tanstack/react-query@5.108.6(@types/react@18.3.32)(react@18.3.1)':
+  '@tanstack/react-router-devtools@1.167.5(@tanstack/react-router@1.171.0(@types/react@18.3.32)(react-dom@18.2.0(react@18.2.0))(react@18.2.0))(@tanstack/router-core@1.172.0)(csstype@3.2.4)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)':
     dependencies:
-      '@tanstack/query-core': 5.108.6
-      react: 18.3.1
-    optionalDependencies:
-      '@types/react': 18.3.32
-
-  '@tanstack/react-router-devtools@1.167.5(@tanstack/react-router@1.171.0(@types/react@18.3.32)(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@tanstack/router-core@1.172.0)(csstype@3.2.4)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
-    dependencies:
-      '@tanstack/react-router': 1.171.0(@types/react@18.3.32)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@tanstack/react-router': 1.171.0(@types/react@18.3.32)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)
       '@tanstack/router-devtools-core': 1.168.5(@tanstack/router-core@1.172.0)(csstype@3.2.4)
-      react: 18.3.1
-      react-dom: 18.3.1(react@18.3.1)
+      react: 18.2.0
+      react-dom: 18.2.0(react@18.2.0)
     optionalDependencies:
       '@tanstack/router-core': 1.172.0
     transitivePeerDependencies:
@@ -7728,17 +7745,6 @@ snapshots:
       isbot: 5.2.5
       react: 18.2.0
       react-dom: 18.2.0(react@18.2.0)
-    transitivePeerDependencies:
-      - '@types/react'
-
-  '@tanstack/react-router@1.171.0(@types/react@18.3.32)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
-    dependencies:
-      '@tanstack/history': 1.162.5
-      '@tanstack/react-store': 0.11.4(@types/react@18.3.32)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
-      '@tanstack/router-core': 1.172.0
-      isbot: 5.2.5
-      react: 18.3.1
-      react-dom: 18.3.1(react@18.3.1)
     transitivePeerDependencies:
       - '@types/react'
 
@@ -7828,29 +7834,20 @@ snapshots:
     optionalDependencies:
       '@types/react': 18.3.32
 
-  '@tanstack/react-store@0.11.4(@types/react@18.3.32)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+  '@tanstack/react-table@9.3.1(@types/react@18.3.32)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)':
     dependencies:
-      '@tanstack/store': 0.11.3
-      react: 18.3.1
-      react-dom: 18.3.1(react@18.3.1)
-      use-sync-external-store: 1.7.0(react@18.3.1)
-    optionalDependencies:
-      '@types/react': 18.3.32
-
-  '@tanstack/react-table@9.3.1(@types/react@18.3.32)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
-    dependencies:
-      '@tanstack/react-store': 0.11.4(@types/react@18.3.32)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@tanstack/react-store': 0.11.4(@types/react@18.3.32)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)
       '@tanstack/table-core': 9.3.1
-      react: 18.3.1
+      react: 18.2.0
     transitivePeerDependencies:
       - '@types/react'
       - react-dom
 
-  '@tanstack/react-virtual@3.14.32(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+  '@tanstack/react-virtual@3.14.32(react-dom@18.2.0(react@18.2.0))(react@18.2.0)':
     dependencies:
       '@tanstack/virtual-core': 3.19.17
-      react: 18.3.1
-      react-dom: 18.3.1(react@18.3.1)
+      react: 18.2.0
+      react-dom: 18.2.0(react@18.2.0)
 
   '@tanstack/router-core@1.172.0':
     dependencies:
@@ -8002,12 +7999,12 @@ snapshots:
       picocolors: 1.1.1
       pretty-format: 27.5.1
 
-  '@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@18.3.7(@types/react@18.3.32))(@types/react@18.3.32)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+  '@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@18.3.7(@types/react@18.3.32))(@types/react@18.3.32)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)':
     dependencies:
       '@babel/runtime': 7.29.17
       '@testing-library/dom': 10.4.2
-      react: 18.3.1
-      react-dom: 18.3.1(react@18.3.1)
+      react: 18.2.0
+      react-dom: 18.2.0(react@18.2.0)
     optionalDependencies:
       '@types/react': 18.3.32
       '@types/react-dom': 18.3.7(@types/react@18.3.32)
@@ -8621,9 +8618,9 @@ snapshots:
 
   function-bind@1.1.2: {}
 
-  geist@1.9.2(next@16.5.0(@babel/core@7.29.17)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2)):
+  geist@1.9.2(next@16.5.0(@babel/core@7.29.17)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)(sass@1.108.2)):
     dependencies:
-      next: 16.5.0(@babel/core@7.29.17)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2)
+      next: 16.5.0(@babel/core@7.29.17)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)(sass@1.108.2)
 
   gensync@1.0.0-beta.2: {}
 
@@ -9088,7 +9085,7 @@ snapshots:
 
   negotiator@0.6.4: {}
 
-  next@16.5.0(@babel/core@7.29.17)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2):
+  next@16.5.0(@babel/core@7.29.17)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)(sass@1.108.2):
     dependencies:
       '@next/env': 16.5.0
       '@next/safe-image-optimization': 0.0.5
@@ -9096,9 +9093,9 @@ snapshots:
       baseline-browser-mapping: 2.11.42
       caniuse-lite: 1.0.30001830
       postcss: 8.5.23
-      react: 18.3.1
-      react-dom: 18.3.1(react@18.3.1)
-      styled-jsx: 5.1.6(@babel/core@7.29.17)(react@18.3.1)
+      react: 18.2.0
+      react-dom: 18.2.0(react@18.2.0)
+      styled-jsx: 5.1.6(@babel/core@7.29.17)(react@18.2.0)
     optionalDependencies:
       '@next/swc-darwin-arm64': 16.5.0
       '@next/swc-darwin-x64': 16.5.0
@@ -9302,12 +9299,6 @@ snapshots:
       react: 18.2.0
       scheduler: 0.23.2
 
-  react-dom@18.3.1(react@18.3.1):
-    dependencies:
-      loose-envify: 1.4.0
-      react: 18.3.1
-      scheduler: 0.23.2
-
   react-is@17.0.2: {}
 
   react-refresh@0.18.0: {}
@@ -9315,10 +9306,6 @@ snapshots:
   react-refresh@0.19.0: {}
 
   react@18.2.0:
-    dependencies:
-      loose-envify: 1.4.0
-
-  react@18.3.1:
     dependencies:
       loose-envify: 1.4.0
 
@@ -9698,10 +9685,10 @@ snapshots:
 
   strip-final-newline@3.0.0: {}
 
-  styled-jsx@5.1.6(@babel/core@7.29.17)(react@18.3.1):
+  styled-jsx@5.1.6(@babel/core@7.29.17)(react@18.2.0):
     dependencies:
       client-only: 0.0.1
-      react: 18.3.1
+      react: 18.2.0
     optionalDependencies:
       '@babel/core': 7.29.17
 
@@ -9893,10 +9880,6 @@ snapshots:
   use-sync-external-store@1.7.0(react@18.2.0):
     dependencies:
       react: 18.2.0
-
-  use-sync-external-store@1.7.0(react@18.3.1):
-    dependencies:
-      react: 18.3.1
 
   util-deprecate@1.0.2: {}
 

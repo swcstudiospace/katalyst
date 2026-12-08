@@ -1,12 +1,29 @@
 {
-  "description": "Katalyst multithreading: napi-rs v3 bindings over the pure-Rust kernel registry and rayon pool (katalyst-kernels).",
+  "description": "Katalyst multithreading: one isomorphic TS interface over the Rust kernel core (crates/kernels) with three backends \u2014 native (napi-rs/rayon, server-only), Web Worker + WASM (browser), and a pure-TS main-thread fallback.",
   "devDependencies": {
-    "@napi-rs/cli": "3.12.0"
+    "@biomejs/biome": "2.6.10",
+    "@napi-rs/cli": "3.12.0",
+    "@rslib/core": "1.1.1",
+    "@rstest/core": "0.12.6",
+    "@types/node": "26.6.11",
+    "typescript": "^5.3.0"
   },
   "engines": {
     "node": ">=18"
   },
-  "main": "index.js",
+  "exports": {
+    ".": {
+      "browser": "./dist/browser.js",
+      "default": "./dist/index.js",
+      "node": "./dist/node.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./worker-entry": {
+      "default": "./dist/worker-entry.js",
+      "types": "./dist/worker-entry.d.ts"
+    }
+  },
+  "main": "./dist/index.js",
   "name": "@swcstudio/multithreading",
   "napi": {
     "binaryName": "katalyst-native",
@@ -16,11 +33,16 @@
   },
   "private": true,
   "scripts": {
-    "build": "PATH=\"$HOME/.cargo/bin:$PATH\" napi build --platform --release --manifest-path crates/native/Cargo.toml --output-dir .",
-    "build:debug": "PATH=\"$HOME/.cargo/bin:$PATH\" napi build --platform --manifest-path crates/native/Cargo.toml --output-dir .",
+    "build": "pnpm run build:native && pnpm run build:wasm && pnpm run build:ts",
+    "build:debug": "PATH=\"$HOME/.cargo/bin:$PATH\" napi build --platform --manifest-path crates/native/Cargo.toml --output-dir . --js index.cjs",
+    "build:native": "PATH=\"$HOME/.cargo/bin:$PATH\" napi build --platform --release --manifest-path crates/native/Cargo.toml --output-dir . --js index.cjs",
+    "build:ts": "rslib build",
     "lint": "biome check .",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.cjs && rstest run",
+    "typecheck": "tsc --noEmit",
+    "build:wasm": "PATH=\"$HOME/.cargo/bin:$PATH\" cargo build -p katalyst-wasm --target wasm32-unknown-unknown --release && PATH=\"$HOME/.cargo/bin:$PATH\" wasm-bindgen --target web --out-dir wasm --out-name katalyst_wasm target/wasm32-unknown-unknown/release/katalyst_wasm.wasm"
   },
-  "types": "index.d.ts",
+  "type": "module",
+  "types": "./dist/index.d.ts",
   "version": "0.1.0"
 }
