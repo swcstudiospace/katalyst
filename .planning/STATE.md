@@ -322,8 +322,11 @@ PRs (see GitHub home + merge, below).
   "v0.2.0 Showcase, Docs & Polish" on project P-SPE-12 with 6 phase
   issues + sub-issues; Notion mirrors under the v0.1 program page.
   Full map: TRACKING-MAP.md in the v0.2 goal workspace.
-- Status: **materialised, phases not started.** Execution starts on
-  Ove's go, phase by phase, as in v0.1.
+- Status: Phase 1 (SPE-46316) **COMPLETE** on branch
+  `v0.2/phase-1-foundations` (2026-12-08) — summary in
+  `.planning/phases/v0.2-01-foundations/SUMMARY.md`; merge via the
+  5/5 + green-CI PR gate. Phases 2-6 not started; execution
+  continues phase by phase on Ove's go, as in v0.1.
 - Ship rule (this milestone's brief): PR merges require Muse
   Code Review **5/5** AND all-green CI. Greptile stays skipped.
 
