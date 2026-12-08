@@ -58,7 +58,32 @@ lint/format; merges via PR with all CI green; Greptile review skipped.
     `deno run` form (E7 flag set). Close-out smoke: `deno task build`
     from a clean dist exit 0; `deno task dev` served HTTP 200 on :8000,
     then stopped cleanly.
-- Phase 2 (Ecosystem integration, SPE-46098): NEXT, not started.
+- Phase 2: **COMPLETE** on branch `phase-2-ecosystem` (Linear SPE-46098).
+  Per-plan evidence: `.planning/phases/02-ecosystem/SUMMARY.md`.
+  Final verification on the branch tip: `pnpm install`, `turbo build`,
+  `turbo lint`, `turbo typecheck`, `turbo test`, `biome check` all
+  exit 0; 10 Rstest tests green (core 3, example 5, ai 2); lockfile
+  `grep -c vite` = 0; example `deno task build` exit 0. Not merged —
+  branched from `phase-1-foundation`, PR route still waits on the
+  GitHub-home decision.
+  - SPE-46101 (Rstack seam): DONE. `packages/core` created; Rslib
+    builds `packages/*`; Rstest is the test runner; Rsdoctor dev-only
+    via EMP's built-in `debug.rsdoctor` (analyze script). ADR:
+    `.planning/research/RSTACK-SEAM.md`.
+  - SPE-46099 (Query + Router): DONE. `@swcstudio/react`
+    (createKatalystQueryClient + KatalystProvider, devtools dev-only);
+    example rewired to code-based TanStack Router (choice recorded in
+    docs/DECISIONS.md) with a Query-backed home route.
+  - SPE-46100 (Table/Form/Virtual): DONE. Showcase route exercises
+    Table v9 (sortable, `useTable` + table-core features), Form
+    (validators block invalid submits) and Virtual (500 rows,
+    windowed); 5 Rstest component tests green in the example.
+  - SPE-46102 (Vercel layer): DONE. `@swcstudio/ai` facade over AI
+    SDK v7 (`ai` 7.1.1) with mock-model tests (no keys, no network);
+    Geist Sans/Mono via CSS `@font-face` from the `geist` package.
+  - SPE-46103 (Decision log): DONE. `docs/DECISIONS.md` records every
+    include/exclude/defer verdict with sources; linked from README.
+- Phase 3 (TanStack Start EMP spike, SPE-46104): NEXT, not started.
 - Phases 3-7: not started.
 
 ## Open items
@@ -85,3 +110,19 @@ lint/format; merges via PR with all CI green; Greptile review skipped.
   Deno 2.9.6 (`/root/.deno/bin/deno`). pnpm 11 note: build-script approval
   lives in `pnpm-workspace.yaml` as an `allowBuilds` map (the pnpm-10
   `onlyBuiltDependencies` field is ignored).
+
+## Pinned versions (Phase 2, 2026-12-08)
+
+- TanStack: `@tanstack/react-query` 5.108.6 (+ devtools 5.108.6),
+  `@tanstack/react-router` 1.171.0 (+ devtools 1.167.5),
+  `@tanstack/react-table` 9.3.1 with `@tanstack/table-core` 9.3.1
+  (v9 API — the v8 shape lives in the package's `./legacy` entry and
+  is not used), `@tanstack/react-form` 1.33.6,
+  `@tanstack/react-virtual` 3.14.32.
+- Rstack seam: `@rslib/core` 1.1.1, `@rstest/core` 0.12.6
+  (+ `@rsbuild/plugin-react` 2.1.1 for JSX in tests), Rsdoctor
+  1.6.3 as bundled by EMP 4.0.1.
+- Vercel layer: `ai` 7.1.1 (v7 line pinned deliberately; facade in
+  `@swcstudio/ai`), `geist` 1.9.2 (font files only).
+- Test support in the example: `@testing-library/react` 16.3.3,
+  `@testing-library/dom` 10.4.2, `jsdom` 31.0.1.

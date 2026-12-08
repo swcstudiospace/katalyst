@@ -1,12 +1,13 @@
 import './App.css'
-import React from 'react'
+import { KatalystProvider } from '@swcstudio/react'
+import { RouterProvider } from '@tanstack/react-router'
+import { router } from './router'
 
 const App = () => {
   return (
-    <div className="content">
-      <h1>EMP with React</h1>
-      <p>Start building wonderful things with EMP.</p>
-    </div>
+    <KatalystProvider devtools>
+      <RouterProvider router={router} />
+    </KatalystProvider>
   )
 }
 
