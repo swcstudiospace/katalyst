@@ -107,6 +107,15 @@ describe('routing table (Phase 4 bench evidence)', () => {
     expect(decideRoute(square, 1_000_000, { preferPool: true }, true)).toBe('fallback')
   })
 
+  it('physics routes to the pool from the measured 10k-particle threshold', () => {
+    const physics = lookupKernel('physics.integrate')
+    // decideRoute sees state elements: 10,000 particles x 6.
+    expect(decideRoute(physics, 59_999, undefined, true)).toBe('fallback')
+    expect(decideRoute(physics, 60_000, undefined, true)).toBe('pool')
+    expect(decideRoute(physics, 600_000, undefined, true)).toBe('pool')
+    expect(decideRoute(physics, 600_000, undefined, false)).toBe('fallback')
+  })
+
   it('debug.panic goes to the pool (its panic path is the point)', () => {
     expect(decideRoute(panic, 4, undefined, true)).toBe('pool')
     expect(decideRoute(panic, 4, undefined, false)).toBe('fallback')
