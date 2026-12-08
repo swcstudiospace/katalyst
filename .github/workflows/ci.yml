@@ -4,6 +4,10 @@
 #   pnpm install --frozen-lockfile && pnpm build && pnpm lint &&
 #   pnpm typecheck && pnpm test
 # Greptile review is intentionally absent (skipped by standing policy).
+# Self-hosted migration (2026-12-08): jobs run on the estate runner
+# vps-1 ([self-hosted, vps]) — hosted runners are budget-blocked.
+# The setup steps below (pnpm, setup-node, rust-toolchain) provision
+# everything the hosted image used to provide; nothing else changed.
 # Node matrix starts at 22: the pinned pnpm 11 requires Node >= 22.13.
 name: CI
 
@@ -14,7 +18,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, vps]
     strategy:
       matrix:
         node: [22, 24]
@@ -43,7 +47,7 @@ jobs:
   # framework first (the multithreading package compiles its
   # napi + WASM artifacts during `pnpm build`).
   scaffold-proof:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, vps]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
