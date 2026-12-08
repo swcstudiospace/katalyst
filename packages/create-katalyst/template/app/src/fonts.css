@@ -1,47 +1,15 @@
 @font-face {
-  font-family: "Geist Sans";
-  src: url("./assets/fonts/Geist-Regular.woff2") format("woff2");
-  font-weight: 400;
+  font-family: "Anybody";
+  src: url("./assets/fonts/Anybody-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 50% 150%;
   font-style: normal;
   font-display: swap;
 }
 
-@font-face {
-  font-family: "Geist Sans";
-  src: url("./assets/fonts/Geist-Medium.woff2") format("woff2");
-  font-weight: 500;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Geist Sans";
-  src: url("./assets/fonts/Geist-SemiBold.woff2") format("woff2");
-  font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Geist Sans";
-  src: url("./assets/fonts/Geist-Bold.woff2") format("woff2");
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Geist Mono";
-  src: url("./assets/fonts/GeistMono-Regular.woff2") format("woff2");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Geist Mono";
-  src: url("./assets/fonts/GeistMono-Medium.woff2") format("woff2");
-  font-weight: 500;
-  font-style: normal;
-  font-display: swap;
+:root {
+  --font-anybody: "Anybody";
+  --font-display: var(--font-anybody), system-ui, sans-serif;
+  --font-sans: var(--font-anybody), system-ui, sans-serif;
+  --font-mono: var(--font-anybody), system-ui, sans-serif;
 }

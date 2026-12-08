@@ -7,7 +7,7 @@ proven configuration, distilled — not a hand-written approximation.
 
 | Template tree | Copied from | Notes |
 | --- | --- | --- |
-| `template/app/` | `apps/example/` (every git-tracked file) | The Phase 1–5 example app: EMP config, tsconfig, `deno.json` tasks, Rstest config, all sources, showcase components, tests and Geist fonts. |
+| `template/app/` | `apps/example/` (every git-tracked file) | The Phase 1–5 example app: EMP config, tsconfig, `deno.json` tasks, Rstest config, all sources, showcase components, tests and the Anybody font. |
 | `template/root/` | Repo root `package.json`, `turbo.json`, `biome.json`, `pnpm-workspace.yaml`, `.gitignore` | The monorepo wiring. The `minimumReleaseAgeExclude` entry was dropped from the workspace file: it names `@napi-rs/cli`, a framework-repo build tool the scaffold does not use. |
 
 ## Distillation edits (the only differences from the sources)
@@ -27,15 +27,15 @@ proven configuration, distilled — not a hand-written approximation.
    since a scaffolded project does not contain `docs/DECISIONS.md`.
 
 `__KATALYST_NAME__` is the only placeholder, and it is substituted
-only in text files. Binary assets (the six Geist `.woff2` fonts)
-are copied byte-identical — verified by checksum against
+only in text files. Binary assets (the Anybody variable `.woff2` font
+and the brand PNG/ICO assets) are copied byte-identical — verified by checksum against
 `apps/example` at authoring time.
 
 ## Pinned versions
 
 Every dependency in `template/app/package.json` is the exact
 version the framework lockfile resolved (EMP 4.0.1 line,
-TanStack pins, React 18.2.0, `geist` 1.9.2, Biome 2.6.10,
+TanStack pins, React 18.2.0, Biome 2.6.10,
 Rstest 0.12.6, `@rsbuild/plugin-react` 2.1.1 — see
 `.planning/STATE.md`, "Pinned versions"). No version in the
 template was invented; if the framework bumps a pin, the template

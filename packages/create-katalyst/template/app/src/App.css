@@ -1,13 +1,13 @@
 body {
   margin: 0;
   color: #fff;
-  font-family: "Geist Sans", Inter, Avenir, Helvetica, Arial, sans-serif;
+  font-family: var(--font-sans);
   background-image: linear-gradient(to bottom, #020917, #101725);
 }
 
 code,
 .mono {
-  font-family: "Geist Mono", ui-monospace, monospace;
+  font-family: var(--font-mono);
 }
 
 .content {
@@ -66,6 +66,7 @@ code,
 
 .brand-name {
   color: #fff;
+  font-family: var(--font-display);
   font-size: 1.15rem;
   font-weight: 600;
   letter-spacing: 0.01em;

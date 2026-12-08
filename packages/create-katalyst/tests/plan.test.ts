@@ -105,8 +105,8 @@ describe('buildPlan — external (sibling project)', () => {
     expect(yaml).toContain('allowBuilds:')
   })
 
-  it('copies the Geist fonts as binary ops (byte-identical, no substitution)', () => {
-    const font = plan.ops.find((op) => op.destRel.endsWith('Geist-Regular.woff2'))
+  it('copies the Anybody font as a binary op (byte-identical, no substitution)', () => {
+    const font = plan.ops.find((op) => op.destRel.endsWith('Anybody-Variable.woff2'))
     expect(font?.kind).toBe('copy')
     if (font?.kind === 'copy') {
       expect(font.binary).toBe(true)
