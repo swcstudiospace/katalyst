@@ -11,12 +11,14 @@
 import { AutoPool } from './auto'
 import { KatalystError } from './errors'
 import { FallbackPool } from './fallback'
+import { registerPoolFactory } from './pools'
 import type { Pool, PoolOptions } from './types'
 
 export { AutoPool } from './auto'
 export * from './errors'
 export { FallbackPool, runFallbackKernel } from './fallback'
 export * from './kernels'
+export * from './pools'
 export * from './routing'
 export * from './types'
 
@@ -35,3 +37,5 @@ export function createPool(options?: PoolOptions): Pool {
   }
   return new AutoPool(null, new FallbackPool(options))
 }
+
+registerPoolFactory(createPool)

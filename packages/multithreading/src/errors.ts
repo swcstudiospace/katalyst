@@ -19,6 +19,8 @@ export type KatalystErrorCode =
   | 'Cancelled'
   | 'Panicked'
   | 'Kernel'
+  | 'PoolAlreadyDefined'
+  | 'PoolNotFound'
 
 export class KatalystError extends Error {
   readonly code: KatalystErrorCode
@@ -83,6 +85,24 @@ export class CancelledError extends KatalystError {
 export class PanickedError extends KatalystError {
   constructor(message: string) {
     super('Panicked', message)
+  }
+}
+
+/**
+ * A named pool with this name is already defined (SPE-46324).
+ * The named-pool registry is define-once: two definitions under
+ * one name can never silently diverge.
+ */
+export class PoolAlreadyDefinedError extends KatalystError {
+  constructor(name: string) {
+    super('PoolAlreadyDefined', `pool already defined: ${name}`)
+  }
+}
+
+/** No pool is defined under this name (SPE-46324). */
+export class PoolNotFoundError extends KatalystError {
+  constructor(name: string) {
+    super('PoolNotFound', `pool not found: ${name}`)
   }
 }
 
