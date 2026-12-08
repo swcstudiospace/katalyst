@@ -83,8 +83,32 @@ lint/format; merges via PR with all CI green; Greptile review skipped.
     Geist Sans/Mono via CSS `@font-face` from the `geist` package.
   - SPE-46103 (Decision log): DONE. `docs/DECISIONS.md` records every
     include/exclude/defer verdict with sources; linked from README.
-- Phase 3 (TanStack Start EMP spike, SPE-46104): NEXT, not started.
-- Phases 3-7: not started.
+- Phase 3 (TanStack Start EMP spike, SPE-46104): **COMPLETE** on branch
+  `phase-3-start-spike`. Verdict: **FAILS** — TanStack Start cannot be
+  integrated into EMP 4.0.1. Root cause: Start's Rsbuild integration
+  requires an environments model, a server-function compiler
+  transform, plugin-generated virtual modules and dev-server
+  lifecycle hooks; EMP's entire plugin surface is
+  `{ name, rsConfig(store) }` over a single web compilation.
+  Evidence: `.planning/research/START-SPIKE.md`; per-plan summary:
+  `.planning/phases/03-start-spike/SUMMARY.md`.
+  - SPE-46105 (Adapt the Rsbuild plugin to EMP's chain): DONE. Two
+    attempts recorded with exact errors (plugin-contract
+    `t.rsConfig is not a function`; untransformed server graph
+    dragging `node:async_hooks` into the web bundle).
+  - SPE-46106 (Feature proof inside EMP): DONE as negative evidence.
+    No Start feature is reachable inside EMP; server functions
+    proven runtime-context-bound (`No Start context found in
+    AsyncLocalStorage`); the in-process smoke test is committed as
+    `it.skip` with the three-link blocker chain documented in it.
+  - SPE-46108 (Fallback): DONE. `apps/start-rsbuild` (official
+    Rsbuild path, @rsbuild/core 2.3.8) builds exit 0 and serves
+    SSR + server function + streaming over HTTP under Node AND
+    Deno (runtime of record).
+  - SPE-46107 (Timebox report): DONE. Verdict in START-SPIKE.md;
+    DECISIONS.md TanStack Start entry updated from Defer to the
+    verdict; the Vite guardrail is now a package-presence check.
+- Phases 4-7: not started.
 
 ## Open items
 
