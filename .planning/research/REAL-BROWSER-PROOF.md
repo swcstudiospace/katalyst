@@ -61,8 +61,10 @@ page and workers self-contained. The framework lib stays an
 external CDN UMD, as EMP intends. Follow-on: @empjs/share's
 bundled runtime then reads a bare `window` global while starting
 in workers (workers expose `self`); `worker-entry.ts` in
-@swcstudio/multithreading now aliases `window` to the worker
-global scope before that deferred startup runs.
+@swcstudio/multithreading now installs a bare-object `window`
+stand-in before that deferred startup runs (deliberately not
+the worker global scope — see the comment in worker-entry.ts;
+narrowed during the PR #9 review round).
 
 ## Notes
 

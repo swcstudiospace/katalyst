@@ -18,15 +18,23 @@ import { runWasmKernel } from './wasm-kernels'
 
 // The app build's federation setup (@empjs/share) injects its
 // runtime into every entry, workers included, and that runtime
-// reads a bare `window` global while starting up. Module workers
-// expose `self`, not `window`, so the injected startup threw
-// "window is not defined" in every worker (SPE-46318, first
-// real-browser run). This entry module evaluates before the
-// injected deferred startup hooks, so alias `window` to the
-// worker's own global scope first.
-const globalScope = globalThis as unknown as { window?: unknown }
+// reads a bare `window` global while starting up (it reads
+// `window.EMPShareGlobalVal` and assigns
+// `window.EMP_SHARE_RUNTIME`). Module workers expose `self`, not
+// `window`, so the injected startup threw "window is not
+// defined" in every worker (SPE-46318, first real-browser run).
+// This entry module evaluates before the injected deferred
+// startup hooks, so install the stand-in first. It is
+// deliberately a bare object, NOT the worker's global scope:
+// aliasing `window` to globalThis would hand every
+// `typeof window` feature check in bundled code a full
+// window-like global (postMessage, addEventListener, fetch all
+// present) and invite DOM-environment branches inside a worker;
+// the empty object satisfies the share runtime's two accesses
+// and exposes none of that surface.
+const globalScope = globalThis as unknown as { window?: object }
 if (typeof globalScope.window === 'undefined') {
-  globalScope.window = globalThis
+  globalScope.window = {}
 }
 
 interface WorkerGlobal {

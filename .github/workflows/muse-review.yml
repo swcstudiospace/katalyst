@@ -79,7 +79,11 @@ jobs:
               echo "could not resolve PR #$pr with gh" >&2
               exit 1
             fi
-            read -r resolved_ref resolved_sha resolved_author <<< "$pr_tsv"
+            IFS=$'\t' read -r resolved_ref resolved_sha resolved_author <<< "$pr_tsv"
+            if ! [[ "$resolved_sha" =~ ^[0-9a-f]{40}$ ]] || [ -z "$resolved_ref" ] || [ -z "$resolved_author" ]; then
+              echo "malformed @tsv from gh pr view: expected ref, 40-hex sha, author" >&2
+              exit 1
+            fi
             if [ -z "$ref" ]; then ref="$resolved_ref"; fi
             if [ -z "$sha" ]; then sha="$resolved_sha"; fi
             if [ -z "$author" ]; then author="$resolved_author"; fi
@@ -122,16 +126,21 @@ jobs:
           fi
 
       # Muse ships as a raw binary from the lookaside manifest (no npm/Brew/pip
-      # build); pin the verified 1.4.18-R8587.1 and verify sha256 from the manifest.
+      # build); the version AND the artifact sha256 are pinned in this file
+      # (sha256 verified against the downloaded artifact on 2026-12-08). The
+      # manifest only locates the download URL — a checksum fetched from the
+      # same origin as the binary authenticates nothing, so the manifest's
+      # sha must equal the in-repo pin or the step fails closed.
       - name: Install Muse binary
         env:
           MUSE_VERSION: "1.4.18-R8587.1"
+          MUSE_SHA256: "57732db89e25a58196c923b3790aa3e2a85b8d1ad5094492384792260e65b538"
         run: |
           set -euo pipefail
           base="https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=${MUSE_VERSION}&file=manifest.json"
           curl -fsSL "$base" -o manifest.json
           python3 - <<'PY'
-          import json, sys, urllib.request
+          import json, os, sys, urllib.request
           from pathlib import Path
           manifest = json.loads(Path("manifest.json").read_text())
           def candidates(node):
@@ -155,9 +164,13 @@ jobs:
               print("::error::muse manifest has no linux x86 artifact with url+sha256", file=sys.stderr)
               print(f"manifest keys: {list(manifest) if isinstance(manifest, dict) else type(manifest)}", file=sys.stderr)
               sys.exit(1)
+          pinned = os.environ["MUSE_SHA256"]
+          if pick[1] != pinned:
+              print("::error::manifest sha256 does not match the in-repo MUSE_SHA256 pin", file=sys.stderr)
+              sys.exit(1)
           print(f"downloading muse artifact from manifest ({len(pick[0])} char url)", file=sys.stderr)
           Path("muse-download").write_bytes(urllib.request.urlopen(pick[0]).read())
-          Path("muse-sha.txt").write_text(pick[1])
+          Path("muse-sha.txt").write_text(pinned)
           PY
           sha256sum -c <<< "$(cat muse-sha.txt)  muse-download"
           mkdir -p "$RUNNER_TEMP/bin"

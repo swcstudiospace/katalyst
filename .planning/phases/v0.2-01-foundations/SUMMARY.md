@@ -57,8 +57,9 @@ v0.2 merge gate requires it.
      runtime to a page global that cannot exist inside Web
      Workers — all 8 pool workers died at module evaluation.
      Removed; the federation runtime now bundles per entry. The
-     multithreading worker entry also aliases `window` to its
-     global scope for the share runtime's deferred startup.
+     multithreading worker entry also installs a bare-object
+     `window` stand-in for the share runtime's deferred startup
+     (narrowed from a global-scope alias in the PR review round).
 - The commit also cleared the repo's pre-existing biome baseline
   in touched files (bootstrap non-null assertion, plan-test
   optional chain, unused config param, planning-doc formats):
