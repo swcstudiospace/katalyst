@@ -12,7 +12,7 @@ const templateRoot = join(packageRoot, 'template')
 
 function writeOp(plan: ReturnType<typeof buildPlan>, destRel: string): WriteOp {
   const op = plan.ops.find((candidate) => candidate.destRel === destRel)
-  if (!op || op.kind !== 'write') {
+  if (op?.kind !== 'write') {
     throw new Error(`expected a write op for ${destRel}`)
   }
   return op

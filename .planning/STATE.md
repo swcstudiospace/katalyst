@@ -330,14 +330,14 @@ PRs (see GitHub home + merge, below).
 ### Locked HITL decisions (Ove, 2026-12-08 — these override plan defaults)
 
 1. **Motion policy:** curated MagicUI/Aceternity subset ported to
-   Anime.js; framer-motion excluded (CI grep guard). *(Plan default
-   agreed.)*
+   Anime.js; framer-motion excluded (CI grep guard). _(Plan default
+   agreed.)_
 2. **Docs engine: Rspress** (`@rspress/core` v2, Rstack-native) —
    **overrides** the plan's Docusaurus 3.10.x design and the original
    brief. Phase 5 is an Rspress site; the Docusaurus React-isolation
    work in the plan is moot.
 3. **Vercel proof:** build-output verification + documented deploy
-   recipe; no live deployment. *(Plan default agreed.)*
+   recipe; no live deployment. _(Plan default agreed.)_
 4. **Logo:** AI-generated artwork, production assets derived from
    it — **overrides** the plan's hand-authored SVG default. Derived
    assets (favicon, lockups, banner) are produced from the artwork

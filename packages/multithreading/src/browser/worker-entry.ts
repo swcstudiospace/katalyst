@@ -16,6 +16,19 @@ import type { WorkerRequest, WorkerResponse } from './protocol'
 import { createWorkerHandler } from './protocol'
 import { runWasmKernel } from './wasm-kernels'
 
+// The app build's federation setup (@empjs/share) injects its
+// runtime into every entry, workers included, and that runtime
+// reads a bare `window` global while starting up. Module workers
+// expose `self`, not `window`, so the injected startup threw
+// "window is not defined" in every worker (SPE-46318, first
+// real-browser run). This entry module evaluates before the
+// injected deferred startup hooks, so alias `window` to the
+// worker's own global scope first.
+const globalScope = globalThis as unknown as { window?: unknown }
+if (typeof globalScope.window === 'undefined') {
+  globalScope.window = globalThis
+}
+
 interface WorkerGlobal {
   postMessage: (message: WorkerResponse, options?: { transfer: Transferable[] }) => void
   onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null

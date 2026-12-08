@@ -71,6 +71,7 @@ Create the Portfolio project with the create command, then verify it
 builds, lints, typechecks, tests and runs green from the scaffold output
 alone. Record the command output and exit codes as the acceptance
 receipt. Portfolio content/design is a later program, not this milestone.
+
 ## Milestone v0.2.0 — Showcase, Docs & Polish
 
 Planned by Ultrathink session `5ab1443b-521b-4a25-a16f-c78864209baf`
