@@ -322,11 +322,18 @@ PRs (see GitHub home + merge, below).
   "v0.2.0 Showcase, Docs & Polish" on project P-SPE-12 with 6 phase
   issues + sub-issues; Notion mirrors under the v0.1 program page.
   Full map: TRACKING-MAP.md in the v0.2 goal workspace.
-- Status: Phase 1 (SPE-46316) **COMPLETE** on branch
-  `v0.2/phase-1-foundations` (2026-12-08) — summary in
-  `.planning/phases/v0.2-01-foundations/SUMMARY.md`; merge via the
-  5/5 + green-CI PR gate. Phases 2-6 not started; execution
-  continues phase by phase on Ove's go, as in v0.1.
+- Status: Phase 1 (SPE-46316) **COMPLETE**, merged via PR #9
+  (2026-12-08, genuine 5/5) — summary in
+  `.planning/phases/v0.2-01-foundations/SUMMARY.md`. Phase 2
+  (SPE-46323, Named Pools API + Engine kernels) **COMPLETE** on
+  branch `v0.2/phase-2-pools` (2026-12-09) — summary in
+  `.planning/phases/v0.2-02-pools/SUMMARY.md`; merge via the
+  5/5 + green-CI PR gate. Headline: named-pool registry +
+  PoolsProvider/useNamedPool, physics.integrate kernel with
+  bitwise cross-backend parity, ENGINE-BENCH gate passed
+  (Phase 3 design point N = 100,000 particles, steps = 4).
+  Phases 3-6 not started; execution continues phase by phase on
+  Ove's go, as in v0.1.
 - Ship rule (this milestone's brief): PR merges require Muse
   Code Review **5/5** AND all-green CI. Greptile stays skipped.
 
