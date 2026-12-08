@@ -1,13 +1,28 @@
+@import "tailwindcss";
+
+@theme {
+  --color-charcoal: #1d1e22;
+  --color-katalyst: #10b050;
+  --color-katalyst-accent: #1cc05d;
+  --font-anybody: "Anybody", system-ui, sans-serif;
+  --font-display: "Anybody", system-ui, sans-serif;
+  --font-sans: "Anybody", system-ui, sans-serif;
+  --font-mono: "Anybody", system-ui, sans-serif;
+  --transition-duration-micro: 160ms;
+  --transition-duration-ui: 320ms;
+  --transition-duration-entrance: 750ms;
+}
+
 body {
   margin: 0;
   color: #fff;
-  font-family: "Geist Sans", Inter, Avenir, Helvetica, Arial, sans-serif;
+  font-family: var(--font-sans);
   background-image: linear-gradient(to bottom, #020917, #101725);
 }
 
 code,
 .mono {
-  font-family: "Geist Mono", ui-monospace, monospace;
+  font-family: var(--font-mono);
 }
 
 .content {
@@ -33,6 +48,7 @@ code,
 }
 
 .nav {
+  align-items: center;
   display: flex;
   gap: 1.5rem;
   justify-content: center;
@@ -49,6 +65,26 @@ code,
 .nav a.nav-active {
   opacity: 1;
   text-decoration: underline;
+}
+
+.brand {
+  align-items: center;
+  display: inline-flex;
+  gap: 0.5rem;
+  margin-right: 0.5rem;
+}
+
+.brand-mark {
+  border-radius: 6px;
+  display: block;
+}
+
+.brand-name {
+  color: #fff;
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 
 .project-list {

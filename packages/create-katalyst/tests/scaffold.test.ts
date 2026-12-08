@@ -67,18 +67,18 @@ describe('scaffoldProject — external scaffold into a temp dir', () => {
     }
   })
 
-  it('copies the Geist fonts byte-identical to the template', async () => {
+  it('copies the Anybody font byte-identical to the template', async () => {
     const result = await scaffoldProject({
       parts: parseProjectName('demo-app'),
       targetDir,
       options: options(),
     })
-    expect(result.filesWritten).toContain('apps/demo-app/src/assets/fonts/Geist-Regular.woff2')
+    expect(result.filesWritten).toContain('apps/demo-app/src/assets/fonts/Anybody-Variable.woff2')
     const scaffolded = readFileSync(
-      join(targetDir, 'apps', 'demo-app', 'src', 'assets', 'fonts', 'Geist-Regular.woff2'),
+      join(targetDir, 'apps', 'demo-app', 'src', 'assets', 'fonts', 'Anybody-Variable.woff2'),
     )
     const template = readFileSync(
-      join(packageRoot, 'template', 'app', 'src', 'assets', 'fonts', 'Geist-Regular.woff2'),
+      join(packageRoot, 'template', 'app', 'src', 'assets', 'fonts', 'Anybody-Variable.woff2'),
     )
     expect(scaffolded.equals(template)).toBe(true)
   })

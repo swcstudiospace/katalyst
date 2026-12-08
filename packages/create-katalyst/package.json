@@ -31,7 +31,7 @@
     "build": "rslib build",
     "lint": "biome check .",
     "test": "rstest run",
-    "test:scaffold": "node scripts/test-scaffold.mjs",
+    "test:scaffold": "deno run --allow-env --allow-read --allow-write --allow-net --allow-run --allow-sys scripts/test-scaffold.ts",
     "typecheck": "tsc --noEmit"
   },
   "type": "module",

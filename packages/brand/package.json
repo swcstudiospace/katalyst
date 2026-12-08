@@ -1,0 +1,7 @@
+{
+  "description": "Katalyst brand source of truth: logo artwork, derived icon/lockup assets and brand tokens. Assets are files, consumed by path; see README.md for the derivation.",
+  "license": "AGPL-3.0-only",
+  "name": "@swcstudio/brand",
+  "private": true,
+  "version": "0.2.0"
+}

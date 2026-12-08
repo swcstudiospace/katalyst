@@ -12,7 +12,7 @@ const templateRoot = join(packageRoot, 'template')
 
 function writeOp(plan: ReturnType<typeof buildPlan>, destRel: string): WriteOp {
   const op = plan.ops.find((candidate) => candidate.destRel === destRel)
-  if (!op || op.kind !== 'write') {
+  if (op?.kind !== 'write') {
     throw new Error(`expected a write op for ${destRel}`)
   }
   return op
@@ -57,7 +57,7 @@ describe('buildPlan — external (sibling project)', () => {
       '.gitignore',
       'README.md',
       'apps/demo-app/package.json',
-      'apps/demo-app/emp-config.js',
+      'apps/demo-app/emp-config.ts',
       'apps/demo-app/deno.json',
       'apps/demo-app/src/pages/MultithreadingPage.tsx',
       'apps/demo-app/tests/multithreading.test.tsx',
@@ -105,8 +105,8 @@ describe('buildPlan — external (sibling project)', () => {
     expect(yaml).toContain('allowBuilds:')
   })
 
-  it('copies the Geist fonts as binary ops (byte-identical, no substitution)', () => {
-    const font = plan.ops.find((op) => op.destRel.endsWith('Geist-Regular.woff2'))
+  it('copies the Anybody font as a binary op (byte-identical, no substitution)', () => {
+    const font = plan.ops.find((op) => op.destRel.endsWith('Anybody-Variable.woff2'))
     expect(font?.kind).toBe('copy')
     if (font?.kind === 'copy') {
       expect(font.binary).toBe(true)

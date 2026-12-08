@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env -S deno run --allow-env --allow-read --allow-write --allow-net --allow-run --allow-sys
 /**
  * Scaffold proof (SPE-46125) — the executable acceptance test for
  * create-katalyst.
@@ -13,11 +13,20 @@
  *
  * Run via `pnpm test:scaffold` in this package. The same script
  * backs the `scaffold-proof` CI job.
+ *
+ * TypeScript conversion (SPE-46322): this file replaces
+ * test-scaffold.mjs and runs under Deno (`deno run` with the
+ * permissions in the package script). Behaviour is identical —
+ * same steps, assertions and exit codes — with ONE deliberate
+ * substitution: the CLI is spawned as `node <cliPath>` instead of
+ * `process.execPath`, because under Deno `process.execPath` is
+ * the Deno binary while dist/cli.js is a Node script.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -25,10 +34,10 @@ const frameworkRoot = resolve(packageRoot, '..', '..')
 const cliPath = join(packageRoot, 'dist', 'cli.js')
 const NAME = 'ck-scaffold-proof'
 
-const receipts = []
-let failure = null
+const receipts: string[] = []
+let failure: Error | null = null
 
-function step(label, command, args, cwd) {
+function step(label: string, command: string, args: string[], cwd: string): void {
   process.stdout.write(`\n=== ${label}\n$ ${command} ${args.join(' ')}  (cwd: ${cwd})\n`)
   const result = spawnSync(command, args, { cwd, stdio: 'inherit' })
   if (result.error) {
@@ -42,7 +51,7 @@ function step(label, command, args, cwd) {
   }
 }
 
-function assertFile(path) {
+function assertFile(path: string): void {
   if (!existsSync(path)) {
     throw new Error(`expected scaffolded file to exist: ${path}`)
   }
@@ -62,7 +71,7 @@ const target = join(scratch, NAME)
 try {
   step(
     'scaffold (CLI, incl. its own pnpm install)',
-    process.execPath,
+    'node',
     [cliPath, NAME, '--dir', target, '--framework-path', frameworkRoot],
     scratch,
   )
@@ -74,7 +83,7 @@ try {
     'pnpm-workspace.yaml',
     'pnpm-lock.yaml',
     `apps/${NAME}/package.json`,
-    `apps/${NAME}/emp-config.js`,
+    `apps/${NAME}/emp-config.ts`,
     `apps/${NAME}/src/pages/MultithreadingPage.tsx`,
     `apps/${NAME}/tests/multithreading.test.tsx`,
   ]) {
@@ -86,7 +95,7 @@ try {
   step('scaffolded project: typecheck', 'pnpm', ['typecheck'], target)
   step('scaffolded project: test', 'pnpm', ['test'], target)
 } catch (error) {
-  failure = error
+  failure = error instanceof Error ? error : new Error(String(error))
 } finally {
   rmSync(scratch, { recursive: true, force: true })
   receipts.push(`cleanup: removed ${scratch} (existed after run: ${existsSync(scratch)})`)
