@@ -37,11 +37,11 @@ requires the framework packages to be published.
   at authoring time); the only placeholder is `__KATALYST_NAME__`,
   substituted in text files only.
 - **Scaffold wiring (SPE-46124)** — two modes, decided by where
-  the target sits. *Workspace*: target at `<framework>/apps/<name>`
+  the target sits. _Workspace_: target at `<framework>/apps/<name>`
   (or `packages/<name>`), only the app tree is written, framework
   deps stay `workspace:*`, install runs at the framework root; an
   in-repo target outside those globs is refused with a corrective
-  message. *External* (the Phase 7 Portfolio shape): a
+  message. _External_ (the Phase 7 Portfolio shape): a
   self-contained mini-monorepo — root wiring + app under `apps/` —
   whose framework deps resolve from the local framework checkout
   (mechanism below). The generated app is the distilled example:
