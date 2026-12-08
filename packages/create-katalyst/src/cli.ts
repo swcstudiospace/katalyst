@@ -4,6 +4,15 @@ import { canPrompt, promptForName } from './prompts.js'
 import { scaffoldProject } from './scaffold.js'
 import { parseProjectName, resolveTargetDir } from './validate.js'
 
+// A CLI whose stdout is piped into a closed stream (e.g. `| head`)
+// should exit quietly, not die with an EPIPE stack trace.
+process.stdout.on('error', (error: NodeJS.ErrnoException) => {
+  if (error.code === 'EPIPE') {
+    process.exit(0)
+  }
+  throw error
+})
+
 /**
  * create-katalyst bin entry (SPE-46122).
  *
@@ -35,7 +44,7 @@ export async function main(argv: string[]): Promise<number> {
     const lines = [
       `Created ${parts.name} (${result.mode} scaffold) in ${result.projectRoot}`,
       `  ${result.filesWritten.length} files written`,
-      `  framework packages: ${result.mode === 'workspace' ? 'workspace:* (framework monorepo)' : 'link: specs into the framework checkout'}`,
+      `  framework packages: ${result.mode === 'workspace' ? 'workspace:* (framework monorepo)' : 'file: specs into the framework checkout'}`,
       `  pnpm install: ${result.installRan ? 'done' : 'skipped (--no-install)'}`,
     ]
     if (result.gitInitialized) {

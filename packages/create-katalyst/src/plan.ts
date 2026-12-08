@@ -18,7 +18,7 @@ import type { ProjectNameParts } from './validate.js'
  * - `external` — the target is anywhere else (the Phase 7
  *   Portfolio case): a self-contained mini-monorepo is written
  *   (root wiring from `template/root/` + the app under `apps/`),
- *   and framework dependencies become `link:` specs pointing at
+ *   and framework dependencies become `file:` specs pointing at
  *   the framework checkout, so the sibling project builds
  *   against the framework's own built packages with no registry
  *   involved. The mechanism is recorded in docs/DECISIONS.md.
@@ -83,11 +83,6 @@ function toPosix(path: string): string {
   return path.split(sep).join('/')
 }
 
-function posixRelative(from: string, to: string): string {
-  const rel = toPosix(relative(from, to))
-  return rel.startsWith('.') ? rel : `./${rel}`
-}
-
 export function detectMode(targetDir: string, frameworkRoot: string, base: string): ScaffoldMode {
   const rel = relative(resolve(frameworkRoot), resolve(targetDir))
   if (rel === '') {
@@ -116,7 +111,21 @@ function frameworkSpec(
   if (mode === 'workspace') {
     return 'workspace:*'
   }
-  return `link:${posixRelative(appDir, frameworkPackageDir(frameworkRoot, pkg))}`
+  // Absolute file: path. Relative local specs are not an option:
+  // pnpm relativises a workspace link:/portal: spec against the
+  // workspace root in the lockfile but writes the importer-relative
+  // string verbatim as the node_modules symlink target, producing
+  // broken symlinks (proven by the first scaffold proof run —
+  // Rspack could not resolve any @swcstudio/* package); and this
+  // pnpm (11.8.0) does not recognise portal: dependency specs at
+  // all, treating them as literal directory names (probed in
+  // isolation). file: packs the framework package as a real
+  // package (its "files" whitelist), so its dependencies and
+  // peers resolve inside the consumer's graph — one React, and
+  // exactly the shape registry consumption will have later. The
+  // generated README tells the owner to update the four paths if
+  // either checkout moves.
+  return `file:${frameworkPackageDir(frameworkRoot, pkg)}`
 }
 
 interface Manifest {
@@ -155,6 +164,22 @@ function generateRootManifest(templateRoot: string, parts: ProjectNameParts): st
   return `${JSON.stringify(manifest, null, 2)}\n`
 }
 
+function generateWorkspaceYaml(templateRoot: string, frameworkRoot: string): string {
+  const raw = readFileSync(join(templateRoot, 'root', 'pnpm-workspace.yaml'), 'utf8')
+  // The framework packages depend on each other with plain
+  // version specs (e.g. @swcstudio/react -> @swcstudio/multithreading
+  // "0.1.0"); unpublished, those would resolve to the registry and
+  // 404. The overrides pin every framework package to the same
+  // file: target the app depends on directly, so the whole graph
+  // shares one packed copy of each. pnpm 11 reads overrides from
+  // pnpm-workspace.yaml — the legacy package.json "pnpm" field is
+  // ignored in a workspace (proven by the scaffold proof runs).
+  const lines = FRAMEWORK_PACKAGES.map(
+    (pkg) => `  "${pkg.name}": "file:${frameworkPackageDir(frameworkRoot, pkg)}"`,
+  )
+  return `${raw.replace(/\n*$/, '\n')}overrides:\n${lines.join('\n')}\n`
+}
+
 function generateReadme(parts: ProjectNameParts, mode: ScaffoldMode): string {
   const resolution =
     mode === 'workspace'
@@ -162,12 +187,19 @@ function generateReadme(parts: ProjectNameParts, mode: ScaffoldMode): string {
 \`@swcstudio/*\` packages through the pnpm workspace (\`workspace:*\`).
 Installs run at the framework repo root.`
       : `This project is a sibling of the Katalyst framework repo. Its
-\`@swcstudio/*\` dependencies are \`link:\` specs pointing at the
-framework checkout's \`packages/*\` (see \`apps/${parts.base}/package.json\`),
-so it builds against the framework's own built packages — no
-registry is involved while the framework is unpublished. If you
-move this project or the framework, update those four paths (or
-re-scaffold with \`--framework-path\`).`
+\`@swcstudio/*\` dependencies are \`file:\` specs pointing at the
+framework checkout's \`packages/*\` (see \`apps/${parts.base}/package.json\`).
+pnpm packs each framework package as a real package (its \`files\`
+whitelist) into this project's store, so their dependencies and
+peers resolve inside this project's graph — only ever one copy
+of React — exactly the shape registry consumption will have once
+the framework is published. No registry is involved while the
+framework is unpublished. The generated \`pnpm-workspace.yaml\`
+also carries overrides pinning the same four \`file:\` paths, so
+the framework packages' own cross-dependencies resolve to the
+same packed copies rather than the registry. If you move this
+project or the framework, update those paths (or re-scaffold
+with \`--framework-path\`).`
   return `# ${parts.name}
 
 A Katalyst app scaffolded by \`create-katalyst\` from the
@@ -205,6 +237,9 @@ function walkTemplate(templateRoot: string, tree: 'app' | 'root', prefix: string
         const templateRel = toPosix(relative(templateRoot, full))
         if (entry.name === 'package.json') {
           continue // generated as JSON, never copied
+        }
+        if (tree === 'root' && entry.name === 'pnpm-workspace.yaml') {
+          continue // generated: the scaffold appends its overrides
         }
         ops.push({
           kind: 'copy',
@@ -249,6 +284,11 @@ export function buildPlan(request: BuildPlanRequest): ScaffoldPlan {
       kind: 'write',
       destRel: 'package.json',
       content: generateRootManifest(templateRoot, parts),
+    })
+    ops.push({
+      kind: 'write',
+      destRel: 'pnpm-workspace.yaml',
+      content: generateWorkspaceYaml(templateRoot, frameworkRoot),
     })
   }
   ops.push({ kind: 'write', destRel: 'README.md', content: generateReadme(parts, mode) })

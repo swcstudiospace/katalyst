@@ -73,7 +73,7 @@ describe('buildPlan — external (sibling project)', () => {
     }
   })
 
-  it('generates the app manifest with link: specs that resolve to the real framework packages', () => {
+  it('generates the app manifest with file: specs that resolve to the real framework packages', () => {
     const manifest = JSON.parse(writeOp(plan, 'apps/demo-app/package.json').content) as {
       name: string
       dependencies: Record<string, string>
@@ -81,8 +81,8 @@ describe('buildPlan — external (sibling project)', () => {
     expect(manifest.name).toBe('demo-app')
     for (const pkg of FRAMEWORK_PACKAGES) {
       const spec = manifest.dependencies[pkg.name]
-      expect(spec).toMatch(/^link:/)
-      const resolved = resolve(plan.appDir, (spec as string).slice('link:'.length))
+      expect(spec).toMatch(/^file:\//)
+      const resolved = resolve(plan.appDir, (spec as string).slice('file:'.length))
       expect(resolved).toBe(frameworkPackageDir(frameworkRoot, pkg))
     }
     // Non-framework pins pass through untouched from the template.
@@ -93,6 +93,16 @@ describe('buildPlan — external (sibling project)', () => {
   it('names the workspace root so it cannot collide with the app', () => {
     const root = JSON.parse(writeOp(plan, 'package.json').content) as { name: string }
     expect(root.name).toBe('demo-app-workspace')
+  })
+
+  it('pins overrides for every framework package in the generated pnpm-workspace.yaml', () => {
+    const yaml = writeOp(plan, 'pnpm-workspace.yaml').content
+    expect(yaml).toContain('overrides:')
+    for (const pkg of FRAMEWORK_PACKAGES) {
+      expect(yaml).toContain(`"${pkg.name}": "file:${frameworkPackageDir(frameworkRoot, pkg)}"`)
+    }
+    // The template's own workspace settings survive generation.
+    expect(yaml).toContain('allowBuilds:')
   })
 
   it('copies the Geist fonts as binary ops (byte-identical, no substitution)', () => {

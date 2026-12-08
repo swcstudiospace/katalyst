@@ -51,7 +51,7 @@ describe('scaffoldProject — external scaffold into a temp dir', () => {
       readFileSync(join(targetDir, 'apps', 'demo-app', 'package.json'), 'utf8'),
     ) as { name: string; dependencies: Record<string, string> }
     expect(manifest.name).toBe('demo-app')
-    expect(manifest.dependencies['@swcstudio/react']).toMatch(/^link:/)
+    expect(manifest.dependencies['@swcstudio/react']).toMatch(/^file:/)
 
     const home = readFileSync(
       join(targetDir, 'apps', 'demo-app', 'src', 'pages', 'HomePage.tsx'),
