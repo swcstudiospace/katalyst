@@ -124,11 +124,17 @@ is **N = 100,000 particles at steps = 4** (ENGINE-BENCH.md).
   from 10,000 particles (`PHYSICS_POOL_MIN_ELEMENTS = 60_000`,
   citing the report) with a threshold test.
 
-## Verification (pre-PR, this branch)
+## Verification (pre-PR, this branch — all recorded 2026-12-09)
 
-- `cargo test --workspace`, `cargo clippy -- -D warnings`,
-  `cargo fmt --check`: see the PR for the recorded run.
-- Repo-wide turbo build / lint / typecheck / test, biome check,
-  vite presence 0, `apps/example` deno build, create-katalyst
-  scaffold proof, and the Phase 1 Playwright browser proof
-  re-run (the kernel change touches the worker path).
+- `cargo test --workspace` exit 0; `cargo clippy --workspace
+  --all-targets -- -D warnings` exit 0 (after an `as_chunks`
+  fix in the physics kernel + bench — the one clippy finding
+  of the phase); `cargo fmt --check` exit 0.
+- Repo-wide `turbo run build / lint / typecheck / test --force`
+  all exit 0; repo-wide `biome check .` exit 0.
+- Vite presence: 0 package.json hits.
+- `apps/example`: `deno task build` exit 0.
+- create-katalyst scaffold proof (`test:scaffold`) exit 0.
+- Phase 1 Playwright browser proof re-run exit 0 — the worker
+  backend still executes in Chromium with the physics kernel in
+  the registry (receipt in `tools/browser-proof/artifacts/`).

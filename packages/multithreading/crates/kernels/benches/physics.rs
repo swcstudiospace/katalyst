@@ -60,7 +60,7 @@ fn make_particles(particles: usize) -> Vec<f64> {
 fn integrate_sequential(state: &mut [f64], p: &PhysicsParams) {
     let damp = 1.0 / (1.0 + p.damping * p.dt);
     for _ in 0..(p.steps as usize) {
-        for s in state.chunks_exact_mut(STRIDE) {
+        for s in state.as_chunks_mut::<STRIDE>().0 {
             let (px, py, pz) = (s[0], s[1], s[2]);
             let (mut vx, mut vy, mut vz) = (s[3], s[4], s[5]);
             let dx = p.center[0] - px;

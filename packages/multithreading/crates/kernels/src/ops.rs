@@ -435,7 +435,7 @@ fn bounce_axis(pos: f64, vel: f64, lo: f64, hi: f64, restitution: f64) -> (f64, 
 /// the TS fallback performs the identical operations in the
 /// identical order, and the contract suite asserts bitwise-equal
 /// results across backends.
-fn integrate_particle(s: &mut [f64], p: &PhysicsParams, damp_factor: f64) {
+fn integrate_particle(s: &mut [f64; PARTICLE_STRIDE], p: &PhysicsParams, damp_factor: f64) {
     let (px, py, pz) = (s[0], s[1], s[2]);
     let (mut vx, mut vy, mut vz) = (s[3], s[4], s[5]);
     let dx = p.center[0] - px;
@@ -509,7 +509,9 @@ fn physics_integrate(
                 if ctx.is_cancelled() {
                     return Err(KernelError::Cancelled);
                 }
-                for particle in chunk.chunks_exact_mut(PARTICLE_STRIDE) {
+                // The state length is a validated multiple of
+                // the stride, so the as_chunks remainder is empty.
+                for particle in chunk.as_chunks_mut::<PARTICLE_STRIDE>().0 {
                     integrate_particle(particle, &p, damp_factor);
                 }
                 Ok(())
