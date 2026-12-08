@@ -32,7 +32,22 @@ export async function main(argv: string[]): Promise<number> {
     const parts = parseProjectName(name)
     const targetDir = resolveTargetDir(parts, options.dir, process.cwd())
     const result = await scaffoldProject({ parts, targetDir, options })
-    process.stdout.write(`Created ${parts.name} in ${result.targetDir}\n`)
+    const lines = [
+      `Created ${parts.name} (${result.mode} scaffold) in ${result.projectRoot}`,
+      `  ${result.filesWritten.length} files written`,
+      `  framework packages: ${result.mode === 'workspace' ? 'workspace:* (framework monorepo)' : 'link: specs into the framework checkout'}`,
+      `  pnpm install: ${result.installRan ? 'done' : 'skipped (--no-install)'}`,
+    ]
+    if (result.gitInitialized) {
+      lines.push('  git: initialised')
+    }
+    lines.push(
+      '',
+      'Next steps:',
+      `  cd ${result.projectRoot}`,
+      '  pnpm build && pnpm lint && pnpm typecheck && pnpm test',
+    )
+    process.stdout.write(`${lines.join('\n')}\n`)
     return 0
   } catch (error) {
     if (error instanceof CliError || error instanceof ScaffoldError) {
