@@ -34,7 +34,7 @@ export type KernelPayload = Float64Array | Int32Array
 export type KernelResult = Float64Array | Int32Array | number | bigint
 
 /** The Rust registry's kernel kinds. */
-export type KernelKindName = 'map' | 'reduce' | 'filter' | 'sort' | 'debug'
+export type KernelKindName = 'map' | 'reduce' | 'filter' | 'sort' | 'debug' | 'physics'
 
 /** A concrete execution backend. */
 export type BackendKind = 'native' | 'worker' | 'fallback'
@@ -46,9 +46,39 @@ export interface KernelInfo {
   kind: KernelKindName
   /** Element types this kernel accepts. */
   inputs: readonly DTypeName[]
-  /** Parameter shape: kernels take 0, 1 or 2 numeric parameters. */
-  paramCount: 0 | 1 | 2
+  /**
+   * Parameter shape: the exact number of numeric parameters.
+   * The original kernels take 0, 1 or 2; `physics.integrate`
+   * takes an 11-parameter record (see {@link PhysicsParams}).
+   */
+  paramCount: number
   description: string
+}
+
+/**
+ * The parameter record of `physics.integrate` (SPE-46326).
+ * Flattened into the kernel's wire order — `[dt, steps, gravity,
+ * damping, attractor, centerX, centerY, centerZ, boundMin,
+ * boundMax, restitution]` — by `physicsParamsArray` in
+ * `kernels.ts`; the Rust kernel validates every field.
+ */
+export interface PhysicsParams {
+  /** Substep length in seconds; finite and > 0. */
+  dt: number
+  /** Substeps per call; an integer in 1..=10000. */
+  steps: number
+  /** Constant acceleration toward −Y; finite. */
+  gravity: number
+  /** Velocity damping rate; finite and >= 0. */
+  damping: number
+  /** Strength of the softened central attraction; finite. */
+  attractor: number
+  /** Attraction centre `[x, y, z]`; all finite. */
+  center: readonly [number, number, number]
+  /** Cube bounds `[min, max]` with min < max; both finite. */
+  bounds: readonly [number, number]
+  /** Bounce restitution in [0, 1]. */
+  restitution: number
 }
 
 export interface PoolOptions {

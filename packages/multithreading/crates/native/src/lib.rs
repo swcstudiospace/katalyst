@@ -27,7 +27,9 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use katalyst_kernels::pool::{Pool, PoolConfig, PoolError};
-use katalyst_kernels::{ArrayData, KernelError, KernelOutput, KernelParams, ProgressFn, Scalar};
+use katalyst_kernels::{
+    ArrayData, KernelError, KernelOutput, KernelParams, PhysicsParams, ProgressFn, Scalar,
+};
 use napi::bindgen_prelude::BigInt;
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::ThreadsafeFunctionCallMode;
@@ -122,6 +124,31 @@ fn to_napi_error(err: &PoolError) -> napi::Error {
 }
 
 fn parse_params(kernel_id: &str, raw: Option<&[f64]>) -> Result<KernelParams> {
+    // The physics kernel takes an 11-number parameter record
+    // (SPE-46326); every other kernel takes 0, 1 or 2.
+    if kernel_id == "physics.integrate" {
+        return match raw {
+            Some([dt, steps, gravity, damping, attractor, cx, cy, cz, lo, hi, restitution]) => {
+                Ok(KernelParams::Physics(PhysicsParams {
+                    dt: *dt,
+                    steps: *steps,
+                    gravity: *gravity,
+                    damping: *damping,
+                    attractor: *attractor,
+                    center: [*cx, *cy, *cz],
+                    bounds: [*lo, *hi],
+                    restitution: *restitution,
+                }))
+            }
+            other => Err(napi::Error::new(
+                Status::InvalidArg,
+                format!(
+                    "InvalidParams: kernel {kernel_id}: expected exactly 11 numeric parameters, got {}",
+                    other.map_or(0, <[f64]>::len)
+                ),
+            )),
+        };
+    }
     match raw {
         None | Some([]) => Ok(KernelParams::None),
         Some([x]) => Ok(KernelParams::One(*x)),

@@ -57,8 +57,8 @@ describe('error taxonomy (mirrors the Rust PoolError/KernelError names)', () => 
 })
 
 describe('kernel registry mirror', () => {
-  it('lists the 12 built-ins at version 1', () => {
-    expect(KERNELS).toHaveLength(12)
+  it('lists the 13 built-ins at version 1', () => {
+    expect(KERNELS).toHaveLength(13)
     expect(KERNELS.every((k) => k.version === 1)).toBe(true)
     expect(lookupKernel('sort.asc').kind).toBe('sort')
     expect(lookupKernel('debug.panic').kind).toBe('debug')

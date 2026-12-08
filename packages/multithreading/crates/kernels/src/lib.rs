@@ -173,6 +173,34 @@ pub enum KernelOutput {
     Scalar(Scalar),
 }
 
+/// The parameter record of the `physics.integrate` kernel
+/// (SPE-46326), in the wire order of its 11 numeric parameters:
+/// `[dt, steps, gravity, damping, attractor, centerX, centerY,
+/// centerZ, boundMin, boundMax, restitution]`.
+///
+/// `steps` travels as `f64` because the bindings' parameter wire
+/// format is a plain number array; the kernel validates that it
+/// is an integer in `1..=10_000` before use.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PhysicsParams {
+    /// Substep length in seconds; must be finite and `> 0`.
+    pub dt: f64,
+    /// Number of substeps per call; integer in `1..=10_000`.
+    pub steps: f64,
+    /// Constant acceleration toward −Y; must be finite.
+    pub gravity: f64,
+    /// Velocity damping rate; must be finite and `>= 0`.
+    pub damping: f64,
+    /// Strength of the softened central attraction; must be finite.
+    pub attractor: f64,
+    /// Attraction centre `[x, y, z]`; all finite.
+    pub center: [f64; 3],
+    /// Cube bounds `[min, max]` with `min < max`; both finite.
+    pub bounds: [f64; 2],
+    /// Bounce restitution in `[0, 1]`.
+    pub restitution: f64,
+}
+
 /// Parameters for parameterised kernels (`map.scale`, `map.clamp`,
 /// `filter.gt`, …). Kept as a closed enum so kernel signatures stay
 /// typed end to end.
@@ -181,6 +209,7 @@ pub enum KernelParams {
     None,
     One(f64),
     Two(f64, f64),
+    Physics(PhysicsParams),
 }
 
 impl KernelParams {
@@ -190,6 +219,17 @@ impl KernelParams {
             _ => Err(KernelError::InvalidParams {
                 kernel: kernel.to_string(),
                 message: "expected exactly one numeric parameter".to_string(),
+            }),
+        }
+    }
+
+    pub fn physics(&self, kernel: &str) -> Result<PhysicsParams, KernelError> {
+        match self {
+            KernelParams::Physics(p) => Ok(*p),
+            _ => Err(KernelError::InvalidParams {
+                kernel: kernel.to_string(),
+                message: "expected the physics parameter record (11 numeric parameters)"
+                    .to_string(),
             }),
         }
     }
@@ -273,6 +313,7 @@ pub enum KernelKind {
     Filter,
     Sort,
     Debug,
+    Physics,
 }
 
 /// A kernel implementation. Kernels receive the job context (for

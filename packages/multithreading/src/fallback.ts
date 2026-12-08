@@ -36,6 +36,7 @@ import {
   InvalidParamsError,
   PanickedError,
   QueueFullError,
+  TypeMismatchError,
 } from './errors'
 import { assertPayloadType, lookupKernel, paramsFor } from './kernels'
 import type {
@@ -165,6 +166,150 @@ async function filterPar<T extends Float64Array | Int32Array>(
   }
   throwIfCancelled(hooks)
   return (data instanceof Float64Array ? new Float64Array(kept) : new Int32Array(kept)) as T
+}
+
+// ---------------------------------------------------------------------------
+// physics.integrate (SPE-46326)
+//
+// The fallback mirror of the Rust kernel in
+// `crates/kernels/src/ops.rs`. The operation order IS the
+// numerical contract: identical operations in identical order,
+// only IEEE-exact ops (sqrt is correctly rounded in both
+// engines), so results are bitwise equal to the native and WASM
+// backends — the contract suite asserts exactly that. Validation
+// mirrors `validate_physics`: same checks, same order, same
+// messages.
+// ---------------------------------------------------------------------------
+
+/** Softening length squared — the Rust kernel's `PHYSICS_SOFTENING2`. */
+const PHYSICS_SOFTENING2 = 1e-4
+/** Elements per particle: `[px, py, pz, vx, vy, vz]`. */
+const PARTICLE_STRIDE = 6
+
+function bounceAxis(
+  pos: number,
+  vel: number,
+  lo: number,
+  hi: number,
+  restitution: number,
+): [number, number] {
+  let p = pos
+  let v = vel
+  if (p < lo) {
+    p = 2 * lo - p
+    v = -v * restitution
+  } else if (p > hi) {
+    p = 2 * hi - p
+    v = -v * restitution
+  }
+  // Clamp into the box, comparison-style (Rust f64::clamp
+  // semantics: a NaN position passes through as itself).
+  // biome-ignore lint/complexity/useMathMinMax: mirrors Rust clamp exactly (a NaN position passes through as self, unlike Math.min/max)
+  p = p < lo ? lo : p > hi ? hi : p
+  return [p, v]
+}
+
+async function physicsIntegrateFallback(
+  payload: KernelPayload,
+  params: number[],
+  hooks: KernelHooks,
+): Promise<Float64Array> {
+  const kernel = 'physics.integrate'
+  if (!(payload instanceof Float64Array)) {
+    throw new TypeMismatchError(kernel, 'f64', 'i32')
+  }
+  const [dt, stepsRaw, gravity, damping, attractor, cx, cy, cz, lo, hi, restitution] = params as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ]
+  if (!Number.isFinite(dt) || dt <= 0) {
+    throw new InvalidParamsError(kernel, 'dt must be a positive finite number')
+  }
+  if (
+    !Number.isFinite(stepsRaw) ||
+    Math.trunc(stepsRaw) !== stepsRaw ||
+    stepsRaw < 1 ||
+    stepsRaw > 10_000
+  ) {
+    throw new InvalidParamsError(kernel, 'steps must be an integer in 1..=10000')
+  }
+  if (!Number.isFinite(gravity)) {
+    throw new InvalidParamsError(kernel, 'gravity must be finite')
+  }
+  if (!Number.isFinite(damping) || (damping as number) < 0) {
+    throw new InvalidParamsError(kernel, 'damping must be a finite number >= 0')
+  }
+  if (!Number.isFinite(attractor)) {
+    throw new InvalidParamsError(kernel, 'attractor must be finite')
+  }
+  if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(cz)) {
+    throw new InvalidParamsError(kernel, 'center coordinates must be finite')
+  }
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo >= hi) {
+    throw new InvalidParamsError(kernel, 'bounds must be finite with boundMin < boundMax')
+  }
+  if (!Number.isFinite(restitution) || restitution < 0 || restitution > 1) {
+    throw new InvalidParamsError(kernel, 'restitution must be in [0, 1]')
+  }
+  if (payload.length % PARTICLE_STRIDE !== 0) {
+    throw new InvalidInputError(
+      kernel,
+      `state length ${payload.length} is not a multiple of the ${PARTICLE_STRIDE}-element particle stride`,
+    )
+  }
+  const out = payload.slice()
+  if (out.length === 0) {
+    hooks.onProgress?.(1)
+    return out
+  }
+  const steps = stepsRaw
+  const dampFactor = 1 / (1 + damping * dt)
+  const particles = out.length / PARTICLE_STRIDE
+  for (let step = 0; step < steps; step++) {
+    for (let base = 0; base < particles; base += FALLBACK_CHUNK) {
+      throwIfCancelled(hooks)
+      const end = Math.min(base + FALLBACK_CHUNK, particles)
+      for (let i = base; i < end; i++) {
+        const o = i * PARTICLE_STRIDE
+        const px = out[o] as number
+        const py = out[o + 1] as number
+        const pz = out[o + 2] as number
+        let vx = out[o + 3] as number
+        let vy = out[o + 4] as number
+        let vz = out[o + 5] as number
+        const dx = cx - px
+        const dy = cy - py
+        const dz = cz - pz
+        const r2 = dx * dx + dy * dy + dz * dz + PHYSICS_SOFTENING2
+        const invR3 = 1 / (r2 * Math.sqrt(r2))
+        const pull = attractor * invR3
+        vx = (vx + dx * pull * dt) * dampFactor
+        vy = (vy + (dy * pull - gravity) * dt) * dampFactor
+        vz = (vz + dz * pull * dt) * dampFactor
+        const bx = bounceAxis(px + vx * dt, vx, lo, hi, restitution)
+        const by = bounceAxis(py + vy * dt, vy, lo, hi, restitution)
+        const bz = bounceAxis(pz + vz * dt, vz, lo, hi, restitution)
+        out[o] = bx[0]
+        out[o + 1] = by[0]
+        out[o + 2] = bz[0]
+        out[o + 3] = bx[1]
+        out[o + 4] = by[1]
+        out[o + 5] = bz[1]
+      }
+      await Promise.resolve()
+    }
+    hooks.onProgress?.((step + 1) / steps)
+  }
+  return out
 }
 
 /**
@@ -322,6 +467,8 @@ export async function runFallbackKernel(
       throw new PanickedError(
         'kernel panicked: debug.panic kernel executed (intentional panic for error-path verification)',
       )
+    case 'physics.integrate':
+      return physicsIntegrateFallback(payload, params, hooks)
     default:
       // Unreachable: callers validate through the registry first.
       throw new InvalidInputError(info.id, `no fallback implementation for kernel ${info.id}`)

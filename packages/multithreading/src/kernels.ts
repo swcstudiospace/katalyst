@@ -10,7 +10,7 @@
  */
 
 import { InvalidParamsError, TypeMismatchError, UnknownKernelError } from './errors'
-import type { DTypeName, KernelInfo, KernelPayload, Pool, RunOptions } from './types'
+import type { DTypeName, KernelInfo, KernelPayload, PhysicsParams, Pool, RunOptions } from './types'
 
 const BOTH: readonly DTypeName[] = ['f64', 'i32']
 
@@ -115,6 +115,15 @@ export const KERNELS: readonly KernelInfo[] = [
     paramCount: 0,
     description: 'Diagnostic kernel that always panics; verifies panic-to-error conversion.',
   },
+  {
+    id: 'physics.integrate',
+    version: 1,
+    kind: 'physics',
+    inputs: ['f64'],
+    paramCount: 11,
+    description:
+      'Advance an interleaved particle state [px,py,pz,vx,vy,vz]*N by `steps` semi-implicit Euler substeps: softened central attraction + gravity, rational damping, cube-bounds bounce. f64 only.',
+  },
 ]
 
 const REGISTRY = new Map<string, KernelInfo>(KERNELS.map((k) => [`${k.id}@${k.version}`, k]))
@@ -162,7 +171,9 @@ export function paramsFor(info: KernelInfo, params: readonly number[] | undefine
         ? 'this kernel takes no parameters'
         : info.paramCount === 1
           ? 'expected exactly one numeric parameter'
-          : 'expected exactly two numeric parameters'
+          : info.paramCount === 2
+            ? 'expected exactly two numeric parameters'
+            : `expected exactly ${info.paramCount} numeric parameters`
     throw new InvalidParamsError(info.id, expectation)
   }
   return [...given]
@@ -266,4 +277,39 @@ export function sortAsc<T extends KernelPayload>(
   options?: RunOptions,
 ): Promise<ArrayResult<T>> {
   return pool.run('sort.asc', data, options) as Promise<ArrayResult<T>>
+}
+
+/** Flatten a {@link PhysicsParams} record into the kernel's wire order. */
+export function physicsParamsArray(p: PhysicsParams): number[] {
+  return [
+    p.dt,
+    p.steps,
+    p.gravity,
+    p.damping,
+    p.attractor,
+    p.center[0],
+    p.center[1],
+    p.center[2],
+    p.bounds[0],
+    p.bounds[1],
+    p.restitution,
+  ]
+}
+
+/**
+ * `physics.integrate` — advance an interleaved particle state
+ * `[px, py, pz, vx, vy, vz] * N` by `params.steps` semi-implicit
+ * Euler substeps (softened central attraction + gravity, rational
+ * damping, cube-bounds bounce). The input is never mutated.
+ */
+export function physicsIntegrate(
+  pool: Pool,
+  state: Float64Array,
+  params: PhysicsParams,
+  options?: RunOptions,
+): Promise<Float64Array> {
+  return pool.run('physics.integrate', state, {
+    ...options,
+    params: physicsParamsArray(params),
+  }) as Promise<Float64Array>
 }

@@ -73,6 +73,12 @@ export function decideRoute(
       // The diagnostic kernel exists to verify the pool's
       // panic-to-error path; run it where that path lives.
       return 'pool'
+    case 'physics':
+      // Compute-dense per element and stateful across substeps,
+      // but the pool crossover is a measurement, not a guess: the
+      // ENGINE-BENCH gate (SPE-46329) sets the physics threshold.
+      // Until it lands, physics routes like the light class.
+      return options?.preferPool === true && size > LIGHT_POOL_MIN_ELEMENTS ? 'pool' : 'fallback'
     default:
       // map / reduce / filter — light streaming class.
       return options?.preferPool === true && size > LIGHT_POOL_MIN_ELEMENTS ? 'pool' : 'fallback'
