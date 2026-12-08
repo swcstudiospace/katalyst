@@ -1,6 +1,7 @@
 import { defineConfig } from '@empjs/cli'
 import ReactPlugin from '@empjs/plugin-react'
 import { pluginRspackEmpShare } from '@empjs/share'
+import tailwindcss from '@tailwindcss/postcss'
 
 export default defineConfig(() => {
   return {
@@ -54,6 +55,21 @@ export default defineConfig(() => {
           const shim = store.resolve('src/jsx-runtime-shim.ts')
           store.chain.resolve.alias.set('react/jsx-runtime$', shim)
           store.chain.resolve.alias.set('react/jsx-dev-runtime$', shim)
+        },
+      },
+      {
+        // Tailwind CSS v4 through PostCSS (SPE-46321): EMP/Rspack
+        // handles plain CSS natively, so the css rule only needs
+        // the PostCSS loader with the Tailwind plugin — no Vite
+        // plugin, no postcss.config file. Tokens live in the
+        // @theme layer of src/App.css.
+        name: 'katalyst-tailwind-postcss',
+        async rsConfig(store) {
+          store.chain.module
+            .rule('css')
+            .use('postcss')
+            .loader('postcss-loader')
+            .options({ postcssOptions: { plugins: [tailwindcss()] } })
         },
       },
     ],

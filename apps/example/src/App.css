@@ -1,3 +1,18 @@
+@import "tailwindcss";
+
+@theme {
+  --color-charcoal: #1d1e22;
+  --color-katalyst: #10b050;
+  --color-katalyst-accent: #1cc05d;
+  --font-anybody: "Anybody", system-ui, sans-serif;
+  --font-display: "Anybody", system-ui, sans-serif;
+  --font-sans: "Anybody", system-ui, sans-serif;
+  --font-mono: "Anybody", system-ui, sans-serif;
+  --transition-duration-micro: 160ms;
+  --transition-duration-ui: 320ms;
+  --transition-duration-entrance: 750ms;
+}
+
 body {
   margin: 0;
   color: #fff;

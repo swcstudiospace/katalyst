@@ -56,7 +56,12 @@ function RunSection({
         </p>
       ) : null}
       {run.status === 'error' ? <p>error: {run.error.message}</p> : null}
-      <button type="button" onClick={run.run} disabled={run.status === 'pending'}>
+      <button
+        type="button"
+        className="bg-katalyst px-4 py-1 text-white transition-colors duration-ui hover:bg-katalyst-accent"
+        onClick={run.run}
+        disabled={run.status === 'pending'}
+      >
         Re-run
       </button>
     </article>
