@@ -314,3 +314,55 @@ PRs (see GitHub home + merge, below).
   `@swcstudio/ai`), `geist` 1.9.2 (font files only).
 - Test support in the example: `@testing-library/react` 16.3.3,
   `@testing-library/dom` 10.4.2, `jsdom` 31.0.1.
+## Milestone v0.2.0 — Showcase, Docs & Polish (materialised 2026-12-08)
+
+- Planning: Ultrathink session `5ab1443b-521b-4a25-a16f-c78864209baf`,
+  status planned. Full plan: `.planning/milestones/v0.2-PLAN.md`.
+- Tracking: goal `goal_2fe5a295b86e`. Linear milestone
+  "v0.2.0 Showcase, Docs & Polish" on project P-SPE-12 with 6 phase
+  issues + sub-issues; Notion mirrors under the v0.1 program page.
+  Full map: TRACKING-MAP.md in the v0.2 goal workspace.
+- Status: **materialised, phases not started.** Execution starts on
+  Ove's go, phase by phase, as in v0.1.
+- Ship rule (this milestone's brief): PR merges require Muse
+  Code Review **5/5** AND all-green CI. Greptile stays skipped.
+
+### Locked HITL decisions (Ove, 2026-12-08 — these override plan defaults)
+
+1. **Motion policy:** curated MagicUI/Aceternity subset ported to
+   Anime.js; framer-motion excluded (CI grep guard). *(Plan default
+   agreed.)*
+2. **Docs engine: Rspress** (`@rspress/core` v2, Rstack-native) —
+   **overrides** the plan's Docusaurus 3.10.x design and the original
+   brief. Phase 5 is an Rspress site; the Docusaurus React-isolation
+   work in the plan is moot.
+3. **Vercel proof:** build-output verification + documented deploy
+   recipe; no live deployment. *(Plan default agreed.)*
+4. **Logo:** AI-generated artwork, production assets derived from
+   it — **overrides** the plan's hand-authored SVG default. Derived
+   assets (favicon, lockups, banner) are produced from the artwork
+   in Phase 1.
+5. **TS-only:** a maintained TypeScript wrapper conceals the
+   generated napi loader (`index.cjs` becomes an internal build
+   artifact behind the wrapper) — **overrides** the plan's
+   documented-allowlist-exception default. The no-hand-written-JS CI
+   guard still applies.
+
+### Phase map
+
+1. Spikes & foundations — EMP TS-config spike; real-browser WASM
+   Playwright proof; AI logo + derived assets; Anybody font layer;
+   Tailwind PostCSS + shared tokens; scaffold-test → TS.
+2. Named Pools API + Engine kernels — pool registry + React surface;
+   `physics.integrate` kernel; Criterion crossover gate.
+3. Showcase + pooled 3D Engine — landing page, Anime.js spine,
+   pooled particle field, telemetry HUD, toggles/fallbacks; template
+   distillation.
+4. `@swcstudio/ui` — curated MagicUI/Aceternity Anime.js ports;
+   provenance/exclusion ledger; framer-motion CI guard.
+5. Rspress documentation site — `apps/docs`; hooks, multithreading,
+   Pools guide, ecosystem, runs-where matrix; broken-link CI.
+6. TS-only, README & hosting proof — conversions incl. the napi
+   loader TS wrapper; start-spike deletion; CI no-JS guard; README
+   banner + expansion; Vercel build-output proof + deploy recipe;
+   close-out.
