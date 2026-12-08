@@ -46,17 +46,17 @@ the Phase 4 Rust core, and `@swcstudio/react` gained the hooks.
 - **Browser backend (SPE-46118)** — new `crates/wasm` crate
   (wasm-bindgen **=0.2.125**, pinned to the CLI) over
   `crates/kernels`; `build:wasm` = cargo (wasm32-unknown-unknown)
-  + wasm-bindgen CLI `--target web`; artifact
-  `katalyst_wasm_bg.wasm` **605,541 bytes (592K)**, git-ignored and
-  rebuilt by the script. Root fix found by the Node smoke test:
-  rayon on wasm32 panics in its global registry unless the binding
-  installs a single-thread current-thread global pool
-  (`ensure_sequential_rayon`). The worker side is a `WorkerPoolCore`
-  (bounded queue, QueueFull, queued-job cancel, running-job
-  cancel-with-late-result-discard, measured stats) + a versioned
-  wire protocol with transferable-ArrayBuffer codecs by default;
-  SharedArrayBuffer is used only when the caller opts in **and**
-  `crossOriginIsolated` is true.
+  - wasm-bindgen CLI `--target web`; artifact
+    `katalyst_wasm_bg.wasm` **605,541 bytes (592K)**, git-ignored and
+    rebuilt by the script. Root fix found by the Node smoke test:
+    rayon on wasm32 panics in its global registry unless the binding
+    installs a single-thread current-thread global pool
+    (`ensure_sequential_rayon`). The worker side is a `WorkerPoolCore`
+    (bounded queue, QueueFull, queued-job cancel, running-job
+    cancel-with-late-result-discard, measured stats) + a versioned
+    wire protocol with transferable-ArrayBuffer codecs by default;
+    SharedArrayBuffer is used only when the caller opts in **and**
+    `crossOriginIsolated` is true.
 - **Hooks (SPE-46119)** — in `@swcstudio/react` under the
   `./multithreading` subpath (the multithreading package stays
   React-free). `useKatalyst`: discriminated status union +
