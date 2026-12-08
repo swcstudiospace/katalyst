@@ -57,7 +57,7 @@ describe('buildPlan — external (sibling project)', () => {
       '.gitignore',
       'README.md',
       'apps/demo-app/package.json',
-      'apps/demo-app/emp-config.js',
+      'apps/demo-app/emp-config.ts',
       'apps/demo-app/deno.json',
       'apps/demo-app/src/pages/MultithreadingPage.tsx',
       'apps/demo-app/tests/multithreading.test.tsx',

@@ -74,7 +74,7 @@ try {
     'pnpm-workspace.yaml',
     'pnpm-lock.yaml',
     `apps/${NAME}/package.json`,
-    `apps/${NAME}/emp-config.js`,
+    `apps/${NAME}/emp-config.ts`,
     `apps/${NAME}/src/pages/MultithreadingPage.tsx`,
     `apps/${NAME}/tests/multithreading.test.tsx`,
   ]) {
