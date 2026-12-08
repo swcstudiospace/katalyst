@@ -102,12 +102,7 @@ export function detectMode(targetDir: string, frameworkRoot: string, base: strin
   )
 }
 
-function frameworkSpec(
-  mode: ScaffoldMode,
-  appDir: string,
-  frameworkRoot: string,
-  pkg: FrameworkPackage,
-): string {
+function frameworkSpec(mode: ScaffoldMode, frameworkRoot: string, pkg: FrameworkPackage): string {
   if (mode === 'workspace') {
     return 'workspace:*'
   }
@@ -138,7 +133,6 @@ function generateAppManifest(
   templateRoot: string,
   parts: ProjectNameParts,
   mode: ScaffoldMode,
-  appDir: string,
   frameworkRoot: string,
 ): string {
   const raw = readFileSync(join(templateRoot, 'app', 'package.json'), 'utf8')
@@ -147,7 +141,7 @@ function generateAppManifest(
   const deps = manifest.dependencies ?? {}
   for (const pkg of FRAMEWORK_PACKAGES) {
     if (pkg.name in deps) {
-      deps[pkg.name] = frameworkSpec(mode, appDir, frameworkRoot, pkg)
+      deps[pkg.name] = frameworkSpec(mode, frameworkRoot, pkg)
     }
   }
   manifest.dependencies = deps
@@ -276,7 +270,7 @@ export function buildPlan(request: BuildPlanRequest): ScaffoldPlan {
   ops.push({
     kind: 'write',
     destRel: appPrefix === '' ? 'package.json' : `${appPrefix}/package.json`,
-    content: generateAppManifest(templateRoot, parts, mode, appDir, frameworkRoot),
+    content: generateAppManifest(templateRoot, parts, mode, frameworkRoot),
   })
   if (mode === 'external') {
     ops.push(...walkTemplate(templateRoot, 'root', ''))
