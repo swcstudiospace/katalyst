@@ -1,11 +1,10 @@
-# Katalyst CI — SKELETON.
-# This workflow activates once the repository has a GitHub remote.
-# The repo is currently local-only: the GitHub name decision
-# (swcstudiospace/katalyst is taken by the old archived repo) is
-# pending with Ove. Until then, the same pipeline is run locally:
+# Katalyst CI.
+# Runs on every pull request and on pushes to main.
+# The same pipeline can be run locally:
 #   pnpm install --frozen-lockfile && pnpm build && pnpm lint &&
 #   pnpm typecheck && pnpm test
 # Greptile review is intentionally absent (skipped by standing policy).
+# Node matrix starts at 22: the pinned pnpm 11 requires Node >= 22.13.
 name: CI
 
 on:
@@ -18,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node: [20, 22]
+        node: [22, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -26,6 +25,10 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - run: cargo install wasm-bindgen-cli --version 0.2.125
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm lint
