@@ -257,16 +257,29 @@ complete (2026-12-08). The framework is built, the multithreading
 module ships in three backends, `create-katalyst` scaffolds working
 projects, and the Portfolio — the program's acceptance proof —
 exists at `/root/src/repos/Portfolio`, green from scaffold output
-alone. The seven phase branches remain stacked and unmerged: the
-PR-to-main route waits on the GitHub-home decision (see Open
-items), which is the program's only carried blocker.
+alone. The seven phase branches have since landed on `main` via
+PRs (see GitHub home + merge, below).
+
+## GitHub home + merge (2026-12-08, Ove's decision)
+
+- Ove decided: retire the archived repo and take the name. The old
+  `swcstudiospace/katalyst` was renamed to
+  `swcstudiospace/katalyst-legacy` (unarchived, renamed, re-archived;
+  contents untouched) and a fresh public repo was created at
+  https://github.com/swcstudiospace/katalyst.
+- All seven phase branches landed on `main` via stacked PRs #1–#7,
+  each merged with a merge commit only after its CI was fully green
+  (Greptile skipped per standing policy). Final `main` tip `98533fc`;
+  its tree equals the Phase 7 branch tip tree. The Portfolio repo
+  stays local and unpublished.
+- CI fixes landed at the root along the way: the workflow file was
+  registered on `main` so Actions runs on PRs; the Node matrix moved
+  to 22/24 (pinned pnpm 11 requires Node >= 22.13); the build job
+  gained the wasm32 target + wasm-bindgen CLI setup Phase 5 needs.
 
 ## Open items
 
-- **GitHub repo name:** `swcstudiospace/katalyst` is taken by the old
-  archived repo. The new repo is local-only until Ove decides the GitHub
-  home (rename/archive-old vs new name vs org). Blocks: first push, PR
-  flow and CI on GitHub — not local Phase 1 work.
+- None for the v0.1.0 Framework Foundation milestone.
 
 ## Pinned versions (Phase 1, Wave 1 — 2026-12-08)
 
