@@ -34,3 +34,26 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+
+  # SPE-46125: prove create-katalyst end to end — scaffold a
+  # throwaway app outside the repo and run its full pipeline.
+  # Locally executable today via:
+  #   pnpm --filter @swcstudio/create-katalyst test:scaffold
+  # The Rust toolchain steps exist because the proof builds the
+  # framework first (the multithreading package compiles its
+  # napi + WASM artifacts during `pnpm build`).
+  scaffold-proof:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - run: cargo install wasm-bindgen-cli --version 0.2.125
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @swcstudio/create-katalyst test:scaffold

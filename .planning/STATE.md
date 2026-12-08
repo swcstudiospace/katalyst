@@ -191,7 +191,43 @@ lint/format; merges via PR with all CI green; Greptile review skipped.
     pinned to React 18.2.0 (workspace had drifted to two React
     instances) and `@swcstudio/react` now builds with
     pluginReact (dist was not self-contained).
-- Phases 6-7: not started.
+- Phase 6 (create-katalyst CLI, SPE-46121): **COMPLETE** on branch
+  `phase-6-create-cli` (from `phase-5-ts-surface` tip `f5d53e2`).
+  Per-plan evidence: `.planning/phases/06-create-cli/SUMMARY.md`.
+  Final verification on the branch tip: package Rstest 60 tests,
+  scaffold proof all exit 0, `turbo build lint typecheck test
+  --force` 31/31 exit 0, `biome check` exit 0, Vite package
+  presence 0, example `deno task build` exit 0. Not merged — PR
+  route still waits on the GitHub-home decision.
+  - SPE-46122 (CLI bin + validation): DONE. npm-name validation
+    (scoped ok; traversal/reserved/uppercase rejected), target
+    must be absent or empty (never overwrite), inside-target
+    write guard on every file, fully non-interactive (prompts
+    only on a TTY, only for a missing name). 44 validation/args
+    tests at landing (60 package total by close-out).
+  - SPE-46123 (Dogfooded template): DONE. `template/app/` =
+    `apps/example` distilled, `template/root/` = repo-root
+    wiring; versions are the lockfile's exact pins; fonts
+    byte-identical; one placeholder (`__KATALYST_NAME__`, text
+    files only). Provenance: `template/PROVENANCE.md`.
+  - SPE-46124 (Scaffold wiring): DONE. Workspace mode (app at
+    `apps/<name>`, `workspace:*`, install at the framework root)
+    vs external mode (mini-monorepo sibling; framework deps from
+    the local checkout — mechanism settled in SPE-46125);
+    generated manifests as parsed JSON; automated install +
+    opt-in `--git`.
+  - SPE-46125 (Scaffold proof): DONE. `pnpm test:scaffold` +
+    `scaffold-proof` CI job. The proof judged the external
+    resolution mechanism: `link:` failed (two copies of React in
+    the scaffold's tests), `portal:` failed (pnpm 11.8.0 does not
+    recognise the spec; relative local specs are mangled in a
+    workspace), **`file:` packing won** — with `files` whitelists
+    on the framework packages, plain-version cross-deps +
+    `linkWorkspacePackages: true` in the framework, and generated
+    overrides in the scaffold's `pnpm-workspace.yaml`. Full
+    record: `docs/DECISIONS.md` Phase 6 section.
+- Phase 7: not started. It scaffolds the Portfolio as an external
+  project via create-katalyst (see the Phase 6 SUMMARY's notes).
 
 ## Open items
 

@@ -2,7 +2,7 @@
   "dependencies": {
     "@tanstack/react-query": "5.108.6",
     "@tanstack/react-query-devtools": "5.108.6",
-    "@swcstudio/multithreading": "workspace:*"
+    "@swcstudio/multithreading": "0.1.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
@@ -44,5 +44,8 @@
   },
   "type": "module",
   "types": "./dist/index.d.ts",
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "files": [
+    "dist"
+  ]
 }

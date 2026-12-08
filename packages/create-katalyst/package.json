@@ -1,0 +1,40 @@
+{
+  "bin": {
+    "create-katalyst": "./dist/cli.js"
+  },
+  "description": "Scaffold a new Katalyst project: create-katalyst <name>. Templates are dogfooded from the framework repo itself, with dependency versions pinned from the framework lockfile.",
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@rslib/core": "1.1.1",
+    "@rstest/core": "0.12.6",
+    "@types/node": "26.6.11",
+    "typescript": "^5.3.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "files": [
+    "dist",
+    "template"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "name": "@swcstudio/create-katalyst",
+  "private": true,
+  "scripts": {
+    "build": "rslib build",
+    "lint": "biome check .",
+    "test": "rstest run",
+    "test:scaffold": "node scripts/test-scaffold.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "version": "0.1.0"
+}
