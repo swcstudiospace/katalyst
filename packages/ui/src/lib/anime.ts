@@ -142,6 +142,7 @@ export function wordsRise(el: Element): () => void {
 }
 
 const flipFirst = new WeakMap<Element, DOMRect>()
+const flipActive = new WeakMap<Element, () => void>()
 
 /**
  * FLIP morph for one element across a layout change (e.g. a bento cell
@@ -153,33 +154,48 @@ const flipFirst = new WeakMap<Element, DOMRect>()
  * instantly) and when nothing moved. Pass `from` when the element is newly
  * mounted and has no recorded First (e.g. a pill that remounts per tab).
  */
-export function flipMorph(el: Element, from?: DOMRect | null): void {
+export function flipMorph(el: Element, from?: DOMRect | null): () => void {
   const box = el as HTMLElement
   const next = box.getBoundingClientRect()
   const prev = from ?? flipFirst.get(el)
   flipFirst.set(el, next)
-  if (!prev) return
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const noop = () => {}
+  if (!prev) return noop
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return noop
   if (
     prev.left === next.left &&
     prev.top === next.top &&
     prev.width === next.width &&
     prev.height === next.height
   ) {
-    return
+    return noop
   }
+  // A second morph cancels the in-flight tween; restore the inline styles it
+  // set so x/y/width/height never leak to the element.
+  flipActive.get(el)?.()
   const cssText = box.style.cssText
-  animate(box, {
+  const restore = () => {
+    flipActive.delete(el)
+    box.style.cssText = cssText
+  }
+  const animation = animate(box, {
     x: [prev.left - next.left, 0],
     y: [prev.top - next.top, 0],
     width: [prev.width, next.width],
     height: [prev.height, next.height],
     duration: 560,
     ease: 'out(4)',
-    onComplete: () => {
-      box.style.cssText = cssText
-    },
+    onComplete: restore,
+    onCancel: restore,
   })
+  flipActive.set(el, () => {
+    animation.cancel()
+    restore()
+  })
+  return () => {
+    animation.cancel()
+    restore()
+  }
 }
 
 /**
@@ -250,11 +266,14 @@ export function ticking(cb: (t: number) => void): {
 
   let last = performance.now()
   let checker = 0
+  let armed = false
   const onInput = () => {
     last = performance.now()
     if (engine.paused) engine.resume()
   }
   const arm = () => {
+    if (armed) return
+    armed = true
     for (const type of WAKE_EVENTS) {
       window.addEventListener(type, onInput, { passive: true, capture: true })
     }
@@ -264,6 +283,8 @@ export function ticking(cb: (t: number) => void): {
     }, 1000)
   }
   const disarm = () => {
+    if (!armed) return
+    armed = false
     window.clearInterval(checker)
     for (const type of WAKE_EVENTS) {
       window.removeEventListener(type, onInput, { capture: true })

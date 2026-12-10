@@ -14,7 +14,7 @@
  * median per-call time. Kernels never mutate their input, so the
  * same state buffer serves every run.
  *
- * Run after `pnpm build`:  node benches/physics.bench.ts
+ * Run after `pnpm build`:  node --experimental-strip-types benches/physics.bench.ts
  */
 
 import { readFileSync } from 'node:fs'
