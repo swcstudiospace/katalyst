@@ -155,7 +155,11 @@ so the authored 1.1rem / 600 / uppercase design actually applies;
 the title remains the page's sole `<h1>` at unchanged size. Applied
 to the example and the create-katalyst template copy (parity).
 Verified by computed-style probe after the fix and by the SOTA-06
-smoke test (asserts exactly one level-1 heading). → SPE-47534.
+smoke test (asserts exactly one level-1 heading). Note: CI caught
+what a turbo-cached local run missed — create-katalyst's
+`scaffold.test.ts` pinned the old `<h1>` markup; the assertion was
+updated to the corrected element (same pin, new markup) and the
+suites re-run uncached. → SPE-47534.
 
 ## Remediation
 
