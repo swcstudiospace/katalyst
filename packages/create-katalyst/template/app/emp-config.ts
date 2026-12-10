@@ -30,31 +30,6 @@ export default defineConfig(() => {
         },
       }),
       {
-        // @empjs/share maps `react/jsx-runtime` to the
-        // EMP_ADAPTER_REACT global, whose libs-18 UMD exposes no
-        // jsx-runtime exports — bundled components crashed on
-        // first render in a real browser ("(0, jsx) is not a
-        // function", SPE-46318). Drop the two jsx-runtime
-        // externals the share plugin set and alias both requests
-        // to the local shim (src/jsx-runtime-shim.ts), which
-        // implements jsx/jsxs over the shared React instance.
-        // v0.3: with React bundled (no frameworkLib external),
-        // this shim is expected to be a no-op; delete it once
-        // the host build + browser proof confirm native
-        // jsx-runtime works.
-        name: 'katalyst-jsx-runtime-shim',
-        async rsConfig(store) {
-          const current = store.chain.toConfig().externals as Record<string, string>
-          const pruned: Record<string, string> = { ...current }
-          delete pruned['react/jsx-runtime']
-          delete pruned['react/jsx-dev-runtime']
-          store.chain.externals(pruned)
-          const shim = store.resolve('src/jsx-runtime-shim.ts')
-          store.chain.resolve.alias.set('react/jsx-runtime$', shim)
-          store.chain.resolve.alias.set('react/jsx-dev-runtime$', shim)
-        },
-      },
-      {
         // Tailwind CSS v4 through PostCSS (SPE-46321): EMP/Rspack
         // handles plain CSS natively, so the css rule only needs
         // the PostCSS loader with the Tailwind plugin — no Vite

@@ -418,6 +418,7 @@ Remaining work (if any) belongs to a new milestone, not this one.
   milestone + phase/sub-issues and Notion mirrors — code-first
   (2026-12-10 HITL: created host-side after landing; not yet
   created, no MCP/task tools in the executing realm).
+- Tracking: **MATERIALISED RETROACTIVELY 2026-12-11** — Linear milestone "v0.3.0 — React 19, Publish & Proof" (id 87955eab-c1ec-4851-8ab8-1e5ea887ad8d) on project P-SPE-12 with phase issues SPE-47499–SPE-47506, all Done; Notion mirrors under the v0.1 program page (v0.3 program page 432bc1a0-c7ae-8183-b9a9-c1b364702aef). This closes audit criterion 5 (.planning/milestones/v0.3-AUDIT.md).
 - Plan: `.planning/milestones/v0.3-PLAN.md`; per-phase plans:
   `.planning/phases/v0.3-PHASE-PLANS.md`; HITL record:
   `.planning/v03-HITL-2026-12-10.md`.
