@@ -54,6 +54,9 @@ importers:
       '@swcstudio/react':
         specifier: workspace:*
         version: link:../../packages/react
+      '@swcstudio/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       '@tanstack/react-form':
         specifier: 1.33.6
         version: 1.33.6(@types/react@18.3.32)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)
@@ -167,55 +170,6 @@ importers:
       '@rstest/core':
         specifier: 0.12.6
         version: 0.12.6(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(jsdom@31.0.1)
-      '@types/react':
-        specifier: ^18.2.30
-        version: 18.3.32
-      '@types/react-dom':
-        specifier: ^18.2.14
-        version: 18.3.7(@types/react@18.3.32)
-      typescript:
-        specifier: ^5.3.0
-        version: 5.9.3
-
-  apps/start-spike:
-    dependencies:
-      '@empjs/share':
-        specifier: 4.0.1
-        version: 4.0.1(@rspack/core@2.3.6(@module-federation/runtime-tools@2.9.7)(@swc/helpers@0.5.24))(typescript@5.9.3)
-      '@tanstack/react-router':
-        specifier: 1.171.0
-        version: 1.171.0(@types/react@18.3.32)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)
-      '@tanstack/react-start':
-        specifier: 1.170.1
-        version: 1.170.1(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0))(@rspack/core@2.3.6(@module-federation/runtime-tools@2.9.7)(@swc/helpers@0.5.24))(@types/react@18.3.32)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)
-      react:
-        specifier: ^18.2.0
-        version: 18.2.0
-      react-dom:
-        specifier: ^18.2.0
-        version: 18.2.0(react@18.2.0)
-    devDependencies:
-      '@biomejs/biome':
-        specifier: 2.6.10
-        version: 2.6.10
-      '@empjs/cli':
-        specifier: 4.0.1
-        version: 4.0.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(@module-federation/runtime-tools@2.9.7)(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0))(less@4.9.1)(sass@1.108.2)(typescript@5.9.3)
-      '@empjs/plugin-react':
-        specifier: 4.0.1
-        version: 4.0.1(@rspack/core@2.3.6(@module-federation/runtime-tools@2.9.7)(@swc/helpers@0.5.24))(typescript@5.9.3)
-      '@rsbuild/plugin-react':
-        specifier: 2.1.1
-        version: 2.1.1(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0))(@rspack/core@2.3.6(@module-federation/runtime-tools@2.9.7)(@swc/helpers@0.5.24))
-      '@rstest/core':
-        specifier: 0.12.6
-        version: 0.12.6(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(jsdom@31.0.1)
-      '@tanstack/router-generator':
-        specifier: 1.169.1
-        version: 1.169.1
-      '@tanstack/router-plugin':
-        specifier: 1.170.1
-        version: 1.170.1(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0))(@rspack/core@2.3.6(@module-federation/runtime-tools@2.9.7)(@swc/helpers@0.5.24))(@tanstack/react-router@1.171.0(@types/react@18.3.32)(react-dom@18.2.0(react@18.2.0))(react@18.2.0))
       '@types/react':
         specifier: ^18.2.30
         version: 18.3.32
@@ -349,6 +303,51 @@ importers:
       typescript:
         specifier: ^5.3.0
         version: 5.9.3
+
+  packages/ui:
+    devDependencies:
+      '@biomejs/biome':
+        specifier: 2.6.10
+        version: 2.6.10
+      '@rsbuild/plugin-react':
+        specifier: 2.1.1
+        version: 2.1.1(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0))(@rspack/core@2.3.6(@module-federation/runtime-tools@2.9.7)(@swc/helpers@0.5.24))
+      '@rslib/core':
+        specifier: 1.1.1
+        version: 1.1.1(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(typescript@5.9.2)
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(jsdom@31.0.1)
+      '@testing-library/dom':
+        specifier: 10.4.2
+        version: 10.4.2
+      '@testing-library/react':
+        specifier: 16.3.3
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@18.3.7(@types/react@18.3.32))(@types/react@18.3.32)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)
+      '@types/react':
+        specifier: ^18.2.30
+        version: 18.3.32
+      '@types/react-dom':
+        specifier: ^18.2.14
+        version: 18.3.7(@types/react@18.3.32)
+      animejs:
+        specifier: 4.5.0
+        version: 4.5.0(@types/three@0.186.0)(three@0.186.1)
+      jsdom:
+        specifier: 31.0.1
+        version: 31.0.1
+      react:
+        specifier: 18.2.0
+        version: 18.2.0
+      react-dom:
+        specifier: 18.2.0
+        version: 18.2.0(react@18.2.0)
+      tailwindcss:
+        specifier: 4.3.5
+        version: 4.3.5
+      typescript:
+        specifier: ^5.3.0
+        version: 5.9.2
 
 packages:
 
@@ -7632,6 +7631,17 @@ snapshots:
       - '@rspack/core'
       - webpack
 
+  '@rslib/core@1.1.1(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(typescript@5.9.2)':
+    dependencies:
+      '@rsbuild/core': 2.3.8(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)
+      rsbuild-plugin-dts: 1.1.1(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0))(typescript@5.9.2)
+    optionalDependencies:
+      typescript: 5.9.2
+    transitivePeerDependencies:
+      - '@module-federation/runtime-tools'
+      - '@swc-next/parser-binding-wasm'
+      - core-js
+
   '@rslib/core@1.1.1(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(typescript@5.9.3)':
     dependencies:
       '@rsbuild/core': 2.3.8(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)
@@ -10945,6 +10955,16 @@ snapshots:
       is-core-module: 2.18.0
       path-parse: 1.0.7
       supports-preserve-symlinks-flag: 1.0.0
+
+  rsbuild-plugin-dts@1.1.1(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0))(typescript@5.9.2):
+    dependencies:
+      '@rsbuild/core': 2.3.8(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)
+      '@swc-next/parser': 0.9.1
+      '@swc-next/walker': 0.9.1
+    optionalDependencies:
+      typescript: 5.9.2
+    transitivePeerDependencies:
+      - '@swc-next/parser-binding-wasm'
 
   rsbuild-plugin-dts@1.1.1(@rsbuild/core@2.3.8(core-js@3.51.0))(typescript@5.9.3):
     dependencies:

@@ -1,0 +1,51 @@
+/* Typing — word-stagger reveal on brand tokens.
+   Words are plain text (readable with no JS); only opacity clips in.
+   Caret blinks on opacity only. Static full text under reduced motion. */
+
+.magic-typing {
+  margin: 0;
+  color: var(--color-charcoal, #1d1e22);
+  font-weight: 550;
+}
+
+.magic-typing__word {
+  display: inline-block;
+  white-space: pre;
+  will-change: transform, opacity;
+}
+
+.magic-typing__caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.12em;
+  border-radius: 1px;
+  background-color: var(--color-katalyst, #10b050);
+  animation: magic-caret-blink 1.06s steps(2, jump-none) infinite;
+}
+
+@keyframes magic-caret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* Safety net: never leave content hidden when JS/animation is unavailable. */
+.reveal-fallback .magic-typing,
+.reveal-fallback .magic-typing__word {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .magic-typing__word {
+    transform: none;
+    opacity: 1;
+  }
+
+  .magic-typing__caret {
+    animation: none;
+  }
+}

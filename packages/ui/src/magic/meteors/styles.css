@@ -1,0 +1,80 @@
+/* Meteors — ambient streak layer on brand tokens.
+   Static blur-free gradient streaks; only transform + opacity animate.
+   Loop is linear (playbook: continuous loops run constant speed). */
+
+.magic-meteors {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--color-charcoal, #1d1e22);
+}
+
+.magic-meteors__sky {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.magic-meteors__meteor {
+  position: absolute;
+  top: -12%;
+  left: var(--meteor-left, 50%);
+  width: 2px;
+  height: 110px;
+  border-radius: 999px;
+  /* Bright katalyst head fading to transparent tail. */
+  background: linear-gradient(
+    to top,
+    var(--color-katalyst-accent, #1cc05d) 0%,
+    var(--color-katalyst, #10b050) 35%,
+    transparent 100%
+  );
+  rotate: 28deg;
+  opacity: 0;
+  will-change: transform, opacity;
+  animation-name: magic-meteor-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  animation-duration: 7s;
+  animation-delay: 0s;
+}
+
+.magic-meteors__content {
+  position: relative;
+  z-index: 1;
+}
+
+@keyframes magic-meteor-fall {
+  0% {
+    transform: translate3d(0, -5%, 0);
+    opacity: 0;
+  }
+
+  10% {
+    opacity: 1;
+  }
+
+  75% {
+    opacity: 1;
+  }
+
+  100% {
+    transform: translate3d(-22vw, 70vh, 0);
+    opacity: 0;
+  }
+}
+
+/* Safety net: never leave content hidden when JS/animation is unavailable.
+   The ancestor scope already outranks the base rules without extra weight. */
+.reveal-fallback .magic-meteors,
+.reveal-fallback .magic-meteors__content {
+  opacity: 1;
+  visibility: visible;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .magic-meteors__meteor {
+    animation: none;
+    opacity: 0;
+  }
+}

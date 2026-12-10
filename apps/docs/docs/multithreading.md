@@ -20,6 +20,11 @@ backend plus the fallback and routes each call between them using the
 measured Phase 4 benchmark table. A concrete `backend` builds exactly that
 backend.
 
+Which entry you import selects the backends on offer: the default entry
+serves the fallback everywhere (asking it for `native` or `worker` throws
+and points at the right entry); the `node` condition adds the napi/rayon
+pool; the `browser` condition adds the WASM worker pool.
+
 ## PoolOptions
 
 ```ts
@@ -62,6 +67,74 @@ console.log(outcome.result, outcome.backend)
 move. `pool.close(drain?)` shuts the pool down — `drain: true` runs queued
 jobs to completion, otherwise queued work is cancelled; later `run` calls
 reject with `ClosedError`.
+
+## Auto-routing thresholds
+
+`decideRoute` (in `routing.ts`) applies the benchmark evidence per kernel
+kind. An explicit per-call `backend: 'pool' | 'fallback'` always wins;
+otherwise:
+
+| Kernel kind                 | Constant (state elements)             | Behaviour                                                                                                                                                                          |
+| --------------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sort`                      | `SORT_POOL_MIN_ELEMENTS = 1_000_000`  | Pool at or above 1M elements (8-thread pool 26.2 ms vs 32.4 ms sequential at 1M; loses at 100k). Below → fallback.                                                                 |
+| `map` / `reduce` / `filter` | `LIGHT_POOL_MIN_ELEMENTS = 1_000_000` | Fallback at or below 1M — sequential wins outright (255 µs vs ≥1.09 ms at 1M). Pool only _above_ 1M **and** with `preferPool: true` (the keep-the-UI-thread-unblocked case).       |
+| `physics`                   | `PHYSICS_POOL_MIN_ELEMENTS = 60_000`  | Pool at or above 60,000 state elements (10,000 particles × 6), where pooled already wins 1.8× native / 2.6× WASM at steps = 4. Below → fallback (≤ 2.5 ms, dispatch not worth it). |
+| `debug`                     | —                                     | Always pool: `debug.panic` exists to verify the pool's panic-to-error path.                                                                                                        |
+
+```ts
+import {
+  LIGHT_POOL_MIN_ELEMENTS,
+  PHYSICS_POOL_MIN_ELEMENTS,
+  SORT_POOL_MIN_ELEMENTS,
+} from '@swcstudio/multithreading'
+
+console.log(SORT_POOL_MIN_ELEMENTS) // 1000000
+console.log(LIGHT_POOL_MIN_ELEMENTS) // 1000000
+console.log(PHYSICS_POOL_MIN_ELEMENTS) // 60000
+```
+
+The design point behind the physics constant is N = 100,000 particles at
+steps = 4 (`ENGINE-BENCH.md`): native-4 runs the frame in 4.88 ms vs
+20.74 ms fallback (4.3×), and the WASM kernel layer in 7.77 ms (2.7×) —
+inside a 16.7 ms frame budget. Low-power tier: 50,000 particles.
+
+## physics.integrate
+
+The compute-dense kernel: interleaved state `[px,py,pz,vx,vy,vz]×N`
+advanced by semi-implicit Euler substeps (softened central attraction +
+gravity, rational damping, cube-bounds bounce). f64-only; the input is
+never mutated. Use the typed helper — it flattens the 11-field record into
+wire order via `physicsParamsArray`:
+
+```ts
+import { getPool, physicsIntegrate } from '@swcstudio/multithreading'
+
+const pool = getPool('default')
+const next = await physicsIntegrate(pool, new Float64Array(6 * 100_000), {
+  dt: 1 / 60,
+  steps: 4,
+  gravity: 9.8,
+  damping: 0.05,
+  attractor: 5.0,
+  center: [0, 0, 0],
+  bounds: [-10, 10],
+  restitution: 0.7,
+})
+```
+
+## Backpressure and cancellation
+
+- **Backpressure**: `queueCapacity` (default 256, mirroring the Rust pool)
+  bounds the queue. Submissions past it reject with `QueueFullError` — work
+  is never silently dropped. Shed, retry, or raise the cap deliberately.
+- **Cancellation**: pass an `AbortSignal`. Queued jobs are cancelled before
+  they run; running jobs stop at their next chunk boundary and reject with
+  `CancelledError`. (`sort.asc` is not interruptible mid-sort.)
+- **Progress**: `onProgress` reports 0..1 at chunk boundaries — including on
+  the fallback, which is chunked precisely so progress and cancellation
+  behave like the pooled backends.
+- **Shutdown**: `close()` cancels queued work; `close(true)` drains it.
+  Close is idempotent.
 
 ## Next steps
 

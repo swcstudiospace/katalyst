@@ -1,0 +1,56 @@
+/* @swcstudio/ui design tokens.
+ *
+ * Single source of truth for brand + motion scale. Ported components consume
+ * these variables and never hardcode the values below. Names mirror the
+ * Tailwind v4 @theme namespace used in apps/example (so --color-* /
+ * --font-* / --transition-duration-* stay in sync with the utilities).
+ */
+
+:root {
+  /* Brand */
+  --color-charcoal: #1d1e22;
+  --color-katalyst: #10b050;
+  --color-katalyst-accent: #1cc05d;
+
+  /* Type — Anybody is the house font (self-hosted variable woff2 in apps);
+   * system-ui covers render before the webfont loads. */
+  --font-anybody: "Anybody", system-ui, sans-serif;
+  --font-display: "Anybody", system-ui, sans-serif;
+  --font-sans: "Anybody", system-ui, sans-serif;
+  --font-mono: "Anybody", system-ui, sans-serif;
+
+  /* Motion scale (motion-playbook): micro for hovers/presses, ui for panel
+   * and tab transitions, entrance for hero/first-paint rises. */
+  --transition-duration-micro: 160ms;
+  --transition-duration-ui: 320ms;
+  --transition-duration-entrance: 750ms;
+
+  /* Easings (anime.js string equivalents for CSS-only motion):
+   * out(3)-ish arrival, in(2)-ish exit. */
+  --ease-arrival: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.55, 0, 1, 0.45);
+}
+
+/* reveal-fallback contract (motion-playbook 08-recipes):
+ * any element with [data-reveal] that JS motion would hide must stay visible
+ * when the motion code never runs (no JS, reduced data, engine failure).
+ * Ports mark animated blocks with data-reveal and add .motion-ready to an
+ * ancestor when the anime.js setup is live; before that, content is visible
+ * by default and only hidden once motion takes over. */
+.motion:not(.motion-ready) [data-reveal] {
+  opacity: 0;
+  animation: reveal-fallback 0s linear 2.5s forwards;
+}
+
+@keyframes reveal-fallback {
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motion:not(.motion-ready) [data-reveal] {
+    animation: none;
+    opacity: 1;
+  }
+}

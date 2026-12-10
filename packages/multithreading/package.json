@@ -38,7 +38,7 @@
     "build:native": "PATH=\"$HOME/.cargo/bin:$PATH\" napi build --platform --release --manifest-path crates/native/Cargo.toml --output-dir . --js index.cjs",
     "build:ts": "rslib build",
     "lint": "biome check .",
-    "test": "node --test test/*.test.cjs && rstest run",
+    "test": "node --experimental-strip-types --test test/*.test.ts && rstest run",
     "typecheck": "tsc --noEmit",
     "build:wasm": "PATH=\"$HOME/.cargo/bin:$PATH\" cargo build -p katalyst-wasm --target wasm32-unknown-unknown --release && PATH=\"$HOME/.cargo/bin:$PATH\" wasm-bindgen --target web --out-dir wasm --out-name katalyst_wasm target/wasm32-unknown-unknown/release/katalyst_wasm.wasm"
   },

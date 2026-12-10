@@ -332,16 +332,23 @@ PRs (see GitHub home + merge, below).
   PoolsProvider/useNamedPool, physics.integrate kernel with
   bitwise cross-backend parity, ENGINE-BENCH gate passed
   (Phase 3 design point N = 100,000 particles, steps = 4).
-  Phase 3 (SPE-46330, Showcase + pooled 3D Engine) **COMPLETE** on
-  branch `v0.2/phase-3-showcase` (2026-12-10) — summary in
-  `.planning/phases/v0.2-03-showcase/SUMMARY.md`; merge via the
-  5/5 + green-CI PR gate. Headline: Katalyst landing + stacked
-  Engine with `engine-field` pooled particle field at the bench
-  design point, measured-stats HUD, honest fallbacks; template
-  parity with extended scaffold proof; Rspress `apps/docs`
-  scaffold landed on the same branch (green build); Phase 4/6
-  read-only audits recorded for the next waves. Phases 4-6 not
-  started; execution continues phase by phase on Ove's go.
+  Phase 3 (SPE-46330, Showcase + pooled 3D Engine) **COMPLETE**,
+  merged via PR #11 (2026-12-10, genuine 5/5 after one Muse
+  review round: scheduler coalesced-retry fix + beat-failure
+  telemetry + new particleField test). Live Engine proven in
+  Chromium (59 pooled beats, HUD-measured). Summary in
+  `.planning/phases/v0.2-03-showcase/SUMMARY.md`.
+  Phase 4 (SPE-46336, @swcstudio/ui) **COMPLETE** on branch
+  `v0.2/phase-4-ui` (2026-12-10) — summary in
+  `.planning/phases/v0.2-04-ui/SUMMARY.md`; merge via the
+  5/5 + green-CI PR gate. Headline: 13 Anime.js ports with
+  provenance ledger + motion-engine CI guard, showcase
+  composition (+ template parity), 19 smoke tests. The branch
+  also carries Phase 5 docs-content (green build) and Phase 6
+  TS-only code work (server.ts, start-spike deletion, no-JS
+  guard); remaining Phase 6: napi-loader wrapper, bench/CJS
+  test conversions, README/banner, Vercel proof. Phases 5-6
+  close-out continues phase by phase on Ove's go.
 - Ship rule (this milestone's brief): PR merges require Muse
   Code Review **5/5** AND all-green CI. Greptile stays skipped.
 

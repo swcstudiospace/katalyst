@@ -34,3 +34,50 @@ Notes:
 - `Pool.runDetailed` reports which backend executed each call, and
   `pool.stats()` exposes the measured counters — use them to confirm a
   deployment routes the way you expect.
+
+## Cross-origin isolation (browser)
+
+`SharedArrayBuffer` transport requires a cross-origin-isolated page. Serve
+these two headers on the app document:
+
+```http
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+Without them the worker backend still works — it silently falls back to
+transferables (a copy per call). Only enable `sharedArrayBuffer: true` when
+you control the headers; the default (`false`) is correct for most apps, and
+mandatory on hosts where you cannot set response headers.
+
+## Server runtimes: Node and Deno only
+
+The native backend is a napi binary: it loads under Node 18+ and under Deno's
+Node-compat layer (Deno is the repo's runtime of record for tooling and the
+example app). Other serverless/edge runtimes without napi support get the
+fallback only — which is correct but single-threaded, so size `queueCapacity`
+and expectations accordingly.
+
+## Vercel recipe
+
+Deploy the static build output. The docs site builds to `apps/docs/dist`
+(`pnpm --filter @swcstudio/docs build`); ship that directory as the static
+output. Browser visitors get the worker + fallback backends; no server
+component is needed and no `.node` binary ships to the browser. Confirm from
+the client:
+
+```ts
+import { getPool } from '@swcstudio/multithreading'
+
+const outcome = await getPool('default').runDetailed('map.square', new Float64Array([1, 2, 3]))
+console.log(outcome.backend) // 'worker' or 'fallback' — never 'native' in the browser
+```
+
+## Choosing at runtime
+
+When one bundle serves multiple environments, keep `backend: 'auto'` and let
+the export conditions plus per-call routing decide. Reach for a concrete
+backend only to pin behaviour: `'native'` for server batch jobs that must
+never run single-threaded, `'fallback'` for deterministic tests. A pinned
+backend that cannot run in its environment throws at creation — fail fast,
+not silently slow.

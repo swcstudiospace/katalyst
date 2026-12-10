@@ -1,0 +1,103 @@
+{
+  "name": "@swcstudio/ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./lib/anime": {
+      "import": "./dist/lib/anime/index.js",
+      "types": "./dist/lib/anime/index.d.ts"
+    },
+    "./tokens.css": "./dist/tokens.css",
+    "./magic/marquee": {
+      "import": "./dist/magic/marquee/index.js",
+      "types": "./dist/magic/marquee/index.d.ts"
+    },
+    "./magic/meteors": {
+      "import": "./dist/magic/meteors/index.js",
+      "types": "./dist/magic/meteors/index.d.ts"
+    },
+    "./magic/bento": {
+      "import": "./dist/magic/bento/index.js",
+      "types": "./dist/magic/bento/index.d.ts"
+    },
+    "./magic/shiny-text": {
+      "import": "./dist/magic/shiny-text/index.js",
+      "types": "./dist/magic/shiny-text/index.d.ts"
+    },
+    "./magic/aurora": {
+      "import": "./dist/magic/aurora/index.js",
+      "types": "./dist/magic/aurora/index.d.ts"
+    },
+    "./magic/border-beam": {
+      "import": "./dist/magic/border-beam/index.js",
+      "types": "./dist/magic/border-beam/index.d.ts"
+    },
+    "./magic/typing": {
+      "import": "./dist/magic/typing/index.js",
+      "types": "./dist/magic/typing/index.d.ts"
+    },
+    "./aceternity/infinite-cards": {
+      "import": "./dist/aceternity/infinite-cards/index.js",
+      "types": "./dist/aceternity/infinite-cards/index.d.ts"
+    },
+    "./aceternity/text-generate": {
+      "import": "./dist/aceternity/text-generate/index.js",
+      "types": "./dist/aceternity/text-generate/index.d.ts"
+    },
+    "./aceternity/tracing-beam": {
+      "import": "./dist/aceternity/tracing-beam/index.js",
+      "types": "./dist/aceternity/tracing-beam/index.d.ts"
+    },
+    "./aceternity/spotlight": {
+      "import": "./dist/aceternity/spotlight/index.js",
+      "types": "./dist/aceternity/spotlight/index.d.ts"
+    },
+    "./aceternity/tabs": {
+      "import": "./dist/aceternity/tabs/index.js",
+      "types": "./dist/aceternity/tabs/index.d.ts"
+    },
+    "./aceternity/typewriter": {
+      "import": "./dist/aceternity/typewriter/index.js",
+      "types": "./dist/aceternity/typewriter/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "rslib build",
+    "lint": "biome check .",
+    "typecheck": "tsc --noEmit",
+    "test": "rstest run"
+  },
+  "peerDependencies": {
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "animejs": "^4.5.0",
+    "tailwindcss": "^4.3.5"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@rslib/core": "1.1.1",
+    "@rsbuild/plugin-react": "2.1.1",
+    "@rstest/core": "0.12.6",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/react": "^18.2.30",
+    "@types/react-dom": "^18.2.14",
+    "animejs": "4.5.0",
+    "jsdom": "31.0.1",
+    "react": "18.2.0",
+    "react-dom": "18.2.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "^5.3.0"
+  }
+}

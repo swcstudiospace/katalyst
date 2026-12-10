@@ -1,0 +1,73 @@
+/* Marquee — seamless CSS-keyframe loop on brand tokens.
+   Durations: ui scale for hover (320ms), out(3) arrival ease.
+   Loop itself is linear (playbook: continuous loops run constant speed).
+   Transform-only animation; content is static layout, visible with no JS. */
+
+.magic-marquee {
+  /* anime out(3) ~ easeOutCubic; in(2) ~ easeInQuad */
+  --ease-arrive: cubic-bezier(0.215, 0.61, 0.355, 1);
+  --marquee-gap: 2.5rem;
+  --marquee-duration: 32s;
+  overflow: hidden;
+}
+
+.magic-marquee__viewport {
+  overflow: hidden;
+}
+
+.magic-marquee__track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: magic-marquee-slide var(--marquee-duration) linear infinite;
+}
+
+.magic-marquee__item {
+  flex-shrink: 0;
+  margin-right: var(--marquee-gap);
+  color: var(--color-charcoal, #1d1e22);
+  transition: color var(--transition-duration-ui, 320ms) var(--ease-arrive);
+}
+
+@keyframes magic-marquee-slide {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+/* Safety net: never leave content hidden when JS/animation is unavailable.
+   The ancestor scope already outranks the base rules without extra weight. */
+.reveal-fallback .magic-marquee,
+.reveal-fallback .magic-marquee__track,
+.reveal-fallback .magic-marquee__item {
+  opacity: 1;
+  visibility: visible;
+}
+
+.magic-marquee[data-speed="slow"] {
+  --marquee-duration: 48s;
+}
+
+.magic-marquee[data-speed="fast"] {
+  --marquee-duration: 20s;
+}
+
+.magic-marquee[data-direction="right"] .magic-marquee__track {
+  animation-direction: reverse;
+}
+
+.magic-marquee[data-pause-on-hover]:hover .magic-marquee__track {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .magic-marquee__track {
+    animation: none;
+    width: auto;
+    flex-wrap: wrap;
+  }
+
+  .magic-marquee__viewport {
+    overflow-x: auto;
+  }
+}

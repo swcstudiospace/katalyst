@@ -1,0 +1,44 @@
+/* Shiny text — gradient sheen sweep on brand tokens.
+   Small-area background-position loop; static gradient under reduced motion.
+   Text is a plain node, readable with no JS. */
+
+.magic-shiny-text {
+  display: inline-block;
+  font-weight: 700;
+  background-image: linear-gradient(
+    110deg,
+    var(--color-charcoal, #1d1e22) 35%,
+    var(--color-katalyst, #10b050) 47%,
+    var(--color-katalyst-accent, #1cc05d) 50%,
+    var(--color-katalyst, #10b050) 53%,
+    var(--color-charcoal, #1d1e22) 65%
+  );
+  background-size: 220% 100%;
+  background-position: 115% center;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  will-change: background-position;
+  animation: magic-shine 3.2s linear infinite;
+}
+
+@keyframes magic-shine {
+  to {
+    background-position: -115% center;
+  }
+}
+
+/* Safety net: never leave content hidden when JS/animation is unavailable.
+   The ancestor scope already outranks the base rule without extra weight. */
+.reveal-fallback .magic-shiny-text {
+  opacity: 1;
+  visibility: visible;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .magic-shiny-text {
+    animation: none;
+    background-position: center;
+  }
+}

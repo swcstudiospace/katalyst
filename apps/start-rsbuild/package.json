@@ -23,7 +23,7 @@
     "lint": "biome check .",
     "test": "rstest run",
     "typecheck": "tsc --noEmit",
-    "start": "node server.mjs"
+    "start": "node --experimental-strip-types server.ts"
   },
   "type": "module",
   "version": "0.1.0"

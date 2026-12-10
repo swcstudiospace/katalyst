@@ -1,0 +1,88 @@
+/* InfiniteCards — brand-token marquee. Transform-only; content readable with no JS. */
+
+.ic {
+  --ic-surface: var(--kui-surface, var(--color-surface, #10131a));
+  --ic-ink: var(--kui-ink, var(--color-ink, #f2f4f8));
+  --ic-muted: var(--kui-muted, var(--color-muted, #9aa3b2));
+  --ic-line: var(--kui-line, var(--color-line, rgba(255, 255, 255, 0.1)));
+  --ic-accent: var(--kui-accent, var(--color-accent, #7c8aff));
+  --ic-radius: var(--kui-radius-md, var(--radius-md, 0.75rem));
+  --ic-gap: var(--kui-space-md, var(--space-md, 1rem));
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  border-radius: var(--ic-radius);
+}
+
+/* Loop mode is only set from JS after the reduced-motion check passes. */
+.ic[data-loop="true"] {
+  overflow-x: hidden;
+}
+
+.ic-track {
+  display: flex;
+  gap: var(--ic-gap);
+  width: max-content;
+  padding: 0.25rem;
+  will-change: transform;
+}
+
+.ic-card {
+  margin: 0;
+  inline-size: min(22rem, 80vw);
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1.25rem;
+  color: var(--ic-ink);
+  background: var(--ic-surface);
+  border: 1px solid var(--ic-line);
+  border-radius: var(--ic-radius);
+  border-start-start-radius: calc(var(--ic-radius) * 1.25);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.ic-quote {
+  margin: 0;
+}
+
+.ic-quote p {
+  margin: 0;
+  font: inherit;
+  line-height: 1.6;
+}
+
+.ic-caption {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  border-inline-start: 2px solid var(--ic-accent);
+  padding-inline-start: 0.625rem;
+}
+
+.ic-name {
+  font-weight: 600;
+}
+
+.ic-title {
+  color: var(--ic-muted);
+  font-size: 0.875em;
+}
+
+.ic:focus-visible {
+  outline: 2px solid var(--ic-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ic {
+    overflow-x: auto;
+  }
+
+  .ic-track {
+    transform: none;
+    will-change: auto;
+  }
+}

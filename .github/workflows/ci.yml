@@ -60,3 +60,23 @@ jobs:
           deno-version: 2.9.6
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @swcstudio/create-katalyst test:scaffold
+
+  # TS-only guard (SPE-46350/SPE-46351): fail if any tracked JS
+  # remains outside the generated napi-loader allowlist.
+  # Locally executable today via:
+  #   sh scripts/check-no-js.sh
+  no-js-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/check-no-js.sh
+
+  # Single-motion-engine guard (SPE-46336): Anime.js only — fail if
+  # framer-motion/motion/motion-dom appears in sources or the lockfile.
+  # Locally executable today via:
+  #   sh scripts/check-no-framer-motion.sh
+  motion-engine-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/check-no-framer-motion.sh
