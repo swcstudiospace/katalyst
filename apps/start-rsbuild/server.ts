@@ -1,40 +1,18 @@
-import { readFile } from 'node:fs/promises'
-import { extname, join } from 'node:path'
 import { serve } from 'srvx'
-import serverEntry from './dist/server/index.js'
+import { fetchHandler } from './host'
 
 // Minimal production host for the Rsbuild-built TanStack Start app
-// (SPE-46108 fallback): the plugin's server bundle exports a
-// fetch-shaped entry (srvx is Start's own server library); built
-// client assets under dist/client are served as static files first,
-// everything else falls through to the Start handler, which SSRs.
-const clientDir: string = join(import.meta.dirname, 'dist', 'client')
-const contentTypes: Record<string, string> = {
-  '.css': 'text/css',
-  '.js': 'text/javascript',
-  '.json': 'application/json',
-  '.png': 'image/png',
-  '.svg': 'image/svg+xml',
-  '.woff2': 'font/woff2',
-}
-
-async function fetchHandler(request: Request): Promise<Response> {
-  const { pathname } = new URL(request.url)
-  if (pathname.startsWith('/assets/')) {
-    try {
-      const body = await readFile(join(clientDir, pathname))
-      return new Response(body, {
-        headers: {
-          'content-type': contentTypes[extname(pathname)] ?? 'application/octet-stream',
-        },
-      })
-    } catch {
-      return new Response('Not Found', { status: 404 })
-    }
-  }
-  return serverEntry.fetch(request)
-}
-
+// (SPE-46108 fallback; hardened in v0.3 Phase 4): srvx is Start's own
+// server library. v0.3 hardening: the handler lives in host.ts
+// (traversal-safe static resolution, immutable asset caching), and the
+// process drains gracefully on SIGINT/SIGTERM instead of dying mid-flight.
 const port: number = Number(process.env.PORT ?? 3210)
-serve({ fetch: fetchHandler, port })
-console.log(`start-rsbuild listening on http://localhost:${port}`)
+const server = serve({ fetch: fetchHandler, port })
+await server.ready()
+console.log(`start-rsbuild listening on ${server.url ?? `http://localhost:${port}`}`)
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => {
+    void server.close().then(() => process.exit(0))
+  })
+}

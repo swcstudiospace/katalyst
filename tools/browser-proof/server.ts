@@ -11,10 +11,16 @@ import { fileURLToPath } from 'node:url'
  * plain static host must get right for the Web Worker + WASM backend.
  * Runs under Node's native TypeScript stripping (Node >= 22.6); keep the
  * syntax erasable (no enums, no parameter properties).
+ *
+ * COOP=1 adds the cross-origin-isolation headers (v0.3 Phase 5 SAB
+ * proof): COOP same-origin + COEP require-corp on every response, plus
+ * CORP same-origin so the page's own subresources stay loadable — the
+ * same recipe apps/example/vercel.json ships to production.
  */
 
 const root = fileURLToPath(new URL('../../apps/example/dist/', import.meta.url))
 const port = Number(process.env.PORT ?? 4173)
+const coop = process.env.COOP === '1'
 
 const MIME: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
@@ -49,13 +55,21 @@ const server = createServer((req, res) => {
     }
     filePath = join(root, 'index.html')
   }
-  res.writeHead(200, {
+  const headers: Record<string, string> = {
     'cache-control': 'no-store',
     'content-type': MIME[extname(filePath)] ?? 'application/octet-stream',
-  })
+  }
+  if (coop) {
+    headers['cross-origin-opener-policy'] = 'same-origin'
+    headers['cross-origin-embedder-policy'] = 'require-corp'
+    headers['cross-origin-resource-policy'] = 'same-origin'
+  }
+  res.writeHead(200, headers)
   createReadStream(filePath).pipe(res)
 })
 
 server.listen(port, '127.0.0.1', () => {
-  console.log(`browser-proof server: http://127.0.0.1:${port}/ (root: ${root})`)
+  console.log(
+    `browser-proof server: http://127.0.0.1:${port}/ (root: ${root}, COOP/COEP: ${coop ? 'on' : 'off'})`,
+  )
 })

@@ -67,5 +67,6 @@ fresh typed array — or `number`/`bigint` for reductions.
 - Running kernels from components? Read [Hooks](./hooks).
 - How execution is routed? See [Multithreading](./multithreading).
 - Sharing pools by name? See [Pools](./pools).
+- The 3D landing stage and its pool contract? See [Showcase Engine](./showcase).
 - What lives where? See [Ecosystem](./ecosystem).
 - Where each backend runs? See [Hosting](./hosting).

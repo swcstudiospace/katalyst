@@ -87,7 +87,7 @@ describe('buildPlan — external (sibling project)', () => {
     }
     // Non-framework pins pass through untouched from the template.
     expect(manifest.dependencies['@empjs/share']).toBe('4.0.1')
-    expect(manifest.dependencies.react).toBe('18.2.0')
+    expect(manifest.dependencies.react).toBe('19.3.1')
   })
 
   it('names the workspace root so it cannot collide with the app', () => {

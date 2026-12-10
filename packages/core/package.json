@@ -14,7 +14,9 @@
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "name": "@swcstudio/core",
-  "private": true,
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "rslib build",
     "lint": "biome check .",

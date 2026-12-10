@@ -1,5 +1,5 @@
 {
-  "description": "Katalyst multithreading: one isomorphic TS interface over the Rust kernel core (crates/kernels) with three backends \u2014 native (napi-rs/rayon, server-only), Web Worker + WASM (browser), and a pure-TS main-thread fallback.",
+  "description": "Katalyst multithreading: one isomorphic TS interface over the Rust kernel core (crates/kernels) with three backends — native (napi-rs/rayon, server-only), Web Worker + WASM (browser), and a pure-TS main-thread fallback.",
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
     "@napi-rs/cli": "3.12.0",
@@ -35,7 +35,9 @@
       "x86_64-unknown-linux-gnu"
     ]
   },
-  "private": true,
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "pnpm run build:native && pnpm run build:wasm && pnpm run build:ts",
     "build:debug": "PATH=\"$HOME/.cargo/bin:$PATH\" napi build --platform --manifest-path crates/native/Cargo.toml --output-dir . --js index.cjs",

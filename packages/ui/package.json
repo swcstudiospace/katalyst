@@ -1,7 +1,9 @@
 {
   "name": "@swcstudio/ui",
   "version": "0.1.0",
-  "private": true,
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -79,8 +81,8 @@
     "test": "rstest run"
   },
   "peerDependencies": {
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "animejs": "^4.5.0",
     "tailwindcss": "^4.3.5"
   },
@@ -91,12 +93,12 @@
     "@rstest/core": "0.12.6",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
-    "@types/react": "^18.2.30",
-    "@types/react-dom": "^18.2.14",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "animejs": "4.5.0",
     "jsdom": "31.0.1",
-    "react": "18.2.0",
-    "react-dom": "18.2.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "tailwindcss": "4.3.5",
     "typescript": "^5.3.0"
   }
