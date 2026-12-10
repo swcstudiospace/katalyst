@@ -57,7 +57,7 @@ describe('scaffoldProject — external scaffold into a temp dir', () => {
       join(targetDir, 'apps', 'demo-app', 'src', 'pages', 'HomePage.tsx'),
       'utf8',
     )
-    expect(home).toContain('<h1>demo-app</h1>')
+    expect(home).toContain('<h1 className="landing-wordmark">demo-app</h1>')
 
     for (const rel of result.filesWritten) {
       const full = join(targetDir, rel)

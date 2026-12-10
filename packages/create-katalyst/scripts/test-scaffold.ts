@@ -23,7 +23,7 @@
  * the Deno binary while dist/cli.js is a Node script.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
@@ -58,6 +58,14 @@ function assertFile(path: string): void {
   receipts.push(`exists: ${path}`)
 }
 
+function assertContains(path: string, needle: string): void {
+  const body = readFileSync(path, 'utf8')
+  if (!body.includes(needle)) {
+    throw new Error(`expected scaffolded file ${path} to contain: ${needle}`)
+  }
+  receipts.push(`contains: ${path} :: ${needle}`)
+}
+
 // The link: specs in an external scaffold point at the framework
 // packages' built dist output, so the framework must be built
 // first (turbo cache makes this a no-op when fresh).
@@ -86,9 +94,31 @@ try {
     `apps/${NAME}/emp-config.ts`,
     `apps/${NAME}/src/pages/MultithreadingPage.tsx`,
     `apps/${NAME}/tests/multithreading.test.tsx`,
+    // Phase 3 showcase parity: landing route, engine, fonts, Tailwind, logo.
+    `apps/${NAME}/src/pages/HomePage.tsx`,
+    `apps/${NAME}/src/pages/ShowcasePage.tsx`,
+    `apps/${NAME}/src/router.tsx`,
+    `apps/${NAME}/src/engine/Engine.tsx`,
+    `apps/${NAME}/src/engine/scene.ts`,
+    `apps/${NAME}/src/engine/particleField.ts`,
+    `apps/${NAME}/src/assets/brand/mark-192.png`,
+    `apps/${NAME}/src/assets/fonts/Anybody-Variable.woff2`,
+    `apps/${NAME}/src/App.css`,
+    `apps/${NAME}/src/fonts.css`,
   ]) {
     assertFile(join(target, rel))
   }
+
+  // Showcase route serves the landing; Tailwind + brand tokens present.
+  assertContains(join(target, `apps/${NAME}/src/router.tsx`), '/showcase')
+  assertContains(join(target, `apps/${NAME}/src/router.tsx`), 'ShowcasePage')
+  assertContains(join(target, `apps/${NAME}/src/pages/HomePage.tsx`), NAME)
+  assertContains(join(target, `apps/${NAME}/src/pages/HomePage.tsx`), 'Engine')
+  assertContains(join(target, `apps/${NAME}/src/App.css`), '@import "tailwindcss"')
+  assertContains(join(target, `apps/${NAME}/src/App.css`), '--color-katalyst')
+  assertContains(join(target, `apps/${NAME}/src/App.css`), '--font-anybody')
+  assertContains(join(target, `apps/${NAME}/src/fonts.css`), 'Anybody')
+  assertContains(join(target, `apps/${NAME}/src/engine/particleField.ts`), 'engine-field')
 
   step('scaffolded project: build', 'pnpm', ['build'], target)
   step('scaffolded project: lint', 'pnpm', ['lint'], target)

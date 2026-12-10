@@ -174,3 +174,218 @@ code,
   top: 0;
   width: 100%;
 }
+
+.landing {
+  margin: 0 auto;
+  max-width: 64rem;
+  width: 100%;
+}
+
+/* CSS hero entrance: keyframes only, so content stays visible when
+   animations are off or JavaScript never runs (house rule 9). */
+@keyframes landing-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.landing-enter {
+  animation: landing-rise 750ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.landing-hero {
+  padding: 2rem 0 1rem;
+}
+
+.landing-mark {
+  border-radius: 14px;
+  display: block;
+  margin: 0 auto;
+}
+
+.landing-wordmark {
+  color: #fff;
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+  font-weight: 600;
+  letter-spacing: 0.28em;
+  margin: 0.75rem 0 0;
+  opacity: 0.85;
+  text-transform: uppercase;
+}
+
+.landing-title {
+  margin: 0.5rem 0;
+}
+
+.landing-tagline {
+  margin: 0 auto;
+  max-width: 38rem;
+}
+
+.landing-install {
+  margin-top: 1.25rem;
+}
+
+.landing-install code {
+  background: #1d1e22;
+  border: 1px solid rgba(28, 192, 93, 0.55);
+  border-radius: 0.5rem;
+  color: #1cc05d;
+  display: inline-block;
+  font-size: 1rem;
+  padding: 0.6rem 1rem;
+}
+
+.landing-grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  margin: 2.5rem 0;
+  text-align: left;
+}
+
+.landing-card {
+  background: #1d1e22;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 0.75rem;
+  border-top: 3px solid #10b050;
+  padding: 1.25rem;
+}
+
+.landing-card h2 {
+  font-size: 1.15rem;
+  margin: 0 0 0.5rem;
+}
+
+.landing-card p {
+  font-size: 1rem;
+  margin: 0;
+  opacity: 0.75;
+}
+
+.landing-docs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  justify-content: center;
+  margin-bottom: 2rem;
+}
+
+.landing-docs a {
+  color: #1cc05d;
+  font-size: 1.05rem;
+}
+
+.engine {
+  margin: 2rem 0;
+}
+
+.engine-stage {
+  background: #1d1e22;
+  border: 1px solid rgba(28, 192, 93, 0.4);
+  border-radius: 1rem;
+  min-height: 22rem;
+  overflow: hidden;
+  position: relative;
+}
+
+.engine-canvas {
+  display: block;
+  height: 26rem;
+  width: 100%;
+}
+
+.engine-static {
+  align-items: center;
+  background: radial-gradient(circle at 50% 30%, rgba(28, 192, 93, 0.25), transparent 60%), #1d1e22;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  left: 0;
+  padding: 2rem;
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+
+.engine-static-title {
+  color: #1cc05d;
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.engine-bar {
+  margin-top: 1rem;
+}
+
+.engine-controls {
+  display: flex;
+  gap: 0.75rem;
+  justify-content: center;
+}
+
+.engine .engine-controls button {
+  background: #10b050;
+  border: none;
+  border-radius: 0.5rem;
+  color: #fff;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.95rem;
+  padding: 0.5rem 1rem;
+}
+
+.engine .engine-controls button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.engine-hud {
+  display: grid;
+  gap: 0.5rem 1.5rem;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  margin: 1rem auto 0;
+  max-width: 52rem;
+  text-align: left;
+}
+
+.engine-hud > div {
+  background: rgba(29, 30, 34, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 0.5rem;
+  padding: 0.6rem 0.8rem;
+}
+
+.engine-hud dt {
+  color: #1cc05d;
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.engine-hud dd {
+  font-size: 0.95rem;
+  margin: 0.15rem 0 0;
+  opacity: 0.9;
+}
+
+.engine-note {
+  font-size: 0.95rem;
+  opacity: 0.75;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-enter {
+    animation: none;
+  }
+}

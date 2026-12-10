@@ -36,7 +36,8 @@ and the brand PNG/ICO assets) are copied byte-identical — verified by checksum
 Every dependency in `template/app/package.json` is the exact
 version the framework lockfile resolved (EMP 4.0.1 line,
 TanStack pins, React 18.2.0, Biome 2.6.10,
-Rstest 0.12.6, `@rsbuild/plugin-react` 2.1.1 — see
+house lines `three` 0.186.1 + `animejs` 4.5.0 + `@types/three`
+0.186.0 — see
 `.planning/STATE.md`, "Pinned versions"). No version in the
 template was invented; if the framework bumps a pin, the template
 is re-distilled from `apps/example`.
