@@ -21,6 +21,24 @@ export default defineConfig({
   use: {
     baseURL: 'http://127.0.0.1:4173',
     screenshot: 'only-on-failure',
+    // SOTA-01 (WS5 audit): headless Chromium has no GPU, and without
+    // SwiftShader flags WebGL is unavailable — the v03 Engine test
+    // then passes through its static-fallback branch without ever
+    // exercising the pooled Engine. Angle/SwiftShader gives the
+    // headless browser a software WebGL2 context so the Engine path
+    // (design point, pool beats, fallback toggle) is really proven.
+    // The default headless shell has no GL at all; the full Chromium
+    // build (channel chromium, new headless mode) is what can take
+    // the SwiftShader flags below.
+    channel: "chromium",
+    launchOptions: {
+      args: [
+        '--use-gl=angle',
+        '--use-angle=swiftshader',
+        '--enable-unsafe-swiftshader',
+        '--ignore-gpu-blocklist',
+      ],
+    },
   },
   webServer: {
     command: 'node server.ts',

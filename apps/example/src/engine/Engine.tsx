@@ -294,6 +294,12 @@ export default function Engine() {
       let beatPending = false
 
       const pushHud = (): void => {
+        // SOTA-04 (WS5 audit): the frame loop renders nothing while
+        // paused, hidden or off-screen — the HUD timer must not
+        // re-render every 500 ms in those states either.
+        if (document.hidden || controlsRef.current.paused || !visible) {
+          return
+        }
         setPartial({ telemetry: scheduler.snapshot() })
       }
       hudTimer = window.setInterval(pushHud, 500)
