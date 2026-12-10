@@ -29,10 +29,10 @@ export function TracingBeam({ children, className }: TracingBeamProps) {
     if (!root || !fill) return
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
 
-    const blocks = root.querySelectorAll<HTMLElement>('[data-tb-reveal]')
-    blocks.forEach((el) => {
-      reveal(el)
-    })
+    const cleanups = Array.from(
+      root.querySelectorAll<HTMLElement>('[data-tb-reveal]'),
+      (el) => reveal(el),
+    )
 
     let top = 0
     let range = 1
@@ -70,6 +70,7 @@ export function TracingBeam({ children, className }: TracingBeamProps) {
     window.addEventListener('resize', onResize)
 
     return () => {
+      cleanups.forEach((animation) => animation.revert())
       window.clearTimeout(resizeTimer)
       if (raf !== 0) window.cancelAnimationFrame(raf)
       window.removeEventListener('scroll', onScroll)

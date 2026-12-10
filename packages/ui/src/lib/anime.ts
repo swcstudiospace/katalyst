@@ -78,14 +78,14 @@ export function createKatalystScope(el: HTMLElement | SVGElement): {
  * total is an arbitrary clock the scroll position scrubs across.
  * `opts.hold` (0–0.9, default 0.55) is the fraction of the pass spent held.
  */
-export function reveal(el: Element, opts?: { hold?: number }): void {
+export function reveal(el: Element, opts?: { hold?: number }): ReturnType<typeof animate> {
   const total = 1000
   const holdFrac = Math.min(0.9, Math.max(0, opts?.hold ?? 0.55))
   const inFrac = (1 - holdFrac) * 0.45
   const a = Math.round(inFrac * total)
   const b = Math.round(holdFrac * total)
   const c = total - a - b
-  animate(el, {
+  return animate(el, {
     opacity: [
       { from: 0, to: 1, duration: a, ease: 'out(2)' },
       { to: 1, duration: b, ease: 'linear' },
@@ -111,7 +111,7 @@ export function reveal(el: Element, opts?: { hold?: number }): void {
  * `split.revert` semantics aside, teardown is owned by the enclosing
  * createKatalystScope.
  */
-export function wordsRise(el: Element): void {
+export function wordsRise(el: Element): () => void {
   let split: TextSplitter
   try {
     split = splitText(el, { words: { wrap: 'clip' } })
@@ -120,9 +120,9 @@ export function wordsRise(el: Element): void {
       'wordsRise: split unavailable, leaving text unsplit',
       err instanceof Error ? err.message : err,
     )
-    return
+    return () => {}
   }
-  animate(split.words, {
+  const animation = animate(split.words, {
     y: ['110%', '0%'],
     opacity: [0, 1],
     duration: 600,
@@ -135,6 +135,10 @@ export function wordsRise(el: Element): void {
       sync: 0.45,
     }),
   })
+  return () => {
+    animation.revert()
+    ;(split as unknown as { revert?: () => void }).revert?.()
+  }
 }
 
 const flipFirst = new WeakMap<Element, DOMRect>()
@@ -146,12 +150,13 @@ const flipFirst = new WeakMap<Element, DOMRect>()
  * The grid's current height is expected to be locked by the caller so the
  * page does not jump; inline styles set by the tween are restored when it
  * completes. No-ops under prefers-reduced-motion (layout switches
- * instantly) and when nothing moved.
+ * instantly) and when nothing moved. Pass `from` when the element is newly
+ * mounted and has no recorded First (e.g. a pill that remounts per tab).
  */
-export function flipMorph(el: Element): void {
+export function flipMorph(el: Element, from?: DOMRect | null): void {
   const box = el as HTMLElement
   const next = box.getBoundingClientRect()
-  const prev = flipFirst.get(el)
+  const prev = from ?? flipFirst.get(el)
   flipFirst.set(el, next)
   if (!prev) return
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
@@ -182,31 +187,36 @@ export function flipMorph(el: Element): void {
  * `createAnimatable` retarget (no new animations per move), scaled by
  * `opts.strength` (default 0.35) from the element's own centre. Rects are
  * read on pointerenter, never on pointermove. Mouse only — touch devices
- * and non-hover contexts get nothing.
+ * and non-hover contexts get nothing. Returns a cleanup that removes the
+ * listeners; callers must run it on unmount.
  */
-export function follow(el: Element, opts?: { strength?: number }): void {
-  if (!window.matchMedia('(hover: hover)').matches) return
+export function follow(el: Element, opts?: { strength?: number }): (() => void) | undefined {
+  if (!window.matchMedia('(hover: hover)').matches) return undefined
   const strength = opts?.strength ?? 0.35
   const box = el as HTMLElement
   const pull = createAnimatable(box, { x: 0, y: 0, ease: 'out(3)' })
   let rect: DOMRect | null = null
-  box.addEventListener('pointerenter', () => {
+  const onEnter = () => {
     rect = box.getBoundingClientRect()
-  })
-  box.addEventListener('pointerleave', () => {
+  }
+  const onLeave = () => {
     rect = null
     pull.x(0)
     pull.y(0)
-  })
-  window.addEventListener(
-    'pointermove',
-    (e) => {
-      if (e.pointerType !== 'mouse' || !rect) return
-      pull.x((e.clientX - rect.left - rect.width / 2) * strength)
-      pull.y((e.clientY - rect.top - rect.height / 2) * strength)
-    },
-    { passive: true },
-  )
+  }
+  const onMove = (e: PointerEvent) => {
+    if (e.pointerType !== 'mouse' || !rect) return
+    pull.x((e.clientX - rect.left - rect.width / 2) * strength)
+    pull.y((e.clientY - rect.top - rect.height / 2) * strength)
+  }
+  box.addEventListener('pointerenter', onEnter)
+  box.addEventListener('pointerleave', onLeave)
+  window.addEventListener('pointermove', onMove, { passive: true })
+  return () => {
+    box.removeEventListener('pointerenter', onEnter)
+    box.removeEventListener('pointerleave', onLeave)
+    window.removeEventListener('pointermove', onMove)
+  }
 }
 
 const WAKE_EVENTS = [

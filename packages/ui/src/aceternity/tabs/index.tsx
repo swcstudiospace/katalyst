@@ -34,13 +34,17 @@ export function Tabs({ tabs, defaultId, className, onChange }: TabsProps) {
   const baseId = useId()
   const listRef = useRef<HTMLDivElement | null>(null)
   const pillRef = useRef<HTMLSpanElement | null>(null)
+  const prevPillRectRef = useRef<DOMRect | null>(null)
 
   useEffect(() => {
     const list = listRef.current
     if (!list) return
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     if (window.matchMedia('(hover: none)').matches) return
-    follow(list)
+    const cleanup = follow(list)
+    return () => {
+      cleanup?.()
+    }
   }, [])
 
   useEffect(() => {
@@ -49,9 +53,12 @@ export function Tabs({ tabs, defaultId, className, onChange }: TabsProps) {
     if (!pill) return
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     // Re-run when the selection changes; only morph once the newly active
-    // trigger is in the DOM.
+    // trigger is in the DOM. The pill remounts per selection, so pass the
+    // rect captured before the switch as First.
     if (!list?.querySelector(`[data-tab="${activeId}"]`)) return
-    flipMorph(pill)
+    const from = prevPillRectRef.current ?? undefined
+    prevPillRectRef.current = null
+    flipMorph(pill, from)
   }, [activeId])
 
   if (tabs.length === 0) return null
@@ -60,6 +67,7 @@ export function Tabs({ tabs, defaultId, className, onChange }: TabsProps) {
   const cls = ['at', className].filter(Boolean).join(' ')
 
   const select = (id: string) => {
+    if (id !== activeId) prevPillRectRef.current = pillRef.current?.getBoundingClientRect() ?? null
     setActiveId(id)
     onChange?.(id)
   }

@@ -28,7 +28,10 @@ export function Spotlight({ children, className, spotlightSize = 480 }: Spotligh
     if (!layer) return
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     if (window.matchMedia('(hover: none)').matches) return
-    follow(layer)
+    const cleanup = follow(layer)
+    return () => {
+      cleanup?.()
+    }
   }, [])
 
   const cls = ['sp', className].filter(Boolean).join(' ')

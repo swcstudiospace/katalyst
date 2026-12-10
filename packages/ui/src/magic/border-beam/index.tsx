@@ -46,11 +46,12 @@ export function BorderBeam({
     if (!el) return
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     const period = Math.max(600, durationMs)
-    // `t` is engine milliseconds; one write per tick, no allocation per frame beyond the angle.
+    // `t` is engine seconds; convert to ms for `period`. One write per tick.
     const stop = ticking((t: number) => {
+      const ms = t * 1000
       el.style.setProperty(
         '--beam-angle',
-        `${((((t % period) + period) % period) / period) * 360}deg`,
+        `${((((ms % period) + period) % period) / period) * 360}deg`,
       )
     }) as unknown
     return () => {

@@ -111,14 +111,14 @@ export function InfiniteCards({
       viewport.addEventListener('pointerleave', onLeave)
     }
 
-    ticking((t) => {
+    const clock = ticking((t) => {
       if (cancelled) return
       if (!onScreen || document.hidden || (pauseOnHover && hovering)) {
         prev = -1
         return
       }
       if (prev < 0) prev = t
-      const dt = t - prev
+      const dt = (t - prev) * 1000
       prev = t
       acc += dt
       const span = half || 1
@@ -128,6 +128,7 @@ export function InfiniteCards({
 
     return () => {
       cancelled = true
+      clock.pause()
       window.clearTimeout(resizeTimer)
       window.removeEventListener('resize', onResize)
       io.disconnect()
