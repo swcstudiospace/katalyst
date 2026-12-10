@@ -54,11 +54,34 @@ test('Engine HUD reports measured pool beats or the honest fallback', async ({ p
   await page.goto('/')
   const hud = page.locator('.engine-hud')
   const staticHero = page.locator('.engine-static')
-  // Wait for the stage to resolve either way.
-  await expect(hud.or(staticHero).first()).toBeVisible({ timeout: RESULT_TIMEOUT })
+  // Wait for the stage to reach a TERMINAL state. The static hero is
+  // also the loading placeholder ("Preparing the 3D stage\u2026"), so
+  // branching on its visibility races the load: SOTA-01 (WS5) found
+  // the test recording "static-fallback" on WebGL-capable browsers
+  // whose stage simply had not finished loading yet. Terminal states:
+  // the HUD reports a measured beat (ready), or the hero settles on
+  // its no-WebGL / failed message.
+  await page.waitForFunction(
+    () => {
+      const hudText = document.querySelector('.engine-hud')?.textContent ?? ''
+      const heroText = document.querySelector('.engine-static')?.textContent ?? ''
+      return (
+        hudText.includes('ms') ||
+        heroText.includes('WebGL is unavailable here') ||
+        heroText.includes('could not start')
+      )
+    },
+    undefined,
+    { timeout: RESULT_TIMEOUT },
+  )
 
   const receipt: Record<string, unknown> = { provenAt: new Date().toISOString() }
-  if (await staticHero.isVisible()) {
+  const heroTerminal =
+    (await staticHero.count()) > 0 &&
+    (await staticHero.evaluate((el) =>
+      /WebGL is unavailable here|could not start/.test(el.textContent ?? ''),
+    ))
+  if (heroTerminal) {
     receipt.engine = 'static-fallback (no WebGL in this browser)'
     await expect(staticHero).toContainText('Katalyst Engine')
   } else {

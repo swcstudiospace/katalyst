@@ -56,7 +56,7 @@ export default function HomePage() {
       <Spotlight spotlightSize={560} className="landing-spot">
         <header className="landing-hero landing-enter">
           <img src={markUrl} alt="Katalyst logo" width={72} height={72} className="landing-mark" />
-          <h1 className="landing-wordmark">Katalyst</h1>
+          <p className="landing-wordmark">Katalyst</p>
           <h1 className="landing-title">The engine under the framework</h1>
           <p className="landing-tagline">
             A no-Vite React framework on EMP + Rspack, running on Deno — with real pooled compute

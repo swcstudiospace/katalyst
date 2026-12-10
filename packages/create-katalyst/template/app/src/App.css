@@ -208,7 +208,7 @@ code,
   margin: 0 auto;
 }
 
-.landing-wordmark {
+.content .landing-wordmark {
   color: #fff;
   font-family: var(--font-display);
   font-size: 1.1rem;

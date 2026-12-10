@@ -5,3 +5,7 @@ dist/
 target/
 .DS_Store
 *.log
+
+# Runtime artifacts (WS5 SOTA-03): swarm engagement log + planning probe
+.swarm/
+.planning/.write-probe

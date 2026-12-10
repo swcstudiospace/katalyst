@@ -57,7 +57,9 @@ describe('scaffoldProject — external scaffold into a temp dir', () => {
       join(targetDir, 'apps', 'demo-app', 'src', 'pages', 'HomePage.tsx'),
       'utf8',
     )
-    expect(home).toContain('<h1 className="landing-wordmark">demo-app</h1>')
+    // SOTA-07 (WS5): the wordmark is a <p>, not an <h1> — the title is
+    // the page's only level-1 heading.
+    expect(home).toContain('<p className="landing-wordmark">demo-app</p>')
 
     for (const rel of result.filesWritten) {
       const full = join(targetDir, rel)
