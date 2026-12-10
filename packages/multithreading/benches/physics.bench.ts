@@ -14,18 +14,18 @@
  * median per-call time. Kernels never mutate their input, so the
  * same state buffer serves every run.
  *
- * Run after `pnpm build`:  node benches/physics.bench.mjs
+ * Run after `pnpm build`:  node benches/physics.bench.ts
  */
 
 import { readFileSync } from 'node:fs'
 import { FallbackPool, NativePool } from '../dist/node.js'
 import initWasm, { run_kernel } from '../wasm/katalyst_wasm.js'
 
-const SIZES = [10_000, 50_000, 100_000, 250_000, 500_000, 1_000_000]
-const PARAMS = [1 / 60, 4, 9.8, 0.05, 5, 0, 0, 0, -10, 10, 0.7]
-const PARAMS_1STEP = [1 / 60, 1, 9.8, 0.05, 5, 0, 0, 0, -10, 10, 0.7]
+const SIZES: number[] = [10_000, 50_000, 100_000, 250_000, 500_000, 1_000_000]
+const PARAMS: number[] = [1 / 60, 4, 9.8, 0.05, 5, 0, 0, 0, -10, 10, 0.7]
+const PARAMS_1STEP: number[] = [1 / 60, 1, 9.8, 0.05, 5, 0, 0, 0, -10, 10, 0.7]
 
-function makeParticles(particles) {
+function makeParticles(particles: number): Float64Array {
   let state = 0x2545f4914f6cdd1dn
   const out = new Float64Array(particles * 6)
   for (let i = 0; i < out.length; i++) {
@@ -35,10 +35,10 @@ function makeParticles(particles) {
   return out
 }
 
-async function medianMs(run) {
+async function medianMs(run: () => Promise<unknown>): Promise<number> {
   await run()
   await run()
-  const samples = []
+  const samples: number[] = []
   const start = performance.now()
   while (performance.now() - start < 300 || samples.length < 3) {
     const t0 = performance.now()
@@ -49,7 +49,7 @@ async function medianMs(run) {
   return samples[Math.floor(samples.length / 2)]
 }
 
-function fmt(ms) {
+function fmt(ms: number): string {
   return ms >= 100 ? ms.toFixed(1) : ms >= 1 ? ms.toFixed(2) : ms.toFixed(3)
 }
 
@@ -59,7 +59,8 @@ const fallback = new FallbackPool()
 const native4 = new NativePool({ threads: 4 })
 const native8 = new NativePool({ threads: 8 })
 
-const backends = [
+type BenchRun = (state: Float64Array, params: number[]) => Promise<unknown>
+const backends: Array<[string, BenchRun]> = [
   ['fallback', async (state, params) => fallback.run('physics.integrate', state, { params })],
   ['native-4', async (state, params) => native4.run('physics.integrate', state, { params })],
   ['native-8', async (state, params) => native8.run('physics.integrate', state, { params })],
@@ -74,7 +75,7 @@ console.log('| particles | fallback | native-4 | native-8 | wasm-kernel |')
 console.log('| --- | --- | --- | --- | --- |')
 for (const n of SIZES) {
   const state = makeParticles(n)
-  const cells = []
+  const cells: string[] = []
   for (const [, run] of backends) {
     cells.push(fmt(await medianMs(() => run(state, PARAMS))))
   }
@@ -87,7 +88,7 @@ console.log('| particles | fallback | native-4 | native-8 | wasm-kernel |')
 console.log('| --- | --- | --- | --- | --- |')
 for (const n of [100_000, 1_000_000]) {
   const state = makeParticles(n)
-  const cells = []
+  const cells: string[] = []
   for (const [, run] of backends) {
     cells.push(fmt(await medianMs(() => run(state, PARAMS_1STEP))))
   }

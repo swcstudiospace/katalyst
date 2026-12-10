@@ -1,10 +1,10 @@
 // Node smoke tests for the @swcstudio/multithreading napi bindings
-// (SPE-46112). Run with `node --test test/*.test.cjs` after `pnpm run build`.
+// (SPE-46112). Run with `node --test test/*.test.ts` after `pnpm run build`.
 
-const assert = require('node:assert/strict')
-const { test } = require('node:test')
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
 
-const { KatalystPool } = require('../index.cjs')
+import { KatalystPool } from '../index.cjs'
 
 test('pool constructs and stats reflect the configuration', () => {
   const pool = new KatalystPool({ threads: 2, queueCapacity: 8 })
@@ -123,10 +123,10 @@ test('QueueFull surfaces when the bounded queue saturates', async () => {
 
 test('progress callbacks fire with fractions in [0, 1] ending at 1', async () => {
   const pool = new KatalystPool({ threads: 2 })
-  const fractions = []
+  const fractions: number[] = []
   const input = new Float64Array(1_000_000).fill(2)
   const out = await pool.submit('map.square', input, {
-    onProgress: (f) => fractions.push(f),
+    onProgress: (f: number) => fractions.push(f),
   })
   // The kernel always posts a final 1.0 report before returning
   // and the binding forwards it (it is the maximum), but delivery
