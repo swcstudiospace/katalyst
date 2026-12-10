@@ -1,0 +1,35 @@
+/* Katalyst docs brand layer: Anybody on charcoal with mark green.
+   Loaded through `globalStyles` in rspress.config.ts. Element-level rules
+   only, so default-theme markup changes cannot break this sheet. */
+
+@font-face {
+  font-family: "Anybody";
+  src: url("./fonts/Anybody.ttf") format("truetype");
+  font-weight: 100 900;
+  font-stretch: 50% 125%;
+  font-display: swap;
+}
+
+:root {
+  --katalyst-charcoal: #1d1e22;
+  --katalyst-green: #10b050;
+  --katalyst-green-accent: #1cc05d;
+}
+
+html,
+body {
+  background-color: #1d1e22;
+  font-family: "Anybody", system-ui, -apple-system, sans-serif;
+}
+
+a {
+  color: #10b050;
+}
+
+a:hover {
+  color: #1cc05d;
+}
+
+code {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
