@@ -18,6 +18,10 @@
       "node": "./dist/node.js",
       "types": "./dist/index.d.ts"
     },
+    "./binding": {
+      "default": "./dist/binding.js",
+      "types": "./dist/binding.d.ts"
+    },
     "./worker-entry": {
       "default": "./dist/worker-entry.js",
       "types": "./dist/worker-entry.d.ts"

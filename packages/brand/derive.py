@@ -92,6 +92,41 @@ def lockup(mark: Image.Image, name: str, text_rgb, bg_rgb=None) -> None:
     print(f'{name}: {width}x{canvas_h}')
 
 
+BANNER_W, BANNER_H = 1200, 384
+BANNER_PATH = HERE.parent.parent / 'docs' / 'assets' / 'banner.png'
+
+
+def banner(mark: Image.Image) -> None:
+    mark_h = 224
+    mark_img = mark.resize((mark_h, mark_h), Image.LANCZOS)
+    probe = ImageDraw.Draw(Image.new('RGBA', (1, 1)))
+    size = 160
+    while True:
+        font = ImageFont.truetype(str(FONT), size)
+        try:
+            font.set_variation_by_axes([700, 100])  # wght 700, wdth 100
+        except Exception as exc:  # older Pillow: default instance is fine
+            print(f'variation not set ({exc})')
+        bbox = probe.textbbox((0, 0), 'Katalyst', font=font)
+        text_w = bbox[2] - bbox[0]
+        gap = int(mark_h * 0.18)
+        if mark_h + gap + text_w <= BANNER_W - 2 * 96 or size <= 8:
+            break
+        size -= 4
+    text_h = bbox[3] - bbox[1]
+    group_w = mark_h + gap + text_w
+    group_x = (BANNER_W - group_w) // 2
+    canvas = Image.new('RGB', (BANNER_W, BANNER_H), CHARCOAL)
+    canvas.paste(mark_img, (group_x, (BANNER_H - mark_h) // 2))
+    draw = ImageDraw.Draw(canvas)
+    text_x = group_x + mark_h + gap
+    text_y = (BANNER_H - text_h) // 2 - bbox[1]
+    draw.text((text_x, text_y), 'Katalyst', font=font, fill=WHITE)
+    BANNER_PATH.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(BANNER_PATH, optimize=True)
+    print(f'{BANNER_PATH}: {BANNER_W}x{BANNER_H}')
+
+
 def main() -> None:
     source = Image.open(SOURCE)
     print(f'source: {source.size[0]}x{source.size[1]}')
@@ -111,6 +146,7 @@ def main() -> None:
     lockup(mark, 'lockup-light.png', CHARCOAL)
     lockup(mark, 'lockup-dark.png', WHITE)
     lockup(mark, 'lockup-on-charcoal.png', WHITE, bg_rgb=CHARCOAL)
+    banner(mark)
 
 
 if __name__ == '__main__':

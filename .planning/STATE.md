@@ -338,17 +338,21 @@ PRs (see GitHub home + merge, below).
   telemetry + new particleField test). Live Engine proven in
   Chromium (59 pooled beats, HUD-measured). Summary in
   `.planning/phases/v0.2-03-showcase/SUMMARY.md`.
-  Phase 4 (SPE-46336, @swcstudio/ui) **COMPLETE** on branch
-  `v0.2/phase-4-ui` (2026-12-10) — summary in
-  `.planning/phases/v0.2-04-ui/SUMMARY.md`; merge via the
-  5/5 + green-CI PR gate. Headline: 13 Anime.js ports with
-  provenance ledger + motion-engine CI guard, showcase
-  composition (+ template parity), 19 smoke tests. The branch
-  also carries Phase 5 docs-content (green build) and Phase 6
-  TS-only code work (server.ts, start-spike deletion, no-JS
-  guard); remaining Phase 6: napi-loader wrapper, bench/CJS
-  test conversions, README/banner, Vercel proof. Phases 5-6
-  close-out continues phase by phase on Ove's go.
+  Phase 4 (SPE-46336, @swcstudio/ui) **COMPLETE**, merged via
+  PR #12 (2026-12-10, genuine 5/5 across three Muse review
+  rounds: scheduler/teardown hardening, strip-types flags,
+  CSS.escape, division guard + teardown returns). Summary in
+  `.planning/phases/v0.2-04-ui/SUMMARY.md`.
+  Phase 5 (SPE-46342, Rspress docs) **COMPLETE** — scaffold via
+  PR #11, content via PR #12; summary in
+  `.planning/phases/v0.2-05-docs/SUMMARY.md`.
+  Phase 6 (SPE-46348, TS-only + README + hosting proof)
+  **COMPLETE** on branch `v0.2/phase-6-closeout` (2026-12-10) —
+  summary in `.planning/phases/v0.2-06-hosting/SUMMARY.md`;
+  merge via the 5/5 + green-CI PR gate. Headline: napi-loader TS
+  wrapper, zero hand-written JS (CI guard clean), README banner
+  + expansion, Vercel build-output proof with receipts. Milestone
+  close-out with this merge.
 - Ship rule (this milestone's brief): PR merges require Muse
   Code Review **5/5** AND all-green CI. Greptile stays skipped.
 
