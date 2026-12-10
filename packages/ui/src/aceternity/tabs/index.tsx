@@ -55,7 +55,7 @@ export function Tabs({ tabs, defaultId, className, onChange }: TabsProps) {
     // Re-run when the selection changes; only morph once the newly active
     // trigger is in the DOM. The pill remounts per selection, so pass the
     // rect captured before the switch as First.
-    if (!list?.querySelector(`[data-tab="${activeId}"]`)) return
+    if (!list?.querySelector(`[data-tab="${CSS.escape(activeId)}"]`)) return
     const from = prevPillRectRef.current ?? undefined
     prevPillRectRef.current = null
     flipMorph(pill, from)
@@ -84,7 +84,7 @@ export function Tabs({ tabs, defaultId, className, onChange }: TabsProps) {
     event.preventDefault()
     const id = ids[next]
     select(id)
-    listRef.current?.querySelector<HTMLElement>(`[data-tab="${id}"]`)?.focus()
+    listRef.current?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(id)}"]`)?.focus()
   }
 
   return (

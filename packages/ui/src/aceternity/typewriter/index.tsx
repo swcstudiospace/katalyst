@@ -59,7 +59,7 @@ export function Typewriter({
     if (!node || !expected || normalized.length < 2) return
     if (node.textContent !== expected.text) return
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    wordsRise(node)
+    return wordsRise(node)
   }, [index, normalized])
 
   if (normalized.length === 0) return null

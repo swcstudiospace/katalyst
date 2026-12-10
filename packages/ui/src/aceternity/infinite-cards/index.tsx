@@ -122,7 +122,9 @@ export function InfiniteCards({
       prev = t
       acc += dt
       const span = half || 1
-      const offset = -((acc / durationRef.current) * span) % span
+      const raw = durationRef.current
+      const period = Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_DURATION_MS
+      const offset = -((acc / period) * span) % span
       track.style.transform = `translate3d(${offset}px, 0, 0)`
     })
 
