@@ -6,6 +6,6 @@ allowBuilds:
   core-js: true
 minimumReleaseAgeExclude:
   - "@napi-rs/cli@3.12.0"
-  - '@rspress/core@2.2.0'
-  - '@rspress/shared@2.2.0'
+  - "@rspress/core@2.2.0"
+  - "@rspress/shared@2.2.0"
 linkWorkspacePackages: true

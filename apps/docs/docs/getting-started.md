@@ -9,11 +9,13 @@ description: Install the workspace packages and run your first kernel.
 ## Prerequisites
 
 - Node.js 20.19+ or 22.12+ with pnpm 11 (see the repo root `engines`).
-- A checkout of the Katalyst monorepo. In v0.2 the packages are
-  workspace-private, so apps consume them as `workspace:*`, not from a registry.
-- React apps use the framework's React `^18.2.0` (see `packages/react` and
-  `apps/example`). Exception: `apps/docs` pins its own React 19.3.1 because
-  Rspress v2 requires React ≥ 19 — do not copy that version into framework apps.
+- A checkout of the Katalyst monorepo. In v0.3 the six library packages
+  are publish-ready (`publishConfig.access: public`; no npm publish
+  has been performed yet), so inside the monorepo apps consume them
+  as `workspace:*` while the manifests are ready for a registry.
+- React apps use the framework's React 19.3.1 (`react: ^19.3.1` peer)
+  everywhere, including `apps/docs` (Rspress v2 requires React >= 19)
+  — one React line, no isolation exception.
 
 ## Install
 
@@ -35,7 +37,7 @@ Then depend on the framework packages from your app:
 }
 ```
 
-React apps also need the peer range `react@^18.2.0` and, for
+React apps also need the peer range `react@^19.3.1` and, for
 [`useKatalystQuery`](./hooks), `@tanstack/react-query@5.108.6`.
 
 The native backend is compiled Rust (napi). Server apps importing

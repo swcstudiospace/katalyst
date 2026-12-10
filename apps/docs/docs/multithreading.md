@@ -40,7 +40,8 @@ definePool('images', {
 ```
 
 Kernel semantics — ids, versions, parameter shapes, error behaviour — are the
-Rust registry's and are mirrored, never re-invented, by every backend.
+Rust registry's and are mirrored, never re-invented, by every backend. The
+full per-kernel table lives in the [Kernel Reference](./api).
 
 ## Running kernels
 
@@ -138,5 +139,6 @@ const next = await physicsIntegrate(pool, new Float64Array(6 * 100_000), {
 
 ## Next steps
 
+- [Kernel Reference](./api) — every built-in kernel, parameter shape, and error code.
 - [Pools](./pools) — `definePool`, `getPool`, and `closePool` in detail.
 - [Hosting](./hosting) — which backend runs on which platform.

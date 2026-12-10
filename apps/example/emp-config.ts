@@ -19,21 +19,14 @@ export default defineConfig(() => {
           // real-browser run). Without runtimeLib, @empjs/share
           // sets no MF externals and the federation runtime is
           // bundled per-entry: page and workers are
-          // self-contained. The framework lib below stays an
-          // external CDN UMD, as EMP intends.
-          // Full file URLs, not the bare `/dist` directory: with
-          // the string form of `framework`, @empjs/share's
-          // getRuntimeLib builds `<dir>/.<mode>.umd.js` (its entry
-          // segment stays empty), which 404s on unpkg — the
-          // published @empjs/libs-18 package ships
-          // `runtime[.development].umd.js`. The { dev, prod }
-          // object form names the real files (also SPE-46318).
-          frameworkLib: {
-            dev: `https://unpkg.com/@empjs/libs-18@0.0.1/dist/runtime.development.umd.js`,
-            prod: `https://unpkg.com/@empjs/libs-18@0.0.1/dist/runtime.umd.js`,
-          },
-          frameworkGlobal: 'EMP_ADAPTER_REACT',
-          framework: 'react',
+          // self-contained.
+          // v0.3 Phase 1 (Ove HITL, 2026-12-10): React is bundled
+          // per-entry too — no external frameworkLib. The previous
+          // @empjs/libs-18 CDN UMD adapter externalised React 18
+          // while the app moved to React 19.3.1 (two-React /
+          // null-dispatcher risk, SPE-46318 lineage); bundling is
+          // the locked path. Workers already proved the bundled
+          // per-entry model (runtimeLib removal above).
         },
       }),
       {
@@ -45,6 +38,10 @@ export default defineConfig(() => {
         // externals the share plugin set and alias both requests
         // to the local shim (src/jsx-runtime-shim.ts), which
         // implements jsx/jsxs over the shared React instance.
+        // v0.3: with React bundled (no frameworkLib external),
+        // this shim is expected to be a no-op; delete it once
+        // the host build + browser proof confirm native
+        // jsx-runtime works.
         name: 'katalyst-jsx-runtime-shim',
         async rsConfig(store) {
           const current = store.chain.toConfig().externals as Record<string, string>

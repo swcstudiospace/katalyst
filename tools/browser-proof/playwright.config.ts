@@ -7,10 +7,14 @@ import { defineConfig } from '@playwright/test'
  * `proof` script does not build, so a stale dist can never pass
  * silently against old output: the README documents the full command
  * sequence).
+ *
+ * v0.3: `proof:v03` runs the React-19 boot / Engine HUD / SAB specs;
+ * `proof:v03:sab` sets COOP=1 so the server sends the cross-origin
+ * isolation headers and the SAB transport is actually exercised.
  */
 export default defineConfig({
   testDir: '.',
-  testMatch: 'proof.spec.ts',
+  testMatch: process.env.PROOF_SUITE === 'v03' ? 'v03.spec.ts' : 'proof.spec.ts',
   timeout: 180_000,
   workers: 1,
   reporter: 'list',

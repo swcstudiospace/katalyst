@@ -35,9 +35,23 @@ and the brand PNG/ICO assets) are copied byte-identical — verified by checksum
 
 Every dependency in `template/app/package.json` is the exact
 version the framework lockfile resolved (EMP 4.0.1 line,
-TanStack pins, React 18.2.0, Biome 2.6.10,
+TanStack pins, React 19.3.1, Biome 2.6.10,
 house lines `three` 0.186.1 + `animejs` 4.5.0 + `@types/three`
 0.186.0 — see
 `.planning/STATE.md`, "Pinned versions"). No version in the
 template was invented; if the framework bumps a pin, the template
 is re-distilled from `apps/example`.
+
+## v0.3 re-distillation (2026-12-10)
+
+- React line moved 18.2.0 → **19.3.1** (`@types/react` ^19.3.3,
+  `@types/react-dom` ^19.3.0), matching `apps/example` and the
+  framework peers.
+- `src/engine/scene.ts` re-distilled byte-identical from
+  `apps/example`: the spectrum engine rig (chassis, pistons, glass
+  core + crystal, rotors, crown, cartridge bays, swarm) in Katalyst
+  green-on-charcoal ink. The template copy also gains the
+  **fixed-DPR rule** (`min(devicePixelRatio, 2)`, re-applied on
+  density change) — its previous adaptive frame-time DPR adapter
+  violated the 2026-10-12 site rule and is deleted, not kept as an
+  exception.

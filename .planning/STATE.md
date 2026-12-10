@@ -365,6 +365,7 @@ zero console errors. Linear: 6 phase issues + all sub-issues
 Done; Notion task + node/step rows Done; ultrathink graph
 ut-f464eccd35 rows synced (PR links on #11/#12/#13).
 Remaining work (if any) belongs to a new milestone, not this one.
+
 - Ship rule (this milestone's brief): PR merges require Muse
   Code Review **5/5** AND all-green CI. Greptile stays skipped.
 
@@ -407,3 +408,126 @@ Remaining work (if any) belongs to a new milestone, not this one.
    loader TS wrapper; start-spike deletion; CI no-JS guard; README
    banner + expansion; Vercel build-output proof + deploy recipe;
    close-out.
+
+## Milestone v0.3.0 — React 19, Publish & Proof (started 2026-12-10)
+
+- HITL locks (Ove, gsd-poteto): scope = all candidate features,
+  full milestone (6 phases) plus a spectrum-style 3D redesign
+  pre-phase after the Phase 1 gate (2026-12-10 HITL: rescope_3d);
+  merge rule = all-green CI, review skipped; tracking = Linear
+  milestone + phase/sub-issues and Notion mirrors — code-first
+  (2026-12-10 HITL: created host-side after landing; not yet
+  created, no MCP/task tools in the executing realm).
+- Plan: `.planning/milestones/v0.3-PLAN.md`; per-phase plans:
+  `.planning/phases/v0.3-PHASE-PLANS.md`; HITL record:
+  `.planning/v03-HITL-2026-12-10.md`.
+- Phase 1 edits landed in the working tree (package pins to
+  React 19.3.1 / types ^19.3.3/^19.3.0 in example, start-rsbuild,
+  react, ui, template; rspress isolation note replaced). EMP
+  adapter resolved 2026-12-10 (HITL: bundle React): `frameworkLib`
+  external removed in `apps/example/emp-config.ts` + template copy
+  (`node --experimental-strip-types --check` exit 0); jsx-runtime
+  shim kept as expected no-op pending host build proof. Pending
+  host-side: `pnpm install` lockfile regen (lockfile still
+  resolves react@18.2.0), full gate run, PR.
+- Phase 2 edits landed: six library packages un-privated with
+  `publishConfig.access: public`; README stale GitHub-home text
+  and merge-rule paragraph updated; docs workspace-private/React
+  18 claims corrected. No publish performed (prep-only HITL).
+- Realm limits encountered during execution: no git/gh/network/
+  pnpm in the sandbox; commits, PRs and CI are host-side steps.
+  Nothing is claimed merged. Planning appendices merged into
+  ROADMAP.md / STATE.md / docs/DECISIONS.md 2026-12-10
+  (sha-guarded writes; `.github/workflows/muse-review.yml`
+  still triggers on PRs — disable/remove it in the v0.3 PR).
+
+### v0.3 continuation (2026-12-10, gsd-poteto — this session)
+
+HITL round 2 (Ove, ask tool): palette = **katalyst_green** (spectrum
+geometry, Katalyst tokens); db_pacer = **defer** (renewed dated
+deferral). Record: `.planning/v03-HITL-2026-12-10.md`.
+
+Realm outage mid-run: the container crash-looped (AGENTOS_CRASH_LOOP)
+after a large /tmp store copy; recovered 16:38 UTC. No edits were lost;
+the queued edit set landed after recovery.
+
+**Landed this session (working tree, uncommitted):**
+
+- Pre-phase 3D redesign: `apps/example/src/engine/scene.ts` replaced
+  with the spectrum engine rig port (chassis, 6 pistons, glass core +
+  emissive crystal + point light, 3 rotors with 14 instanced blades
+  each, crown 16 fins + emitter + bead, 4 cartridge bays, 27-unit
+  swarm ring, grid + radial shadow) in Katalyst green ink. Same
+  `EngineScene` contract — Engine.tsx, Anime.js scrub spine,
+  `engine-field` pool (100k × 4), HUD, fallbacks untouched. Template
+  copy byte-identical (sha 63afad00…); template also gains the
+  fixed-DPR rule (its adaptive frame-time adapter violated the
+  2026-10-12 site rule — deleted, not excepted).
+- Phase 3 (DB/Pacer): closed as renewed deferral — dated rows in
+  `docs/DECISIONS.md`; no code change (owner HITL).
+- Phase 5 (SAB): `/sab-probe` route + `SabProbePage` (example +
+  template, byte-identical sha e07d6629…) runs physics.integrate at
+  the design point through a `sharedArrayBuffer: true` worker pool
+  and renders an honest receipt (crossOriginIsolated / sabUsed /
+  backend / length / checksum / duration). `tools/browser-proof`
+  gains `v03.spec.ts` (React-19 boot, Engine HUD, SAB probe),
+  COOP=1 server mode, `proof:v03` / `proof:v03:sab` scripts, and
+  `apps/example/tests/sabProbe.test.tsx` (jsdom: pinned worker
+  backend must fail visibly, never silently fall back).
+- Phase 6 (docs): `apps/docs/docs/showcase.md` (Showcase Engine
+  guide: rig, pool contract, motion rules, fallbacks, verification
+  depth) wired into nav/sidebar + index guide map.
+- `docs/DECISIONS.md`: v0.3 addendum rows dated + Phase 3–6
+  execution record (parity receipts, realm limits).
+- `template/PROVENANCE.md`: React 19.3.1 pin + v0.3 re-distillation
+  note (fixed-DPR rule).
+
+**Verification run in-realm (against the real artifacts):**
+
+- `tsc --noEmit` exit 0: apps/example (incl. new scene + SAB page via
+  symlink-shadow tree — new files are root-600, sandbox uid 1001
+  cannot read them directly), packages/react, packages/ui, apps/docs.
+- Scene graph proof (real three 0.186.1, renderer stubbed): 27 swarm /
+  3 rotors / 19 crown pieces, 8 instanced systems, one Points draw
+  call, fixed DPR 2, pointer lean moves camera, dispose frees 119
+  geometries + renderer.
+- Cross-backend parity: physics.integrate bitwise EQUAL wasm vs
+  fallback at N = 0 / 1 / 8,192 / 100,000; sort.asc total order
+  (signed zero, NaN last), map.square, reduce.sum parity OK.
+  WASM 17.4 ms vs fallback 51.8 ms at 100k × 4 (3.0×).
+- SAB protocol proof: WorkerPoolCore(useSab=true) + real
+  createWorkerHandler over the WASM kernels — 600,000-element
+  result, 28.3 ms, submitted/completed = 1.
+- FieldScheduler proof: real particleField.ts at 100k — fallback
+  beat 35.0 ms, telemetry beats=1, no drops.
+- Guards: framer-motion/motion lockfile hits 0; vite package
+  presence 0; template scene parity sha-equal.
+- `node --experimental-strip-types --check` exit 0: proof server,
+  v03 spec, playwright config.
+
+**Realm limits (recorded, not worked around):** sandbox mounts are
+noexec — biome binary, rspack native binding and the napi `.node`
+all fail `failed to map segment from shared object`; no network
+(registry EACCES), no git/gh/deno/chromium; new files written via
+the realm file tool are root-600 (sandbox cannot read them; host
+chmod/git-add normalises). Rstest suites, EMP builds, deno build,
+scaffold proof, browser proofs, lockfile regen, commits/PRs/CI and
+Linear/Notion mirrors remain host gates — runbook:
+`.planning/phases/v0.3-HOST-RUN.md`.
+
+**Phase status after this session:**
+
+- Phase 1 (React 19 + bundled adapter): edits landed earlier;
+  host gate pending (lockfile regen + full gates + single-React
+  browser proof; shim deletion after proof).
+- Phase 2 (publish readiness): edits landed earlier; host
+  `npm publish --dry-run` pending. No publish (prep-only).
+- Pre-phase (3D redesign): **code COMPLETE**, graph-proven;
+  browser receipt host-side.
+- Phase 3 (DB/Pacer): **COMPLETE** (renewed deferral, owner HITL).
+- Phase 4 (Start hardening): verdict stands; React-19 build/test
+  host gate pending.
+- Phase 5 (SAB): probe + harness **landed**, protocol-proven;
+  real-browser COOP/COEP receipt host-side.
+- Phase 6 (docs): showcase guide **landed**; parity expansion
+  continues; live deploy owner-gated (prep-only).

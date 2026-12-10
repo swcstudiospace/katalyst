@@ -6,18 +6,23 @@ description: The workspace packages around the multithreading core.
 
 # Ecosystem
 
-| Package                      | What it is                                                                                                |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `@swcstudio/core`            | Framework core the example app and templates build on.                                                    |
-| `@swcstudio/react`           | React bindings: [`useKatalyst`](./hooks), `useKatalystQuery`, [`PoolsProvider`](./pools), and friends.    |
-| `@swcstudio/multithreading`  | The isomorphic pool interface: `Pool`, backends, kernels, and the named-pool registry.                    |
-| `@swcstudio/ai`              | AI package (v0.2).                                                                                        |
-| `@swcstudio/brand`           | Brand source of truth: logo artwork, derived icons/lockups, and tokens (`#10b050` on `#1d1e22`, Anybody). |
-| `@swcstudio/create-katalyst` | Project scaffolder (`create-katalyst <name>`), dogfooded from this repo's own templates.                  |
+| Package                      | What it is                                                                                                                                                                                 |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `@swcstudio/core`            | Framework core the example app and templates build on.                                                                                                                                     |
+| `@swcstudio/react`           | React bindings: [`useKatalyst`](./hooks), `useKatalystQuery`, [`PoolsProvider`](./pools), and friends.                                                                                     |
+| `@swcstudio/multithreading`  | The isomorphic pool interface: `Pool`, backends, kernels, and the named-pool registry.                                                                                                     |
+| `@swcstudio/ai`              | AI package (v0.2).                                                                                                                                                                         |
+| `@swcstudio/ui`              | Component layer: curated MagicUI + Aceternity ports on Anime.js (`./magic/*`, `./aceternity/*`, `./lib/anime`), Tailwind v4 tokens; peers `react ^19.3.1`, `animejs ^4`, `tailwindcss ^4`. |
+| `@swcstudio/brand`           | Brand source of truth: logo artwork, derived icons/lockups, and tokens (`#10b050` on `#1d1e22`, Anybody).                                                                                  |
+| `@swcstudio/create-katalyst` | Project scaffolder (`create-katalyst <name>`), dogfooded from this repo's own templates.                                                                                                   |
 
-In v0.2 the packages are workspace-private (`workspace:*`), so versions move
-together at `0.1.0` (brand at `0.2.0`) rather than through a registry. The
-[Getting Started](./getting-started) guide shows how apps depend on them.
+In v0.3 the six library packages are publish-ready
+(`publishConfig.access: public`, versions at `0.1.0`; brand stays
+workspace-private as the asset source of truth). No npm publish has
+been performed yet — inside the monorepo, apps consume the packages
+as `workspace:*` so versions move together rather than through a
+registry. The [Getting Started](./getting-started) guide shows how
+apps depend on them.
 
 The Rust kernel core under `@swcstudio/multithreading` defines kernel
 semantics once (ids such as `map.square` and `reduce.sum`, versions,
@@ -82,4 +87,4 @@ Brand is the visual source of truth: logo artwork, derived icons/lockups,
 and the design tokens the docs site itself uses (mark green `#10b050` on
 charcoal `#1d1e22`, Anybody typeface). `create-katalyst <name>` scaffolds a
 new app from this repo's own templates — the fastest way to get the
-`workspace:*` wiring, React 18.2.0 peers, and provider setup right.
+`workspace:*` wiring, React 19.3.1 peers, and provider setup right.

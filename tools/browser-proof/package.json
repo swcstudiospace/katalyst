@@ -7,7 +7,9 @@
   "private": true,
   "scripts": {
     "install-browser": "playwright install chromium",
-    "proof": "playwright test"
+    "proof": "playwright test",
+    "proof:v03": "PROOF_SUITE=v03 playwright test",
+    "proof:v03:sab": "COOP=1 PROOF_SUITE=v03 playwright test"
   },
   "type": "module",
   "version": "0.1.0"

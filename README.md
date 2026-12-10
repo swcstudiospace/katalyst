@@ -26,8 +26,11 @@ decisions for the future Portfolio app, not framework dependencies.
 
 ## Install
 
-The `@swcstudio/*` packages are unpublished (the GitHub-home
-decision is still open), so scaffolding starts from a checkout:
+The framework lives at
+[github.com/swcstudiospace/katalyst](https://github.com/swcstudiospace/katalyst)
+(v0.3 makes the `@swcstudio/*` packages publish-ready with public
+`publishConfig`; until the first npm publish lands, scaffold from a
+checkout):
 
 ```sh
 pnpm install
@@ -158,15 +161,17 @@ single-motion-engine guard (`sh scripts/check-no-framer-motion.sh`)
 — see [.github/workflows/ci.yml](.github/workflows/ci.yml).
 Task orchestration is Turborepo (`turbo run` per root script).
 
-Merge rule: every PR merges only with all-green CI **and** a
-Muse Review verdict of 5/5 with zero open comments (Greptile
-review is skipped by standing policy). Brand assets are derived,
+Merge rule (v0.3, owner's call): every PR merges with all-green CI;
+code review is skipped (Greptile and Muse review both skipped for
+this milestone). Brand assets are derived,
 never hand-edited — re-run `python3 packages/brand/derive.py`
 (see [packages/brand/README.md](packages/brand/README.md)).
 
 ## Status
 
-v0.1.0 Framework Foundation is complete. Planning lives in
+v0.1.0 Framework Foundation and v0.2.0 Showcase, Docs & Polish are
+complete; v0.3.0 (React 19, publish readiness, Engine v2/SAB, docs
+expansion, live hosting proof) is in progress. Planning lives in
 `.planning/` — start with [.planning/ROADMAP.md](.planning/ROADMAP.md);
 current pinned versions are under "Pinned versions" in
 [.planning/STATE.md](.planning/STATE.md).

@@ -17,12 +17,14 @@
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "name": "@swcstudio/ai",
-  "private": true,
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "rslib build",
     "lint": "biome check .",
-    "test": "rstest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "rstest run"
   },
   "type": "module",
   "types": "./dist/index.d.ts",

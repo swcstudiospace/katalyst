@@ -5,6 +5,7 @@ import markUrl from './assets/brand/mark-192.png'
 import AboutPage from './pages/AboutPage'
 import HomePage from './pages/HomePage'
 import MultithreadingPage from './pages/MultithreadingPage'
+import SabProbePage from './pages/SabProbePage'
 import ShowcasePage from './pages/ShowcasePage'
 
 function RootLayout() {
@@ -26,6 +27,9 @@ function RootLayout() {
         </Link>
         <Link to="/multithreading" activeProps={{ className: 'nav-active' }}>
           Multithreading
+        </Link>
+        <Link to="/sab-probe" activeProps={{ className: 'nav-active' }}>
+          SAB probe
         </Link>
       </nav>
       <Outlet />
@@ -60,11 +64,18 @@ const multithreadingRoute = createRoute({
   component: MultithreadingPage,
 })
 
+const sabProbeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/sab-probe',
+  component: SabProbePage,
+})
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
   showcaseRoute,
   aboutRoute,
   multithreadingRoute,
+  sabProbeRoute,
 ])
 
 export const router = createRouter({ routeTree })

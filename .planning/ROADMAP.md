@@ -163,3 +163,107 @@ docs links. Vercel hosting proof at the locked depth:
 production dists, incl. worker script + `.wasm` 200 /
 `application/wasm`) plus a documented deploy recipe — no live deploy.
 Milestone close-out in STATE.md.
+
+## Milestone v0.3.0 — React 19, Publish & Proof
+
+Planned by gsd-poteto (HITL-locked 2026-12-10, Ove). Full plan:
+`.planning/milestones/v0.3-PLAN.md`. Ship rule for this milestone:
+PRs merge on **all-green CI only — review skipped** (Greptile and
+Muse review both skipped, owner's call, superseding the v0.2
+5/5 rule).
+
+### Phase 1: React 19 upgrade
+
+Migrate apps/example, apps/start-rsbuild, packages/react,
+packages/ui and the create-katalyst template from React 18.2.0 to
+the React 19.3.1 line (types ^19.3.3 / ^19.3.0), matching
+apps/docs. Delete the docs React-isolation workaround. EMP
+adapter resolved 2026-12-10 (Ove HITL: bundle React): the
+`@empjs/libs-18` frameworkLib external is removed from
+`apps/example/emp-config.ts` and the template copy — React 19 is
+bundled per-entry, so there is no second React (null-dispatcher
+failure mode, v0.1 Phase 5). Lockfile regen via `pnpm install`
+required (host-side gate).
+
+### Pre-phase: Showcase 3D redesign (after Phase 1 gate)
+
+Remodel the default-page 3D object after the one in
+spectrumwebco-marketing, per motion-playbook house rules, still
+driven by Anime.js on the multithreading pool (`engine-field`,
+100,000 × 4). Added 2026-12-10 (Ove HITL: rescope_3d); executes
+after the Phase 1 gate so it verifies against a working React 19
+bundled build. Spectrum extraction is host-side. Detail:
+`.planning/phases/v0.3-PHASE-PLANS.md`.
+
+### Phase 2: Publish readiness
+
+The six library packages lose `private: true`, gain
+`publishConfig.access: public`, and keep their `files` whitelists.
+Apps and the scaffold template stay private. No npm publish in
+this phase — publishing is an external action and waits for an
+explicit go (prep-only HITL, 2026-12-10).
+
+### Phase 3: TanStack DB + Pacer evaluation
+
+Re-evaluate the v0.1 deferrals (`.planning/DECISIONS.md` entries:
+DB beta/overlaps Query; Pacer beta utilities). Integrate only if
+stable and non-overlapping; otherwise record a renewed deferral
+with dated evidence.
+
+### Phase 4: TanStack Start hardening
+
+EMP integration verdict stands unless EMP/Start versions moved
+(`.planning/research/START-SPIKE.md`). Harden the standalone
+Rsbuild app at `apps/start-rsbuild` as the supported Start path.
+
+### Phase 5: Engine v2 + SharedArrayBuffer production path
+
+SAB plumbing already exists (transferable protocol `sab` kind;
+`worker-pool.ts` honours `sharedArrayBuffer` only behind
+`crossOriginIsolated`). This phase adds COOP/COEP hosting headers
+and a real-browser SAB proof; particle field stays at the
+ENGINE-BENCH design point (100,000 × 4) on pool `engine-field`.
+
+### Phase 6: Docs expansion + live hosting proof
+
+React-19 migration guide and React-docs-parity API expansion in
+`apps/docs`; live Vercel deploy proof superseding the v0.2
+build-output-only depth. The deploy itself is an owner action —
+config and recipe land in-repo first (prep-only HITL, 2026-12-10:
+no live deploy or npm publish this run).
+
+### v0.3 progress (2026-12-10, gsd-poteto continuation)
+
+- Pre-phase (Showcase 3D redesign): **code COMPLETE** — spectrum
+  engine rig ported to `apps/example/src/engine/scene.ts` +
+  byte-identical template copy (Katalyst green ink, owner HITL
+  palette=katalyst_green). EngineScene contract, Anime.js spine,
+  `engine-field` pool (100k × 4), HUD and fallbacks unchanged.
+  Graph-proven against real three 0.186.1 (27 swarm / 3 rotors /
+  19 crown, 8 instanced systems, one Points call, fixed DPR,
+  dispose). Browser receipt: host-side (`tools/browser-proof`
+  `pnpm proof:v03`).
+- Phase 1 (React 19): edits landed; host gate pending — lockfile
+  regen (`pnpm install`), full gates, single-React browser proof,
+  jsx-runtime shim deletion after proof.
+- Phase 2 (publish readiness): edits landed; host
+  `npm publish --dry-run` pending. No publish (prep-only HITL).
+- Phase 3 (DB + Pacer): **COMPLETE** — renewed dated deferral
+  (owner HITL db_pacer=defer); `docs/DECISIONS.md` rows updated.
+- Phase 4 (Start hardening): EMP verdict stands (pins unmoved);
+  `apps/start-rsbuild` React-19 build/test is a host gate.
+- Phase 5 (SAB): `/sab-probe` page + route (example + template),
+  COOP=1 proof-server mode, `v03.spec.ts`, jsdom component test
+  landed. Protocol-depth proof passed in-realm (WorkerPoolCore
+  useSab=true over real WASM kernels, 100k × 4, 600k-element
+  result). Real-browser COOP/COEP receipt: host-side
+  (`pnpm proof:v03:sab`).
+- Phase 6 (docs): Showcase Engine guide landed
+  (`apps/docs/docs/showcase.md`, nav/sidebar/index wired);
+  parity expansion continues; live deploy owner-gated.
+- Cross-backend parity re-proven at the design point: bitwise
+  EQUAL wasm vs fallback (N = 0/1/8192/100000); WASM 17.4 ms vs
+  fallback 51.8 ms at 100k × 4.
+- Ship rule unchanged: PR to `main` on all-green CI, review
+  skipped; `muse-review.yml` removal is part of the v0.3 PR
+  (host runbook: `.planning/phases/v0.3-HOST-RUN.md`).
