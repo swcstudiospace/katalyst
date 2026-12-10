@@ -144,14 +144,19 @@ export class FieldScheduler {
     }
     this.inFlight = true
     try {
-      return await this.runBeat(state, backend)
+      let current = state
+      let result = await this.runBeat(current, backend)
+      let next = this.pending
+      this.pending = null
+      while (next !== null && next !== current) {
+        current = next
+        result = await this.runBeat(current, backend)
+        next = this.pending
+        this.pending = null
+      }
+      return result
     } finally {
       this.inFlight = false
-      const next = this.pending
-      this.pending = null
-      if (next !== null && next !== state) {
-        void this.request(next, backend).catch(() => undefined)
-      }
     }
   }
 

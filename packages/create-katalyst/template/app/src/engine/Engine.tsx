@@ -324,8 +324,12 @@ export default function Engine() {
               active.setParticles(field)
               active.update(scrubState.v, timeSec)
             })
-            .catch(() => {
+            .catch((error: unknown) => {
               beatPending = false
+              setPartial({
+                note: `Particle beat failed (${error instanceof Error ? error.message : String(error)}) — keeping the last good frame.`,
+                telemetry: scheduler.snapshot(),
+              })
             })
         } else if (reducedMotion) {
           active.update(0.5, 0)
