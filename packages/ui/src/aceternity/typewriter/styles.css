@@ -1,0 +1,61 @@
+/* Typewriter — rising word swap + opacity-only caret. First word visible with no JS. */
+
+.tw {
+  --tw-ink: var(--kui-ink, var(--color-ink, #f2f4f8));
+  --tw-muted: var(--kui-muted, var(--color-muted, #9aa3b2));
+  --tw-accent: var(--kui-accent, var(--color-accent, #7c8aff));
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.375rem;
+  color: var(--tw-ink);
+}
+
+.tw-prefix {
+  color: var(--tw-muted);
+}
+
+.tw-slot {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+.tw-word {
+  display: inline-block;
+  will-change: transform;
+}
+
+.tw-caret {
+  display: inline-block;
+  align-self: center;
+  width: 2px;
+  height: 1em;
+  background: var(--tw-accent);
+  animation: tw-blink 1060ms steps(2, jump-none) infinite;
+}
+
+.tw-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@keyframes tw-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tw-caret {
+    animation: none;
+  }
+
+  .tw-word {
+    will-change: auto;
+  }
+}

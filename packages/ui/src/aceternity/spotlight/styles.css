@@ -1,0 +1,58 @@
+/* Spotlight — pointer glow. Decorative; content stands alone with no JS. */
+
+.sp {
+  --sp-accent: var(--kui-accent, var(--color-accent, #7c8aff));
+  --sp-surface: var(--kui-surface, var(--color-surface, #10131a));
+  --sp-ink: var(--kui-ink, var(--color-ink, #f2f4f8));
+  --sp-line: var(--kui-line, var(--color-line, rgba(255, 255, 255, 0.1)));
+  --sp-radius: var(--kui-radius-lg, var(--radius-lg, 1rem));
+  position: relative;
+  overflow: hidden;
+  color: var(--sp-ink);
+  background: var(--sp-surface);
+  border: 1px solid var(--sp-line);
+  border-radius: var(--sp-radius);
+}
+
+.sp-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--sp-size, 480px);
+  height: var(--sp-size, 480px);
+  /* Individual `translate` property: centers the blob while the lib owns `transform`. */
+  translate: -50% -50%;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at center,
+    var(--kui-spotlight, rgba(124, 138, 255, 0.16)),
+    transparent 70%
+  );
+  opacity: 0;
+  transition: opacity 420ms ease-out;
+}
+
+.sp:hover .sp-layer {
+  opacity: 1;
+}
+
+.sp-content {
+  position: relative;
+  padding: var(--kui-space-lg, var(--space-lg, 2rem));
+}
+
+@media (hover: none) {
+  .sp-layer {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-layer {
+    display: none;
+  }
+
+  .sp-content {
+    padding: var(--kui-space-lg, var(--space-lg, 2rem));
+  }
+}

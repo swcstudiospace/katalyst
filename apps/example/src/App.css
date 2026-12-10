@@ -384,6 +384,41 @@ code,
   opacity: 0.75;
 }
 
+/* Phase 4 composition: @swcstudio/ui ports on the landing surface.
+   Spacing only, plus ink overrides so the token-driven cards read on the
+   dark landing gradient. No motion here — each port owns its animation
+   and already no-ops under reduced motion / no JS. */
+.landing-spot {
+  margin: 1rem 0 0;
+}
+
+.landing-marquee {
+  margin: 2rem 0 0;
+}
+
+.landing-marquee-item {
+  border: 1px solid rgba(28, 192, 93, 0.4);
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 0.9rem;
+  padding: 0.35rem 0.9rem;
+  white-space: nowrap;
+}
+
+.landing-bento {
+  margin: 2.5rem 0;
+  text-align: left;
+}
+
+.landing-bento.magic-bento .magic-bento__card {
+  background: rgba(16, 176, 80, 0.08);
+  color: #fff;
+}
+
+.landing-bento.magic-bento .magic-bento__card:hover {
+  border-color: var(--color-katalyst-accent, #1cc05d);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .landing-enter {
     animation: none;

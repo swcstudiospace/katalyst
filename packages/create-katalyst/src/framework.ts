@@ -26,6 +26,7 @@ export const FRAMEWORK_PACKAGES: FrameworkPackage[] = [
   { name: '@swcstudio/react', dir: 'react' },
   { name: '@swcstudio/ai', dir: 'ai' },
   { name: '@swcstudio/multithreading', dir: 'multithreading' },
+  { name: '@swcstudio/ui', dir: 'ui' },
 ]
 
 /** The create-katalyst package root (this file lives in src/ or dist/). */

@@ -1,0 +1,67 @@
+/* Border beam — one looping conic-gradient frame on brand tokens.
+   Rotation arrives via --beam-angle (written by a single ticking loop);
+   the border itself never animates width/height/blur.
+   Static frame with no JS; still frame under reduced motion. */
+
+@property --beam-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+.magic-border-beam {
+  --beam-angle: 0deg;
+  position: relative;
+  border-radius: 0.9rem;
+  background-color: var(--color-charcoal, #1d1e22);
+}
+
+/* The beam: a rotating conic gradient masked to a thin border ring. */
+.magic-border-beam::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--beam-angle, 0deg),
+    transparent 0deg,
+    var(--color-katalyst, #10b050) 70deg,
+    var(--color-katalyst-accent, #1cc05d) 130deg,
+    transparent 190deg
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.magic-border-beam__content {
+  position: relative;
+  z-index: 1;
+  border-radius: inherit;
+}
+
+/* Safety net: never leave content hidden when JS/animation is unavailable. */
+.reveal-fallback .magic-border-beam,
+.reveal-fallback .magic-border-beam__content {
+  opacity: 1;
+  visibility: visible;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .magic-border-beam::before {
+    background: conic-gradient(
+      from 0deg,
+      transparent 0deg,
+      var(--color-katalyst, #10b050) 70deg,
+      var(--color-katalyst-accent, #1cc05d) 130deg,
+      transparent 190deg
+    );
+  }
+}

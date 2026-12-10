@@ -1,0 +1,87 @@
+/* Bento — static CSS grid on brand tokens.
+   No layout animation: only a micro hover lift (160ms, out(3) arrival ease).
+   Cards are plain markup, visible with no JS. */
+
+.magic-bento {
+  /* anime out(3) ~ easeOutCubic */
+  --ease-arrive: cubic-bezier(0.215, 0.61, 0.355, 1);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 1rem;
+}
+
+.magic-bento__card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 1.25rem;
+  border-radius: 0.9rem;
+  color: var(--color-charcoal, #1d1e22);
+  background: rgba(16, 176, 80, 0.06);
+  border: 1px solid rgba(16, 176, 80, 0.25);
+  transition:
+    transform var(--transition-duration-micro, 160ms) var(--ease-arrive),
+    border-color var(--transition-duration-micro, 160ms) var(--ease-arrive);
+}
+
+.magic-bento__card:hover {
+  transform: translateY(-2px);
+  border-color: var(--color-katalyst, #10b050);
+}
+
+.magic-bento__card[data-span="md"] {
+  grid-column: span 2;
+}
+
+.magic-bento__card[data-span="lg"] {
+  grid-column: span 2;
+  grid-row: span 2;
+}
+
+.magic-bento__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.55rem;
+  color: var(--color-katalyst, #10b050);
+  background: rgba(16, 176, 80, 0.12);
+}
+
+.magic-bento__title {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.4;
+  font-weight: 650;
+}
+
+.magic-bento__description {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  opacity: 0.78;
+}
+
+/* Safety net: never leave content hidden when JS/animation is unavailable. */
+.reveal-fallback .magic-bento,
+.reveal-fallback .magic-bento__card {
+  opacity: 1;
+  visibility: visible;
+}
+
+@media (max-width: 40rem) {
+  .magic-bento__card[data-span="md"],
+  .magic-bento__card[data-span="lg"] {
+    grid-column: span 1;
+    grid-row: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .magic-bento__card,
+  .magic-bento__card:hover {
+    transform: none;
+    transition: none;
+  }
+}

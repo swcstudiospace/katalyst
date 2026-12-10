@@ -48,6 +48,37 @@ Rules to remember:
 - Advanced setups can swap instantiation through `registerPoolFactory`;
   the registry then creates named pools through the custom factory.
 
+## Backpressure and cancellation
+
+Each named pool carries its own queue, so size them per workload:
+
+```ts
+import { definePool, getPool, QueueFullError } from '@swcstudio/multithreading'
+
+// Interactive pool: small cap, fail fast on saturation.
+definePool('ui', { backend: 'auto', queueCapacity: 32 })
+// Batch pool: deep queue for throughput.
+definePool('batch', { backend: 'native', queueCapacity: 1024 })
+
+async function runInteractive(data: Float64Array) {
+  try {
+    return await getPool('ui').run('map.square', data)
+  } catch (err) {
+    if (err instanceof QueueFullError) {
+      // Shed load: skip the frame, show stale data, or retry with backoff.
+      return null
+    }
+    throw err
+  }
+}
+```
+
+Cancellation is per call via `AbortSignal` (`RunOptions.signal`): queued
+work is cancelled before it runs, running work stops at chunk boundaries
+with `CancelledError`. Closing is the coarse control — `closePool(name)`
+cancels queued work, `closePool(name, true)` drains it — and `namedPoolStats`
+shows per-pool `queueDepth`/`active` so you can confirm sizing empirically.
+
 ## PoolsProvider and useNamedPool
 
 `PoolsProvider` defines a set of named pools for a React subtree and closes
@@ -77,6 +108,16 @@ child's first `useNamedPool` already resolves. A name that is already defined
 — by an ancestor provider or manually via `definePool` — is borrowed, never
 redefined, and never closed by the provider; only provider-defined pools are
 closed on unmount. Lifetime is refcounted across providers.
+
+```tsx
+// Two providers sharing one pool: refcounted, closed once both unmount.
+;<PoolsProvider pools={[{ name: 'physics', options: { backend: 'native' } }]}>
+  <Simulation />
+  <PoolsProvider pools={['physics']}>
+    <Preview />
+  </PoolsProvider>
+</PoolsProvider>
+```
 
 ## Next steps
 

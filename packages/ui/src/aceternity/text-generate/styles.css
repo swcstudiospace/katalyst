@@ -1,0 +1,29 @@
+/* TextGenerate — clipped word rise. Inherits Anybody; visible with no JS. */
+
+.tg {
+  color: var(--kui-ink, var(--color-ink, #f2f4f8));
+  text-wrap: balance;
+}
+
+.tg-scope {
+  display: inline;
+}
+
+.tg-clip {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+  padding-block-end: 0.08em;
+  margin-block-end: -0.08em;
+}
+
+.tg-word {
+  display: inline-block;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tg-word {
+    will-change: auto;
+  }
+}

@@ -1,0 +1,104 @@
+/* Aurora — ambient drifting blobs on brand tokens.
+   Blur is static (never animated); only transform + opacity move.
+   Slow linear alternation (playbook: continuous loops run constant speed).
+   Still frame under reduced motion; static layout with no JS. */
+
+.magic-aurora {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--color-charcoal, #1d1e22);
+}
+
+.magic-aurora__sky {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.magic-aurora__blob {
+  position: absolute;
+  width: 55vmax;
+  height: 55vmax;
+  border-radius: 50%;
+  filter: blur(72px);
+  opacity: 0.5;
+  will-change: transform, opacity;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  animation-direction: alternate;
+}
+
+.magic-aurora__blob--a {
+  left: -12vmax;
+  top: -14vmax;
+  background: radial-gradient(closest-side, var(--color-katalyst, #10b050), transparent 72%);
+  animation-name: magic-aurora-drift-a;
+  animation-duration: 17s;
+}
+
+.magic-aurora__blob--b {
+  right: -14vmax;
+  top: -8vmax;
+  background: radial-gradient(closest-side, var(--color-katalyst-accent, #1cc05d), transparent 70%);
+  animation-name: magic-aurora-drift-b;
+  animation-duration: 21s;
+}
+
+.magic-aurora__blob--c {
+  left: 22%;
+  bottom: -20vmax;
+  opacity: 0.35;
+  background: radial-gradient(closest-side, var(--color-katalyst, #10b050), transparent 74%);
+  animation-name: magic-aurora-drift-c;
+  animation-duration: 25s;
+}
+
+.magic-aurora__content {
+  position: relative;
+  z-index: 1;
+}
+
+@keyframes magic-aurora-drift-a {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+
+  to {
+    transform: translate3d(9vmax, 7vmax, 0) scale(1.15);
+  }
+}
+
+@keyframes magic-aurora-drift-b {
+  from {
+    transform: translate3d(0, 0, 0) scale(1.1);
+  }
+
+  to {
+    transform: translate3d(-8vmax, 8vmax, 0) scale(0.95);
+  }
+}
+
+@keyframes magic-aurora-drift-c {
+  from {
+    transform: translate3d(0, 0, 0) scale(0.95);
+  }
+
+  to {
+    transform: translate3d(-6vmax, -6vmax, 0) scale(1.12);
+    opacity: 0.5;
+  }
+}
+
+/* Safety net: never leave content hidden when JS/animation is unavailable. */
+.reveal-fallback .magic-aurora,
+.reveal-fallback .magic-aurora__content {
+  opacity: 1;
+  visibility: visible;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .magic-aurora__blob {
+    animation: none;
+  }
+}
