@@ -18,7 +18,7 @@
   "name": "@swcstudio/start-rsbuild",
   "private": true,
   "scripts": {
-    "build": "rsbuild build && node gen-server-entry-dts.mjs",
+    "build": "rsbuild build && node --experimental-strip-types gen-server-entry-dts.ts",
     "dev": "rsbuild dev",
     "lint": "biome check .",
     "test": "rstest run",
