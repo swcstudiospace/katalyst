@@ -19,8 +19,8 @@
  * binding's typed rejection — never silently retried.
  */
 
-import { createRequire } from 'node:module'
-import { CancelledError, fromNativeError, KatalystError } from './errors'
+import { loadNativeBinding, type NativePoolBinding } from './binding'
+import { CancelledError, fromNativeError } from './errors'
 import { assertPayloadType, lookupKernel, paramsFor } from './kernels'
 import type {
   KernelPayload,
@@ -32,39 +32,7 @@ import type {
   RunOutcome,
 } from './types'
 
-interface NativePoolBinding {
-  submit(
-    kernelId: string,
-    data: KernelPayload,
-    options?: {
-      version?: number
-      params?: number[]
-      onProgress?: (fraction: number) => void
-    },
-  ): Promise<unknown>
-  stats(): PoolStats
-  close(drain?: boolean): void
-}
-
-interface NativeModule {
-  KatalystPool: new (options?: { threads?: number; queueCapacity?: number }) => NativePoolBinding
-}
-
-const require = createRequire(import.meta.url)
-
-function loadNative(): NativeModule {
-  try {
-    // The napi-rs generated loader at the package root. Loaded via
-    // createRequire so bundlers leave it (and its .node resolution)
-    // untouched at runtime.
-    return require('../index.cjs') as NativeModule
-  } catch {
-    throw new KatalystError(
-      'Kernel',
-      "the native binding is unavailable (the package's napi artifact has not been built — run the package build)",
-    )
-  }
-}
+export type { NativeBindingModule } from './binding'
 
 function withAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
   if (!signal) {
@@ -93,7 +61,7 @@ export class NativePool implements Pool {
   #pool: NativePoolBinding
 
   constructor(options?: PoolOptions) {
-    const { KatalystPool } = loadNative()
+    const { KatalystPool } = loadNativeBinding()
     this.#pool = new KatalystPool({
       threads: options?.threads,
       queueCapacity: options?.queueCapacity,
