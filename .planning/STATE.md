@@ -347,12 +347,24 @@ PRs (see GitHub home + merge, below).
   PR #11, content via PR #12; summary in
   `.planning/phases/v0.2-05-docs/SUMMARY.md`.
   Phase 6 (SPE-46348, TS-only + README + hosting proof)
-  **COMPLETE** on branch `v0.2/phase-6-closeout` (2026-12-10) —
-  summary in `.planning/phases/v0.2-06-hosting/SUMMARY.md`;
-  merge via the 5/5 + green-CI PR gate. Headline: napi-loader TS
-  wrapper, zero hand-written JS (CI guard clean), README banner
-  + expansion, Vercel build-output proof with receipts. Milestone
-  close-out with this merge.
+  **COMPLETE**, merged via PR #13 (2026-12-10, genuine 5/5,
+  all-green CI). Summary in
+  `.planning/phases/v0.2-06-hosting/SUMMARY.md`.
+
+## Program status: v0.2.0 COMPLETE (2026-12-10)
+
+All 6 phases merged to `main` via stacked PRs #9–#13, each gated
+on Muse Code Review 5/5 AND all-green CI (Greptile skipped per
+standing policy). Final `main` verification:
+`turbo run build lint typecheck test --force` 34/34 exit 0,
+no-JS guard clean (generated napi loader only),
+motion-engine guard clean, `deno task build` exit 0, scaffold
+proof PASSED, browser worker backend (checksum 474.000, zero
+console errors), live Engine pooled beats HUD-measured with
+zero console errors. Linear: 6 phase issues + all sub-issues
+Done; Notion task + node/step rows Done; ultrathink graph
+ut-f464eccd35 rows synced (PR links on #11/#12/#13).
+Remaining work (if any) belongs to a new milestone, not this one.
 - Ship rule (this milestone's brief): PR merges require Muse
   Code Review **5/5** AND all-green CI. Greptile stays skipped.
 
