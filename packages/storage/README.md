@@ -9,7 +9,10 @@ one contract suite.
 ```ts
 import { createDiskStorage, createMemoryStorage } from '@swcstudio/storage'
 
-const storage = createDiskStorage({ root: '.data/uploads', capabilitySecret: process.env.STORAGE_SECRET })
+const storage = createDiskStorage({
+  root: '.data/uploads',
+  capabilitySecret: process.env.STORAGE_SECRET,
+})
 await storage.put('docs/hello.txt', 'hello', { contentType: 'text/plain' })
 await storage.get('docs/hello.txt') // Uint8Array | null
 await storage.list('docs/') // ['docs/hello.txt']

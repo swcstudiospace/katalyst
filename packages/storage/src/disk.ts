@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import {
   assertValidKey,
@@ -117,7 +117,10 @@ export function createDiskStorage(options: DiskStorageOptions): StorageAdapter {
           if (info.isDirectory()) {
             await walk(full)
           } else if (!entry.endsWith('.kmeta.json') && !entry.includes('.tmp-')) {
-            const key = full.slice(root.length + 1).split(sep).join('/')
+            const key = full
+              .slice(root.length + 1)
+              .split(sep)
+              .join('/')
             if (key.startsWith(prefix)) {
               keys.push(key)
             }

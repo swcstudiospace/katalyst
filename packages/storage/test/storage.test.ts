@@ -43,7 +43,9 @@ describe('capability URL expiry (shared clock)', () => {
   it('returns null capability URLs when no secret is configured', async () => {
     const storage = createMemoryStorage()
     expect(await storage.capabilityUrl('a.txt')).toBeNull()
-    expect(await storage.verifyCapabilityUrl('katalyst-cap://v1/YQ?exp=9999999999999&sig=00')).toBeNull()
+    expect(
+      await storage.verifyCapabilityUrl('katalyst-cap://v1/YQ?exp=9999999999999&sig=00'),
+    ).toBeNull()
   })
 })
 

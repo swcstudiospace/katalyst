@@ -16,8 +16,8 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
  * under its root.
  */
 
-export { createMemoryStorage } from './memory'
 export { createDiskStorage, type DiskStorageOptions } from './disk'
+export { createMemoryStorage } from './memory'
 
 export interface PutOptions {
   contentType?: string
@@ -152,6 +152,8 @@ export class CapabilitySigner {
   }
 
   #signature(key: string, exp: number): string {
-    return createHmac('sha256', this.#secret as string).update(`${key}.${exp}`).digest('hex')
+    return createHmac('sha256', this.#secret as string)
+      .update(`${key}.${exp}`)
+      .digest('hex')
   }
 }

@@ -1,6 +1,11 @@
 import { InvalidKeyError } from '@swcstudio/storage'
 import { createFileRoute } from '@tanstack/react-router'
-import { getUploadStorage, MAX_UPLOAD_BYTES, UPLOAD_CONTENT_TYPES, uploadKeyFor } from '../../storage'
+import {
+  getUploadStorage,
+  MAX_UPLOAD_BYTES,
+  UPLOAD_CONTENT_TYPES,
+  uploadKeyFor,
+} from '../../storage'
 
 /**
  * The template's upload route (SPE-47627), backed by

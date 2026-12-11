@@ -50,7 +50,16 @@ export function describeStorageContract(
 
     it('rejects traversal and malformed keys on every operation', async () => {
       const storage = await makeAdapter()
-      const badKeys = ['../escape', 'a/../../escape', '/absolute', 'a//b', 'a/./b', 'a\\b', '', 'a/']
+      const badKeys = [
+        '../escape',
+        'a/../../escape',
+        '/absolute',
+        'a//b',
+        'a/./b',
+        'a\\b',
+        '',
+        'a/',
+      ]
       for (const key of badKeys) {
         await expect(storage.put(key, 'x')).rejects.toBeInstanceOf(InvalidKeyError)
         await expect(storage.get(key)).rejects.toBeInstanceOf(InvalidKeyError)
