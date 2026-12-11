@@ -1,5 +1,8 @@
 {
   "dependencies": {
+    "@swcstudio/observability": "workspace:*",
+    "@swcstudio/seo": "workspace:*",
+    "@swcstudio/validation": "workspace:*",
     "@tanstack/react-router": "1.171.0",
     "@tanstack/react-start": "1.170.1",
     "react": "^19.3.1",

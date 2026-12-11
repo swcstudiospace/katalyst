@@ -1,7 +1,9 @@
-# @swcstudio/start-rsbuild
+# @swcstudio/start-rsbuild — the Katalyst server template
 
-The supported TanStack Start path for Katalyst: a standalone
-Rsbuild application in the Turborepo, federated with the EMP apps.
+The framework's server template: a standalone TanStack Start
+application on the official Rsbuild path, productised in v0.4
+Phase 1 (SPE-47622) from the proven v0.1 fallback. New server-backed
+Katalyst apps start from this app's shape.
 
 ## Why standalone
 
@@ -13,7 +15,40 @@ EMP's plugin surface is `{ name, rsConfig(store) }` over a single
 web compilation. Evidence:
 [`.planning/research/START-SPIKE.md`](../../.planning/research/START-SPIKE.md)
 and the TanStack Start entry in
-[`docs/DECISIONS.md`](../../docs/DECISIONS.md).
+[`docs/DECISIONS.md`](../../docs/DECISIONS.md). Do not retry Start
+inside EMP; this app is the server path.
+
+## The pattern inventory
+
+- **SSR + streaming** — file routes under `src/routes/`, code-based
+  router (`src/router.tsx`), root document in
+  `src/routes/__root.tsx`. Head meta comes from
+  `@swcstudio/seo` (`buildMeta`), so SSR and client head output
+  share one source.
+- **Server functions** — `src/server-fns.ts`. `getServerMessage`
+  is the plain shape; `submitPerson` is the validated shape: its
+  input is checked against the shared Standard Schema
+  (`src/person-schema.ts`, built on `@swcstudio/validation`) by
+  Start's validator path before the handler runs.
+- **API routes** — file routes with `server.handlers`
+  (`src/routes/api/health.ts`): raw HTTP responses, no component.
+  Health answers `200 {"status":"ok",…}` — the shape the
+  framework's deployment targets expect.
+- **Middleware composition** — `src/middleware.ts` defines a
+  request middleware (request id, response-time header, one
+  structured log line per request via `@swcstudio/observability`);
+  `src/start.ts` composes it via `createStart({ requestMiddleware })`.
+  Add app middleware to that array, outermost first.
+- **Env contract** — `env.ts` declares the host env schema on
+  `@swcstudio/validation/env`; `server.ts` validates it before the
+  port binds, so a malformed env fails the boot with named keys.
+  Extend the schema with the app's required keys.
+- **Production host** — `server.ts` (srvx) + `host.ts`:
+  traversal-safe static serving of the hashed client assets with
+  immutable caching, SSR fallthrough, graceful drain on
+  SIGINT/SIGTERM. Host-process files use explicit `.ts` import
+  extensions (Node strip-types and Deno both require them there);
+  bundled `src/` files do not.
 
 ## Run
 
@@ -23,14 +58,20 @@ pnpm --filter @swcstudio/start-rsbuild build  # production build
 pnpm --filter @swcstudio/start-rsbuild start  # node --experimental-strip-types server.ts
 ```
 
-`server.ts` is TypeScript run directly under Node's strip-types
-mode (and under Deno); there is no hand-written JS in this app
-(v0.2 TS-only guard).
+Under Deno (runtime of record): `deno run --allow-env --allow-read
+--allow-net --allow-sys --allow-ffi server.ts` from this directory.
 
-## Layout
+## Proof
 
-- `server.ts` — srvx server entry (SSR + streaming).
-- `src/server-fns.ts` — TanStack Start server functions.
-- `src/router.tsx`, `src/routes/` — code-based router tree.
-- `rsbuild.config.ts` — `@tanstack/react-start/plugin/rsbuild`
-  wiring (the official Rsbuild path EMP cannot host).
+The template is proven over real HTTP under Node **and** Deno —
+SSR with the server function executed, `/api/health`, and the
+`/person` page accepting a valid submission and rejecting an
+invalid one with the schema's issues rendered. Transcript:
+[`.planning/research/SERVER-TEMPLATE-PROOF.md`](../../.planning/research/SERVER-TEMPLATE-PROOF.md).
+
+## Relationship to create-katalyst
+
+`apps/example` is the client template the CLI distils today. This
+app is the server template's source of truth in-repo; distilling a
+`--server` scaffold option into create-katalyst is a later-phase
+hook (recorded in `docs/DECISIONS.md`), not part of this app.

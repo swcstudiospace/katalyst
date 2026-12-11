@@ -13,6 +13,7 @@
   "scripts": {
     "build": "turbo run build",
     "check": "biome check .",
+    "docs:check": "node --experimental-strip-types scripts/check-docs-examples.ts",
     "format": "biome format --write .",
     "lint": "turbo run lint",
     "test": "turbo run test",

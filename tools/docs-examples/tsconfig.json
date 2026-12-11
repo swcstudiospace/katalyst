@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "forceConsistentCasingInFileNames": true,
+    "isolatedModules": true,
+    "jsx": "react-jsx",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "paths": {
+      "@swcstudio/multithreading": ["../../packages/multithreading/dist/index.d.ts"],
+      "@swcstudio/react": ["../../packages/react/dist/index.d.ts"],
+      "@swcstudio/react/multithreading": ["../../packages/react/dist/multithreading.d.ts"],
+      "react": ["../../apps/example/node_modules/@types/react/index.d.ts"],
+      "react-dom": ["../../apps/example/node_modules/@types/react-dom/index.d.ts"],
+      "react/jsx-runtime": ["../../apps/example/node_modules/@types/react/jsx-runtime.d.ts"]
+    },
+    "skipLibCheck": true,
+    "strict": true,
+    "target": "ES2022"
+  },
+  "include": ["extracted"]
+}

@@ -10,8 +10,11 @@ function Home() {
   const { message } = Route.useLoaderData()
   return (
     <main>
-      <h1>Katalyst x TanStack Start — EMP spike</h1>
+      <h1>Katalyst Server Template</h1>
       <p>{message}</p>
+      <nav>
+        <a href="/person">Validated server function</a> · <a href="/api/health">API health</a>
+      </nav>
     </main>
   )
 }

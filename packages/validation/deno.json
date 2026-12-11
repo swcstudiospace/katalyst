@@ -1,0 +1,6 @@
+{
+  "imports": {
+    "@standard-schema/spec": "npm:@standard-schema/spec@1.1.0",
+    "valibot": "npm:valibot@1.6.0"
+  }
+}

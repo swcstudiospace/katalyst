@@ -140,8 +140,10 @@ already computed).
 
 ```tsx
 import { physicsParamsArray } from '@swcstudio/multithreading'
+import { useKatalystQuery } from '@swcstudio/react/multithreading'
 
 // Custom freshness for an expensive physics frame:
+const state = new Float64Array(6 * 100_000) // interleaved particle state, stride 6
 const { data } = useKatalystQuery('physics.integrate', state, {
   params: physicsParamsArray({
     dt: 1 / 60,

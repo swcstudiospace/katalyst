@@ -121,3 +121,87 @@
   Merges to `main` are via PRs only, gated on **Muse Code
   Review 5/5 AND all-green CI**. Greptile review stays skipped per
   standing policy; this never weakens the CI rule.
+
+## v0.4.0 — Full Stack
+
+- R27. A full-stack inventory artefact (`docs/FULL-STACK-INVENTORY.md`)
+  maps every production Web App/Website capability to exactly one
+  disposition (ALREADY_COVERED with the shipped package cited /
+  ADOPT with the ecosystem package named / BUILD_THIN with the
+  in-repo package sketched). Per Ove's HITL ruling (2026-12-11) no
+  capability is dispositioned recipe-only as a substitute for code:
+  everything listed ships as framework code.
+- R28. One shared Standard Schema validator, chosen between Zod and
+  Valibot on four recorded criteria (Standard Schema compatibility,
+  TanStack Form adapter, Deno behaviour, bundle size), is wired into
+  TanStack Form and the server endpoints and proven identical across
+  client, server and Deno by cross-runtime contract tests.
+- R29. The server template is productised from the proven
+  `apps/start-rsbuild` pattern (SSR, server functions, API endpoints,
+  middleware composition, health endpoint) and proven over HTTP
+  under Node AND Deno. TanStack Start stays out of EMP
+  (START-SPIKE verdict).
+- R30. Thin builds ship with tests: an SEO/meta helper whose output
+  is identical in the EMP client path and the SSR path (parity
+  tests); env-config validation on the adopted validator;
+  observability hooks (structured logging, error reporting) that
+  are no-op-safe at zero config and redact secrets by default,
+  proven by a planted-secret test.
+- R31. The full-stack capabilities ship as framework code, each with
+  CI proof via embedded/test adapters + contract tests: auth &
+  sessions; database access/ORM & migrations; file upload &
+  storage; transactional email; background jobs & queues; caching;
+  i18n runtime; deployment targets. Recipes exist only as
+  documentation around the shipped code, and the reference example
+  app composing them is compile-verified in CI.
+- R32. The GitBook migration manifest is generated from the real
+  `apps/docs` tree + Rspress config in Phase 1, and a docs
+  codeblock/example verification harness runs in CI from Phase 1
+  onward (an example that does not compile against the current API
+  is a defect).
+- R33. The default page (`pnpm run dev` on `apps/example` and on a
+  fresh scaffold) shows a centralised 3D object with surrounding
+  cubes in charcoal grey + emerald green with Anybody typography:
+  fade-in paragraphs on playbook timings, a features list driving
+  cube formations via scroll-scrubbed (never hijacking) anime.js
+  timelines, and click interactions. The cube field's physics is
+  stepped by `physics.integrate` through the named pool
+  `showcase-field`, with live telemetry (backend, threads, ms/step,
+  cube count) and an honest pool-vs-fallback toggle; the shipped
+  cube count is the one `CUBE-FIELD-BENCH.md` proves pool-worthy.
+  Degradation ladder: worker → named fallback backend → static
+  no-WebGL composition → full no-JS content; reduced-motion
+  collapses animation; hidden/off-screen stops rendering; exactly
+  one h1.
+- R34. The 3D scene lives in a shared package (`packages/scene`)
+  consumed by both the default page and the marketing site. The
+  default page remains the create-katalyst template default and
+  the scaffold proof passes with it.
+- R35. A marketing website (`apps/marketing`) is built with
+  Katalyst itself — Home, Features, Showcase, Docs entry points,
+  Community/GitHub — reusing `@swcstudio/ui`, the @theme tokens
+  and `packages/brand`. A claims sweep traces every statement to
+  a shipped capability or a measurement. Per Ove's HITL ruling
+  the site is deployed live to Vercel and the live URL verified;
+  the browser pool path stays transferables-only (no
+  SharedArrayBuffer assumption).
+- R36. Documentation lives in GitBook form, **self-hosted on the
+  VPS** (Ove's HITL ruling): content as in-repo markdown, a
+  per-page parity checklist at 100% (second pass: nav diff +
+  example compile results) before cutover, and `apps/docs` +
+  Rspress removed in the same change. DECISIONS.md records the
+  self-host choice and the exit ramp. CI never depends on the
+  live GitBook service.
+- R37. GitHub brand: a social preview image (1280×640) and a
+  refreshed README banner, plus the GitBook logo/favicon set, are
+  derived deterministically from `packages/brand`'s committed
+  source (logo + Anybody wordmark lockup on charcoal) and wired
+  into the README; the social-preview settings upload is recorded
+  as an owner step and its source artefact is committed.
+- R38. Ship rules (v0.4): every phase exists as a Linear issue
+  with sub-issues, mirrored by a Notion page, before execution
+  starts; every PR merges only at Muse Code Review 5/5 AND
+  all-green CI (Greptile skipped); phase exits are verified on
+  merged main with uncached CI; the milestone closes only after
+  the SOTA audit register is closed and Linear/Notion are
+  reconciled against git merge evidence.

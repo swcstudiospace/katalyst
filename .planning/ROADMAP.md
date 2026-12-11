@@ -267,3 +267,100 @@ no live deploy or npm publish this run).
 - Ship rule unchanged: PR to `main` on all-green CI, review
   skipped; `muse-review.yml` removal is part of the v0.3 PR
   (host runbook: `.planning/phases/v0.3-HOST-RUN.md`).
+
+## Milestone v0.4.0 — Full Stack
+
+Planned by Ultrathink session `a649934b-0331-409f-bbed-8dba405b82f5`
+(status: planned). Full plan: `.planning/milestones/v0.4-PLAN.md`.
+Ship rule for this milestone: PR merges require **Muse Code Review
+5/5 AND all-green CI**; Greptile stays skipped per standing policy.
+Phase exits are verified on merged main with uncached CI.
+
+Locked HITL decisions (Ove, 2026-12-11, via cards — these override
+the plan's defaults; full record in `docs/DECISIONS.md`):
+
+1. Milestone name: **v0.4.0 Full Stack**.
+2. Scope line: **ship EVERYTHING listed as framework code** — the
+   plan's "recipes for stateful" default is superseded. This ruling
+   split the plan's Phase 1 into Phase 1 + Phase 2 below.
+3. GitBook hosting: **self-hosted open-source GitBook on the VPS**
+   (supersedes the plan's SaaS default).
+4. Marketing site: **live deployment to Vercel is authorised** in
+   this programme (supersedes the plan's recipe-only default).
+
+### Phase 1: Full-Stack Foundation
+
+The capability inventory as a committed artefact
+(`docs/FULL-STACK-INVENTORY.md`) with a disposition per capability —
+under the scope-line ruling every listed capability ships as
+framework code (Phase 2), so dispositions are ALREADY_COVERED /
+ADOPT / BUILD_THIN, never recipe-only. One Standard Schema validator
+(Zod vs Valibot on four measurable criteria, recorded in
+DECISIONS.md) integrated with cross-runtime contract tests (client,
+server, Deno). The proven `apps/start-rsbuild` SSR + server-function
+pattern productised as the framework's server template, proven over
+HTTP under Node AND Deno. Thin builds: SEO/meta helper with
+client/SSR output parity, env-config validation, observability
+hooks with secret-redaction tests. The GitBook docs manifest is
+generated and the docs example-verification harness enters CI.
+Exit: all of the above merged; battery green on merged main
+(uncached CI). Linear: SPE-47614.
+
+### Phase 2: Full-Stack Capabilities
+
+Every remaining capability shipped as framework code: auth &
+sessions, database access/ORM & migrations, file upload/storage,
+transactional email, background jobs/queues, caching, i18n runtime,
+deployment targets. Stateful pieces are designed testable-in-CI —
+embedded/test adapters plus contract tests; no capability's only
+proof is a live external service. Capability recipes document the
+shipped code, and a reference example app composes the capabilities
+under CI compile verification. Linear: SPE-47615.
+
+### Phase 3: Default Page & Scene Package
+
+Measurement first: the cube-field bench
+(`.planning/research/CUBE-FIELD-BENCH.md`) picks the shipped cube
+count where the pooled backend decisively wins. `packages/scene`:
+central brand-motif 3D object + surrounding cube field stepped by
+`physics.integrate` through the named pool `showcase-field`,
+formations, clamped click impulses, telemetry HUD, pool-vs-fallback
+toggle. The redesigned default page composes it in `apps/example`
+and the create-katalyst template (fade-in sections on playbook
+timings, scroll-scrubbed formations, five-rung degradation ladder,
+exactly one h1). Exit: browser proof + scaffold proof green on
+main, then a HITL checkpoint card to Ove. Linear: SPE-47616.
+
+### Phase 4: Marketing Website & Vercel Deploy
+
+`apps/marketing`, built with Katalyst itself: Home, Features,
+Showcase (measured multithreading numbers with provenance), Docs
+entry points, Community/GitHub — reusing `@swcstudio/ui`, the
+@theme tokens, `packages/brand` and `packages/scene`. The site is
+a claims surface: a claims sweep traces every statement to a
+shipped capability or a measurement before deploy. Per HITL
+ruling 4 the site is deployed live to Vercel in this phase and
+the live URL verified (transferables-only pool path). Linear:
+SPE-47617.
+
+### Phase 5: GitBook Migration & Brand
+
+Brand kit: `packages/brand/derive.py` emits the GitHub social
+preview (1280×640), refreshed README banner and the GitBook
+logo/favicon set from the one committed source; README wired.
+Documentation migrates from Rspress (`apps/docs`) to GitBook:
+per-page parity checklist (from the Phase 1 manifest) at 100% on
+a second pass, every example compile-verified. Per HITL ruling 3
+GitBook is **self-hosted on the VPS** — this phase stands the
+service up (deployment, patching ownership, uptime); content
+stays as in-repo markdown and the exit ramp is recorded in
+DECISIONS.md. `apps/docs` + Rspress are deleted in the same
+change as the parity sign-off. Linear: SPE-47618.
+
+### Phase 6: SOTA Closeout
+
+A fresh SOTA audit over the whole v0.4 programme diff (findings
+register with severity + FIX / ACCEPT-WITH-REASON verdicts;
+remediation PRs through the same 5/5 gate), then records
+reconciliation — Linear/Notion states checked against git merge
+evidence — and the milestone marked complete. Linear: SPE-47619.
