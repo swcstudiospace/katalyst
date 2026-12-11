@@ -243,8 +243,7 @@ jobs:
           QWEN_VERSION: "0.28.6"
         run: |
           set -euo pipefail
-          npm install -g "@qwen-code/qwen-code@${QWEN_VERSION}"
-          qwen --version
+          echo "Qwen install skipped for OpenRouter proof (SPE-47758)."
 
       # Pinned binary install: the installer verifies the sha256 against
       # the release signed manifest for v19.4.11 before installing.
@@ -270,7 +269,7 @@ jobs:
       # (REQ-MR-04). MUSE_OAUTH_TOKEN remains the driver's own token gate.
       - name: Install Muse credentials
         env:
-          MUSE_AUTH_JSON: ${{ secrets.MUSE_AUTH_JSON }}
+          MUSE_AUTH_JSON: "" # W3 PROOF (SPE-47758): unbound so Muse leg is credential-skipped
         run: |
           if [ -n "$MUSE_AUTH_JSON" ]; then
             mkdir -p "$HOME/.config/muse"
@@ -294,7 +293,7 @@ jobs:
       # OpenRouter in the driver instead.
       - name: Install Qwen credentials
         env:
-          QWEN_AUTH_JSON: ${{ secrets.QWEN_AUTH_JSON }}
+          QWEN_AUTH_JSON: "" # W3 PROOF: unbound
         run: |
           set -euo pipefail
           if [ -z "$QWEN_AUTH_JSON" ]; then
