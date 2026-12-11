@@ -70,10 +70,10 @@ Deno  valibot invalid: FAIL paths=["name","email","age"]
 Representative schema (object with the three checks above), Rspack
 production bundle of the schema module alone:
 
-| Candidate | Minified | Gzip |
-| --- | ---: | ---: |
-| Zod 4.6.7 | 81,779 B | 23,471 B |
-| Valibot 1.6.0 | 3,984 B | 1,560 B |
+| Candidate     | Minified |     Gzip |
+| ------------- | -------: | -------: |
+| Zod 4.6.7     | 81,779 B | 23,471 B |
+| Valibot 1.6.0 |  3,984 B |  1,560 B |
 
 Valibot is ~20× smaller minified (~15× gzip) for the same schema —
 the pipe/tree-shaken design only ships the checks used, while Zod's

@@ -145,6 +145,15 @@ importers:
 
   apps/start-rsbuild:
     dependencies:
+      '@swcstudio/observability':
+        specifier: workspace:*
+        version: link:../../packages/observability
+      '@swcstudio/seo':
+        specifier: workspace:*
+        version: link:../../packages/seo
+      '@swcstudio/validation':
+        specifier: workspace:*
+        version: link:../../packages/validation
       '@tanstack/react-router':
         specifier: 1.171.0
         version: 1.171.0(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
