@@ -1,0 +1,362 @@
+import { type CronSchedule, nextCronTime, parseCron } from './cron'
+import { JobError } from './errors'
+
+export { type CronSchedule, nextCronTime, parseCron } from './cron'
+export { JobError } from './errors'
+
+/**
+ * Background jobs (SPE-47629). The embedded adapter is an
+ * in-process queue: register named handlers, enqueue data with an
+ * optional delay, and the queue runs jobs serially in due order —
+ * retrying failures with exponential backoff and dead-lettering
+ * jobs that exhaust their attempts. Processing is driven two ways
+ * over the same pump: `drain()` (deterministic, what tests and
+ * shutdown use) and `start()` (a timer that pumps on an interval).
+ *
+ * Time comes from an injectable clock, so delay/backoff/cron
+ * behaviour is testable without real waiting. External queue
+ * adapters (a broker, a hosted queue) implement the same
+ * `JobQueue` surface; ordering promises here are the embedded
+ * adapter's: FIFO among jobs due at the same time, serial
+ * execution.
+ */
+
+export interface Clock {
+  now(): number
+}
+
+export const systemClock: Clock = { now: () => Date.now() }
+
+export interface JobContext {
+  id: string
+  name: string
+  /** 1-based attempt number for this execution. */
+  attempt: number
+  /** When this execution became due (ms since epoch, queue clock). */
+  scheduledFor: number
+}
+
+export type JobHandler<TData = unknown> = (data: TData, context: JobContext) => Promise<void> | void
+
+export interface EnqueueOptions {
+  /** Run no earlier than this many ms after enqueue. Default 0. */
+  delayMs?: number
+  /** Total attempts before dead-lettering. Default 3. */
+  maxAttempts?: number
+  /** Base backoff: attempt n waits backoffMs * 2^(n-1). Default 1000. */
+  backoffMs?: number
+}
+
+export interface DeadLetter {
+  id: string
+  name: string
+  data: unknown
+  attempts: number
+  error: { name: string; message: string }
+  enqueuedAt: number
+  failedAt: number
+}
+
+export interface QueueStats {
+  /** Jobs whose time has not come yet (delayed, backing off, or future cron enqueues). */
+  waiting: number
+  /** Jobs due right now, not yet picked up. */
+  due: number
+  active: number
+  completed: number
+  deadLettered: number
+}
+
+export interface JobQueueOptions {
+  clock?: Clock
+  /** Timer-mode pump interval. Default 250ms. */
+  pollMs?: number
+  onDeadLetter?: (letter: DeadLetter) => void
+}
+
+export interface JobQueue {
+  register<TData>(name: string, handler: JobHandler<TData>): void
+  enqueue<TData>(name: string, data: TData, options?: EnqueueOptions): Promise<string>
+  /** Register a cron schedule that enqueues `name` with `data` at each matching minute. */
+  schedule<TData>(
+    name: string,
+    expression: string | CronSchedule,
+    data: TData,
+    options?: EnqueueOptions,
+  ): void
+  /** Process every job that is due (per the queue clock), including retries whose backoff has elapsed and jobs enqueued by handlers, until none remain due. */
+  drain(): Promise<void>
+  /** Timer mode: pump on the poll interval with the queue clock. */
+  start(): void
+  /**
+   * Graceful shutdown: stop timers, reject new enqueues, wait for
+   * the active job, and drain remaining due jobs — bounded by
+   * `timeoutMs` of real time (default 5000); jobs still waiting
+   * for a future time are left, visible in `stats()`.
+   */
+  close(options?: { timeoutMs?: number }): Promise<void>
+  deadLetters(): Array<DeadLetter>
+  stats(): QueueStats
+}
+
+interface Entry {
+  id: string
+  name: string
+  data: unknown
+  attempts: number
+  maxAttempts: number
+  backoffMs: number
+  runAt: number
+  seq: number
+  enqueuedAt: number
+}
+
+interface ScheduleEntry {
+  name: string
+  schedule: CronSchedule
+  data: unknown
+  options: EnqueueOptions | undefined
+  nextAt: number
+}
+
+const DRAIN_EXECUTION_LIMIT = 10_000
+
+class InProcessJobQueue implements JobQueue {
+  readonly #handlers = new Map<string, JobHandler>()
+  readonly #entries: Array<Entry> = []
+  readonly #schedules: Array<ScheduleEntry> = []
+  readonly #dead: Array<DeadLetter> = []
+  readonly #clock: Clock
+  readonly #pollMs: number
+  readonly #onDeadLetter: ((letter: DeadLetter) => void) | undefined
+  #seq = 0
+  #counter = 0
+  #active = 0
+  #completed = 0
+  #timer: ReturnType<typeof setInterval> | undefined
+  #pumping: Promise<void> | undefined
+  #closed = false
+
+  constructor(options: JobQueueOptions) {
+    this.#clock = options.clock ?? systemClock
+    this.#pollMs = options.pollMs ?? 250
+    this.#onDeadLetter = options.onDeadLetter
+  }
+
+  register<TData>(name: string, handler: JobHandler<TData>): void {
+    if (this.#handlers.has(name)) {
+      throw new JobError('duplicate_handler', `A handler is already registered for "${name}"`)
+    }
+    this.#handlers.set(name, handler as JobHandler)
+  }
+
+  enqueue<TData>(name: string, data: TData, options?: EnqueueOptions): Promise<string> {
+    if (this.#closed) {
+      return Promise.reject(new JobError('queue_closed', 'The queue is closed'))
+    }
+    if (!this.#handlers.has(name)) {
+      return Promise.reject(new JobError('unknown_job', `No handler registered for job "${name}"`))
+    }
+    const now = this.#clock.now()
+    this.#counter += 1
+    this.#seq += 1
+    const entry: Entry = {
+      id: `job-${this.#counter}`,
+      name,
+      data,
+      attempts: 0,
+      maxAttempts: options?.maxAttempts ?? 3,
+      backoffMs: options?.backoffMs ?? 1000,
+      runAt: now + (options?.delayMs ?? 0),
+      seq: this.#seq,
+      enqueuedAt: now,
+    }
+    this.#entries.push(entry)
+    return Promise.resolve(entry.id)
+  }
+
+  schedule<TData>(
+    name: string,
+    expression: string | CronSchedule,
+    data: TData,
+    options?: EnqueueOptions,
+  ): void {
+    if (!this.#handlers.has(name)) {
+      throw new JobError('unknown_job', `No handler registered for job "${name}"`)
+    }
+    const parsed = typeof expression === 'string' ? parseCron(expression) : expression
+    this.#schedules.push({
+      name,
+      schedule: parsed,
+      data,
+      options,
+      nextAt: nextCronTime(parsed, new Date(this.#clock.now())).getTime(),
+    })
+  }
+
+  async drain(): Promise<void> {
+    if (this.#pumping) {
+      return this.#pumping
+    }
+    const pump = this.#pump()
+    this.#pumping = pump
+    try {
+      await pump
+    } finally {
+      if (this.#pumping === pump) {
+        this.#pumping = undefined
+      }
+    }
+  }
+
+  start(): void {
+    if (this.#timer !== undefined || this.#closed) {
+      return
+    }
+    this.#timer = setInterval(() => {
+      void this.drain().catch(() => {
+        // The pump records failures on the jobs themselves; a
+        // timer tick has nowhere useful to throw to.
+      })
+    }, this.#pollMs)
+    this.#timer.unref?.()
+  }
+
+  async close(options?: { timeoutMs?: number }): Promise<void> {
+    this.#closed = true
+    if (this.#timer !== undefined) {
+      clearInterval(this.#timer)
+      this.#timer = undefined
+    }
+    const timeoutMs = options?.timeoutMs ?? 5000
+    const deadline = Date.now() + timeoutMs
+    for (;;) {
+      await this.drain()
+      if (this.#active === 0 && !this.#entries.some((entry) => entry.runAt <= this.#clock.now())) {
+        return
+      }
+      if (Date.now() >= deadline) {
+        return
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+  }
+
+  deadLetters(): Array<DeadLetter> {
+    return [...this.#dead]
+  }
+
+  stats(): QueueStats {
+    const now = this.#clock.now()
+    let waiting = 0
+    let due = 0
+    for (const entry of this.#entries) {
+      if (entry.runAt <= now) {
+        due += 1
+      } else {
+        waiting += 1
+      }
+    }
+    return {
+      waiting,
+      due,
+      active: this.#active,
+      completed: this.#completed,
+      deadLettered: this.#dead.length,
+    }
+  }
+
+  /** Fire any cron schedules whose minute has arrived, enqueueing their jobs. */
+  #fireSchedules(): void {
+    if (this.#closed) {
+      return
+    }
+    const now = this.#clock.now()
+    for (const entry of this.#schedules) {
+      while (entry.nextAt <= now) {
+        const fireAt = entry.nextAt
+        entry.nextAt = nextCronTime(entry.schedule, new Date(fireAt)).getTime()
+        this.#counter += 1
+        this.#seq += 1
+        this.#entries.push({
+          id: `job-${this.#counter}`,
+          name: entry.name,
+          data: entry.data,
+          attempts: 0,
+          maxAttempts: entry.options?.maxAttempts ?? 3,
+          backoffMs: entry.options?.backoffMs ?? 1000,
+          runAt: fireAt,
+          seq: this.#seq,
+          enqueuedAt: fireAt,
+        })
+      }
+    }
+  }
+
+  async #pump(): Promise<void> {
+    let executions = 0
+    for (;;) {
+      this.#fireSchedules()
+      const now = this.#clock.now()
+      const due = this.#entries
+        .filter((entry) => entry.runAt <= now)
+        .sort((a, b) => a.runAt - b.runAt || a.seq - b.seq)
+      const entry = due[0]
+      if (!entry) {
+        return
+      }
+      executions += 1
+      if (executions > DRAIN_EXECUTION_LIMIT) {
+        throw new JobError(
+          'drain_limit_exceeded',
+          `drain() stopped after ${DRAIN_EXECUTION_LIMIT} executions — a handler is likely enqueueing itself unconditionally`,
+        )
+      }
+      this.#entries.splice(this.#entries.indexOf(entry), 1)
+      await this.#execute(entry)
+    }
+  }
+
+  async #execute(entry: Entry): Promise<void> {
+    const handler = this.#handlers.get(entry.name) as JobHandler
+    entry.attempts += 1
+    this.#active += 1
+    try {
+      await handler(entry.data, {
+        id: entry.id,
+        name: entry.name,
+        attempt: entry.attempts,
+        scheduledFor: entry.runAt,
+      })
+      this.#completed += 1
+    } catch (error) {
+      if (entry.attempts >= entry.maxAttempts) {
+        const letter: DeadLetter = {
+          id: entry.id,
+          name: entry.name,
+          data: entry.data,
+          attempts: entry.attempts,
+          error: {
+            name: error instanceof Error ? error.name : 'Error',
+            message: error instanceof Error ? error.message : String(error),
+          },
+          enqueuedAt: entry.enqueuedAt,
+          failedAt: this.#clock.now(),
+        }
+        this.#dead.push(letter)
+        this.#onDeadLetter?.(letter)
+      } else {
+        entry.runAt = this.#clock.now() + entry.backoffMs * 2 ** (entry.attempts - 1)
+        this.#seq += 1
+        entry.seq = this.#seq
+        this.#entries.push(entry)
+      }
+    } finally {
+      this.#active -= 1
+    }
+  }
+}
+
+export function createJobQueue(options: JobQueueOptions = {}): JobQueue {
+  return new InProcessJobQueue(options)
+}
