@@ -5,9 +5,9 @@ import { describe, expect, it } from '@rstest/core'
 import {
   createSqliteDatabase,
   type Database,
-  migrate,
   MigrationChecksumError,
   MigrationError,
+  migrate,
 } from '../src/index'
 import { describeDatabaseContract } from './contract'
 import { fixtureMigrations } from './fixtures'
@@ -41,10 +41,12 @@ describe('migration failure shapes', () => {
 
   it('refuses duplicate ids and applied-but-missing migrations', () => {
     const db = createSqliteDatabase(':memory:')
-    const [first] = fixtureMigrations as [ (typeof fixtureMigrations)[0], ...unknown[] ]
+    const [first] = fixtureMigrations as [(typeof fixtureMigrations)[0], ...unknown[]]
     expect(() => migrate(db, [first, first])).toThrow(MigrationError)
     migrate(db, fixtureMigrations)
-    expect(() => migrate(db, fixtureMigrations.slice(0, 2))).toThrow(/missing from the provided list/)
+    expect(() => migrate(db, fixtureMigrations.slice(0, 2))).toThrow(
+      /missing from the provided list/,
+    )
     db.close()
   })
 

@@ -124,7 +124,11 @@ export interface TableDef<
 }
 
 export type ColumnValue<C> =
-  C extends ColumnBuilder<infer T, infer Nullable, boolean> ? (Nullable extends false ? T : T | null) : never
+  C extends ColumnBuilder<infer T, infer Nullable, boolean>
+    ? Nullable extends false
+      ? T
+      : T | null
+    : never
 
 export type RowOf<T extends TableDef> = { [K in keyof T['columns']]: ColumnValue<T['columns'][K]> }
 

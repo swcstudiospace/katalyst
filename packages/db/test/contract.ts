@@ -1,13 +1,5 @@
 import { describe, expect, it } from '@rstest/core'
-import {
-  createDb,
-  type Database,
-  eq,
-  gt,
-  migrate,
-  migrationStatus,
-  rollback,
-} from '../src/index'
+import { createDb, type Database, eq, gt, migrate, migrationStatus, rollback } from '../src/index'
 import { fixtureMigrations, notes, users } from './fixtures'
 
 /**
@@ -78,13 +70,19 @@ export function describeDatabaseContract(name: string, makeDb: () => Database): 
         'Grace',
       )
       expect(typed.select(users).where(gt(users.c.age, 40)).all()).toHaveLength(1)
-      expect(typed.select(users).orderBy(users.c.name, 'asc').all().map((row) => row.name)).toEqual([
-        'Ada',
-        'Alan',
-        'Grace',
-      ])
+      expect(
+        typed
+          .select(users)
+          .orderBy(users.c.name, 'asc')
+          .all()
+          .map((row) => row.name),
+      ).toEqual(['Ada', 'Alan', 'Grace'])
 
-      const updated = typed.update(users).set({ age: 37 }).where(eq(users.c.email, 'ada@example.com')).run()
+      const updated = typed
+        .update(users)
+        .set({ age: 37 })
+        .where(eq(users.c.email, 'ada@example.com'))
+        .run()
       expect(updated.changes).toBe(1)
       expect(typed.select(users).where(eq(users.c.email, 'ada@example.com')).get()?.age).toBe(37)
 

@@ -43,16 +43,16 @@ export interface Database {
   close(): void
 }
 
-export { createSqliteDatabase } from './sqlite'
 export {
-  type ColumnBuilder,
-  column,
-  type ColumnType,
-  defineTable,
-  type InsertOf,
-  type RowOf,
-  type TableDef,
-} from './schema'
+  type Migration,
+  MigrationChecksumError,
+  MigrationError,
+  type MigrationStatus,
+  migrate,
+  migrationChecksum,
+  migrationStatus,
+  rollback,
+} from './migrate'
 export {
   and,
   type Condition,
@@ -70,12 +70,12 @@ export {
   type TypedDb,
 } from './query'
 export {
-  type Migration,
-  migrate,
-  MigrationChecksumError,
-  MigrationError,
-  migrationChecksum,
-  type MigrationStatus,
-  migrationStatus,
-  rollback,
-} from './migrate'
+  type ColumnBuilder,
+  type ColumnType,
+  column,
+  defineTable,
+  type InsertOf,
+  type RowOf,
+  type TableDef,
+} from './schema'
+export { createSqliteDatabase } from './sqlite'
