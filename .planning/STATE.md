@@ -616,10 +616,16 @@ Linear/Notion mirrors remain host gates — runbook:
   `cache`, `i18n`, `deploy` plus the `apps/reference` composition
   — each with its adapter + contract-test proof. Phase summary:
   `.planning/phases/v0.4-02-capabilities/SUMMARY.md`. **Phase 3
-  (SPE-47616) IN PROGRESS** on branch `v0.4/phase-3-scene`:
-  cube-field bench (SPE-47634), the `@swcstudio/scene` package
-  (SPE-47635), and the rebuilt default page + template
-  (SPE-47636).
+  (SPE-47616) BUILT — PR #31 open** (CI + review gate pending at
+  this writing): the cube-field bench shipped 16,000 cubes × 4
+  steps through the named pool `showcase-field`
+  (`.planning/research/CUBE-FIELD-BENCH.md`), `@swcstudio/scene`
+  carries the rig + pooled cube field + formation choreography +
+  telemetry HUD, and the default page + create-katalyst template
+  were rebuilt on it with the extended browser proof green
+  (pooled backend engaged, toggle measurable, zero console
+  errors). Phase summary:
+  `.planning/phases/v0.4-03-scene/SUMMARY.md`.
 - Ship rule (v0.4): Muse Code Review 5/5 + all-green CI on
   every PR; Greptile skipped; phase exits verified on merged main
   with uncached CI.
