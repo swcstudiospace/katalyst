@@ -616,8 +616,12 @@ Linear/Notion mirrors remain host gates — runbook:
   `cache`, `i18n`, `deploy` plus the `apps/reference` composition
   — each with its adapter + contract-test proof. Phase summary:
   `.planning/phases/v0.4-02-capabilities/SUMMARY.md`. **Phase 3
-  (SPE-47616) BUILT — PR #31 open** (CI + review gate pending at
-  this writing): the cube-field bench shipped 16,000 cubes × 4
+  (SPE-47616) BUILT — PR #31 open, CI green, review gate FAILED
+  TO RUN on all legs; NOT merged** (Muse leg 429 quota until
+  2026-12-14; both fallback legs E2BIG because this repo's
+  REVIEWER_REF pin predates the upstream fix — see the phase
+  summary's Gate section): the cube-field bench shipped 16,000
+  cubes × 4
   steps through the named pool `showcase-field`
   (`.planning/research/CUBE-FIELD-BENCH.md`), `@swcstudio/scene`
   carries the rig + pooled cube field + formation choreography +

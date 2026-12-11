@@ -1,8 +1,9 @@
 # v0.4 Phase 3 — Default Page & Scene Package (SPE-47616)
 
-Status: **BUILT — PR #31 open, CI + review gate pending** (2026-12-11).
-Branch `v0.4/phase-3-scene`. This summary will be corrected in place
-when the gate resolves; Linear moves to Done only on merge.
+Status: **BUILT — PR #31 open, CI green, review gate FAILED TO RUN
+on every leg; NOT merged** (2026-12-11). Branch
+`v0.4/phase-3-scene`. Linear stays In Progress; see the Gate
+section for the leg-by-leg evidence.
 
 ## What shipped
 
@@ -74,8 +75,27 @@ when the gate resolves; Linear moves to Done only on merge.
 ## Gate
 
 - PR: https://github.com/swcstudiospace/katalyst/pull/31
-- CI: pending at summary time.
-- Review: pending at summary time. The E2BIG fallback fix has
-  landed upstream; the Muse leg remains quota-exhausted until
-  2026-12-14. Whichever leg produces a genuine score is followed
-  to 5/5; if no leg runs, the phase stops unmerged and reports.
+- CI: **all green** on head `3b57c73` (run 48755047286: build 22,
+  build 24, docs-examples, scaffold-proof, no-js-guard,
+  motion-engine-guard — all success).
+- Review: **no leg ran — no score exists.** Run 48755047311
+  (2026-12-11T09:33Z), verbatim from the workflow log:
+  `muse-ci: round 1: no score (failed)` — "all hierarchy review
+  legs failed: muse: …error 429 …: Subscription quota exhausted.
+  Your usage window resets at 2026-12-14T00:00:00Z.
+  (rate_limit_error); qwen: qwen review failed: exit 127 E2BIG:
+  argument list too long, posix_spawn 'qwen'; openrouter: omp
+  openrouter review failed: exit 127 E2BIG: argument list too
+  long, posix_spawn 'omp'".
+- Root cause for the fallback legs on THIS repo: the workflow
+  pins `REVIEWER_REF bb56c78633a01644139acb6a8936b4e8aa3afff9`,
+  which predates the upstream E2BIG fix (ultrathink PR #504 +
+  .github PR #41, merged 2026-12-11, driver `782a0c79`). Repos
+  whose pins were re-synced got genuine fallback-leg scores the
+  same day; this repo's re-sync had not landed. The fix is a pin
+  bump in `.github/workflows/muse-review.yml` (or the pending
+  re-sync), not a change to this phase's code.
+- Per the phase brief, the PR is **not merged** and no owner
+  exception is assumed. Next step is the owner's call: re-sync
+  the reviewer pin and re-run the gate, wait for the Muse leg's
+  2026-12-14 quota reset, or grant a documented exception.
