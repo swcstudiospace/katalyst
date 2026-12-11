@@ -3,66 +3,30 @@
     "forceConsistentCasingInFileNames": true,
     "isolatedModules": true,
     "jsx": "react-jsx",
-    "lib": [
-      "ES2022",
-      "DOM",
-      "DOM.Iterable"
-    ],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "noEmit": true,
     "paths": {
-      "@swcstudio/auth": [
-        "../../packages/auth/dist/index.d.ts"
-      ],
-      "@swcstudio/cache": [
-        "../../packages/cache/dist/index.d.ts"
-      ],
-      "@swcstudio/db": [
-        "../../packages/db/dist/index.d.ts"
-      ],
-      "@swcstudio/deploy": [
-        "../../packages/deploy/dist/index.d.ts"
-      ],
-      "@swcstudio/email": [
-        "../../packages/email/dist/index.d.ts"
-      ],
-      "@swcstudio/i18n": [
-        "../../packages/i18n/dist/index.d.ts"
-      ],
-      "@swcstudio/jobs": [
-        "../../packages/jobs/dist/index.d.ts"
-      ],
-      "@swcstudio/multithreading": [
-        "../../packages/multithreading/dist/index.d.ts"
-      ],
-      "@swcstudio/react": [
-        "../../packages/react/dist/index.d.ts"
-      ],
-      "@swcstudio/react/multithreading": [
-        "../../packages/react/dist/multithreading.d.ts"
-      ],
-      "@swcstudio/storage": [
-        "../../packages/storage/dist/index.d.ts"
-      ],
-      "@swcstudio/validation": [
-        "../../packages/validation/dist/index.d.ts"
-      ],
-      "react": [
-        "../../apps/example/node_modules/@types/react/index.d.ts"
-      ],
-      "react-dom": [
-        "../../apps/example/node_modules/@types/react-dom/index.d.ts"
-      ],
-      "react/jsx-runtime": [
-        "../../apps/example/node_modules/@types/react/jsx-runtime.d.ts"
-      ]
+      "@swcstudio/auth": ["../../packages/auth/dist/index.d.ts"],
+      "@swcstudio/cache": ["../../packages/cache/dist/index.d.ts"],
+      "@swcstudio/db": ["../../packages/db/dist/index.d.ts"],
+      "@swcstudio/deploy": ["../../packages/deploy/dist/index.d.ts"],
+      "@swcstudio/email": ["../../packages/email/dist/index.d.ts"],
+      "@swcstudio/i18n": ["../../packages/i18n/dist/index.d.ts"],
+      "@swcstudio/jobs": ["../../packages/jobs/dist/index.d.ts"],
+      "@swcstudio/multithreading": ["../../packages/multithreading/dist/index.d.ts"],
+      "@swcstudio/react": ["../../packages/react/dist/index.d.ts"],
+      "@swcstudio/react/multithreading": ["../../packages/react/dist/multithreading.d.ts"],
+      "@swcstudio/storage": ["../../packages/storage/dist/index.d.ts"],
+      "@swcstudio/validation": ["../../packages/validation/dist/index.d.ts"],
+      "react": ["../../apps/example/node_modules/@types/react/index.d.ts"],
+      "react-dom": ["../../apps/example/node_modules/@types/react-dom/index.d.ts"],
+      "react/jsx-runtime": ["../../apps/example/node_modules/@types/react/jsx-runtime.d.ts"]
     },
     "skipLibCheck": true,
     "strict": true,
     "target": "ES2022"
   },
-  "include": [
-    "extracted"
-  ]
+  "include": ["extracted"]
 }
