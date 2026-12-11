@@ -17,6 +17,14 @@ export type ColumnType = 'integer' | 'text' | 'real' | 'blob'
 
 export class ColumnBuilder<T, Nullable extends boolean = true, HasDefault extends boolean = false> {
   readonly sqlType: ColumnType
+  /**
+   * Phantom flag carrier — never assigned. Without it, `Nullable`
+   * and `HasDefault` appear only in method return types, are
+   * structurally invisible, and `IsRequiredColumn` cannot
+   * discriminate (every column looked required on insert — caught
+   * by the reference app's typecheck, SPE-47633).
+   */
+  readonly __flags?: { nullable: Nullable; hasDefault: HasDefault }
   #nullable = true
   #primaryKey = false
   #autoIncrement = false
