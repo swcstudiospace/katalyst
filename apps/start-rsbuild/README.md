@@ -44,6 +44,13 @@ inside EMP; this app is the server path.
   them unset the auth routes answer 503. Proof over HTTP under
   Node and Deno:
   [`.planning/research/AUTH-TEMPLATE-PROOF.md`](../../.planning/research/AUTH-TEMPLATE-PROOF.md).
+- **Uploads / storage** — `@swcstudio/storage` wired in
+  `src/storage.ts` (disk adapter, `UPLOAD_DIR`): `POST /api/upload`
+  takes a multipart `file` field under a 1 MiB limit and a
+  content-type allowlist (413 / 415 on violation), stores under a
+  sanitised filename key; `GET /api/upload?key=` downloads with
+  the stored content type. Proof over HTTP:
+  [`.planning/research/STORAGE-TEMPLATE-PROOF.md`](../../.planning/research/STORAGE-TEMPLATE-PROOF.md).
 - **Middleware composition** — `src/middleware.ts` defines a
   request middleware (request id, response-time header, one
   structured log line per request via `@swcstudio/observability`);

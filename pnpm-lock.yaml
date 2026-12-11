@@ -154,6 +154,9 @@ importers:
       '@swcstudio/seo':
         specifier: workspace:*
         version: link:../../packages/seo
+      '@swcstudio/storage':
+        specifier: workspace:*
+        version: link:../../packages/storage
       '@swcstudio/validation':
         specifier: workspace:*
         version: link:../../packages/validation
@@ -384,6 +387,24 @@ importers:
       jsdom:
         specifier: 31.0.1
         version: 31.0.1
+      typescript:
+        specifier: ^5.3.0
+        version: 5.9.3
+
+  packages/storage:
+    devDependencies:
+      '@biomejs/biome':
+        specifier: 2.6.10
+        version: 2.6.10
+      '@rslib/core':
+        specifier: 1.1.1
+        version: 1.1.1(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(typescript@5.9.3)
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(jsdom@31.0.1)
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
       typescript:
         specifier: ^5.3.0
         version: 5.9.3
