@@ -103,6 +103,35 @@ fallback 2.70–3.95 ms, wasm-kernel 1.06–1.68 ms, ratio 2.3–2.5×.
   as render cost is. The pooled claim is the integration step —
   the compute the kernel exists for.
 
+## Addendum — the shipped scene record (SPE-47635)
+
+The scene package ships a parameter record that differs from the
+bench record in two values: **gravity 0** (a formation cannot hold
+against a 9.8 pull with any stable steering gain — the field
+floats) and **attractor 2.0** (texture, not structure; steering
+keeps the formations). Per-body kernel cost does not depend on
+these values — the arithmetic is identical — and the bench now
+carries a shipped-record series corroborating exactly that
+(2026-12-11, same instrument, same host):
+
+| cubes  | fallback | native-4 | wasm-kernel | fallback/wasm |
+| -----: | -------: | -------: | ----------: | ------------: |
+|  4,000 |    0.790 |    0.697 |       0.276 |          2.9× |
+| 16,000 |    3.31  |    1.24  |       1.11  |          3.0× |
+| 32,000 |    5.70  |    1.68  |       2.01  |          2.8× |
+
+At the shipped count the shipped record reads fallback 3.31 ms vs
+wasm-kernel 1.11 ms — inside the bench record's cross-run range
+above. The count decision is unchanged.
+
+One correction in the same pass: the bench's shell generator (and
+the scene's orbit formation) now use the exact Marsaglia mapping —
+(2x√(1−s), 2y√(1−s), 1−2s) lies exactly on the unit sphere — where
+the first version drew the third component independently and
+produced a fuzzy ball of radius up to ≈1.41r. Per-body cost is
+distribution-independent, so no figure above moves; the benched
+state now is the state the scene steps, as this document claims.
+
 ## What the HUD must report
 
 The scene package's telemetry HUD reports the measured per-beat

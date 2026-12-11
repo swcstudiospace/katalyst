@@ -49,7 +49,9 @@ function makeCubeField(cubes: number): Float64Array {
   }
   const out = new Float64Array(cubes * 6)
   for (let i = 0; i < cubes; i++) {
-    // Uniform point on a sphere (Marsaglia), radius 6..9.
+    // Uniform point on a sphere (Marsaglia), radius 6..9: for
+    // (x, y) uniform in the unit disk, s = x² + y², the point
+    // (2x√(1−s), 2y√(1−s), 1−2s) lies exactly on the unit sphere.
     let x = 0
     let y = 0
     let s = 0
@@ -58,11 +60,10 @@ function makeCubeField(cubes: number): Float64Array {
       y = next() * 2 - 1
       s = x * x + y * y
     } while (s >= 1)
-    const z = next() * 2 - 1
     const r = 6 + next() * 3
     const px = 2 * x * Math.sqrt(1 - s) * r
     const py = 2 * y * Math.sqrt(1 - s) * r
-    const pz = z * r
+    const pz = (1 - 2 * s) * r
     // Tangential velocity around the Y axis, magnitude ~1.5.
     const v = 1.5 / Math.max(1, Math.hypot(px, pz))
     out[i * 6] = px
@@ -136,6 +137,31 @@ for (const n of [4_000, 16_000, 64_000]) {
   let wasm = 0
   for (const [name, run] of backends) {
     const ms = await medianMs(() => run(state, PARAMS_1STEP))
+    if (name === 'fallback') fb = ms
+    if (name === 'wasm-kernel') wasm = ms
+    cells.push(fmt(ms))
+  }
+  console.log(`| ${n.toLocaleString('en-US')} | ${cells.join(' | ')} | ${(fb / wasm).toFixed(1)}× |`)
+}
+
+console.log('')
+console.log('## shipped scene record — steps=4 (per-call ms, median)')
+console.log(
+  'The scene ships gravity 0 / attractor 2.0 (a formation cannot hold against',
+)
+console.log(
+  'a 9.8 pull); per-body kernel cost is value-independent, corroborated here.',
+)
+console.log('| cubes | fallback | native-4 | wasm-kernel | fallback/wasm |')
+console.log('| --- | --- | --- | --- | --- |')
+const PARAMS_SHIPPED: number[] = [1 / 60, 4, 0, 0.05, 2, 0, 0, 0, -10, 10, 0.7]
+for (const n of [4_000, 16_000, 32_000]) {
+  const state = makeCubeField(n)
+  const cells: string[] = []
+  let fb = 0
+  let wasm = 0
+  for (const [name, run] of backends) {
+    const ms = await medianMs(() => run(state, PARAMS_SHIPPED))
     if (name === 'fallback') fb = ms
     if (name === 'wasm-kernel') wasm = ms
     cells.push(fmt(ms))
