@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "@swcstudio/auth": "workspace:*",
     "@swcstudio/observability": "workspace:*",
     "@swcstudio/seo": "workspace:*",
     "@swcstudio/validation": "workspace:*",

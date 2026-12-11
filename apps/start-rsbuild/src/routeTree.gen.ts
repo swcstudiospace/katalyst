@@ -12,6 +12,8 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as PersonRouteImport } from './routes/person'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
+import { Route as ApiMeRouteImport } from './routes/api/me'
+import { Route as ApiSignInRouteImport } from './routes/api/sign-in'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -28,35 +30,53 @@ const ApiHealthRoute = ApiHealthRouteImport.update({
   path: '/api/health',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiMeRoute = ApiMeRouteImport.update({
+  id: '/api/me',
+  path: '/api/me',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSignInRoute = ApiSignInRouteImport.update({
+  id: '/api/sign-in',
+  path: '/api/sign-in',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/person': typeof PersonRoute
   '/api/health': typeof ApiHealthRoute
+  '/api/me': typeof ApiMeRoute
+  '/api/sign-in': typeof ApiSignInRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/person': typeof PersonRoute
   '/api/health': typeof ApiHealthRoute
+  '/api/me': typeof ApiMeRoute
+  '/api/sign-in': typeof ApiSignInRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/person': typeof PersonRoute
   '/api/health': typeof ApiHealthRoute
+  '/api/me': typeof ApiMeRoute
+  '/api/sign-in': typeof ApiSignInRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/person' | '/api/health'
+  fullPaths: '/' | '/person' | '/api/health' | '/api/me' | '/api/sign-in'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/person' | '/api/health'
-  id: '__root__' | '/' | '/person' | '/api/health'
+  to: '/' | '/person' | '/api/health' | '/api/me' | '/api/sign-in'
+  id: '__root__' | '/' | '/person' | '/api/health' | '/api/me' | '/api/sign-in'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   PersonRoute: typeof PersonRoute
   ApiHealthRoute: typeof ApiHealthRoute
+  ApiMeRoute: typeof ApiMeRoute
+  ApiSignInRoute: typeof ApiSignInRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -82,6 +102,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiHealthRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/me': {
+      id: '/api/me'
+      path: '/api/me'
+      fullPath: '/api/me'
+      preLoaderRoute: typeof ApiMeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/sign-in': {
+      id: '/api/sign-in'
+      path: '/api/sign-in'
+      fullPath: '/api/sign-in'
+      preLoaderRoute: typeof ApiSignInRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -89,6 +123,8 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   PersonRoute: PersonRoute,
   ApiHealthRoute: ApiHealthRoute,
+  ApiMeRoute: ApiMeRoute,
+  ApiSignInRoute: ApiSignInRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
