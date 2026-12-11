@@ -111,18 +111,12 @@ test('default page: pooled cube field, honest toggle, zero console errors', asyn
     const top = section.getBoundingClientRect().top + window.scrollY
     return { top, range: Math.max(1, section.offsetHeight - window.innerHeight) }
   })
-  await page.evaluate(
-    ({ top, range }) => window.scrollTo(0, top + range * 0.3),
-    stage,
-  )
+  await page.evaluate(({ top, range }) => window.scrollTo(0, top + range * 0.3), stage)
   await expect(page.getByTestId('scene-formation')).toContainText('ring', {
     timeout: RESULT_TIMEOUT,
   })
   await page.screenshot({ path: 'artifacts/scene-desktop-stage.png' })
-  await page.evaluate(
-    ({ top, range }) => window.scrollTo(0, top + range * 0.95),
-    stage,
-  )
+  await page.evaluate(({ top, range }) => window.scrollTo(0, top + range * 0.95), stage)
   await expect(page.getByTestId('scene-formation')).toContainText('scatter', {
     timeout: RESULT_TIMEOUT,
   })

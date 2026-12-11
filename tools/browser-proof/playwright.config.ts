@@ -35,7 +35,7 @@ export default defineConfig({
     // The default headless shell has no GL at all; the full Chromium
     // build (channel chromium, new headless mode) is what can take
     // the SwiftShader flags below.
-    channel: "chromium",
+    channel: 'chromium',
     launchOptions: {
       args: [
         '--use-gl=angle',

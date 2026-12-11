@@ -21,7 +21,7 @@ One instrument, in the repo, re-runnable:
   `pnpm build`): the product backends end-to-end — `FallbackPool`
   (main-thread TS), `NativePool` at 4 threads, and the WASM kernel
   layer called directly through the generated glue (the browser
-  worker backend's compute layer; the browser protocol *transfers*
+  worker backend's compute layer; the browser protocol _transfers_
   the state buffer rather than cloning it, so transport adds no
   per-beat copy of the field).
 
@@ -49,28 +49,28 @@ warmups), per the physics bench's methodology.
 
 ## Results — steps = 4, per-call milliseconds (run 2)
 
-| cubes  | fallback | native-4 | wasm-kernel | fallback/wasm |
+|  cubes | fallback | native-4 | wasm-kernel | fallback/wasm |
 | -----: | -------: | -------: | ----------: | ------------: |
 |    256 |    0.054 |    0.219 |       0.027 |          2.0× |
 |    512 |    0.081 |    0.309 |       0.046 |          1.8× |
 |  1,000 |    0.203 |    0.419 |       0.071 |          2.9× |
 |  2,000 |    0.392 |    0.526 |       0.142 |          2.8× |
 |  4,000 |    0.768 |    0.867 |       0.275 |          2.8× |
-|  8,000 |    1.43  |    0.924 |       0.532 |          2.7× |
-| 16,000 |    2.70  |    1.28  |       1.06  |          2.5× |
-| 32,000 |    5.96  |    2.45  |       2.16  |          2.8× |
-| 64,000 |   11.26  |    3.02  |       4.40  |          2.6× |
+|  8,000 |     1.43 |    0.924 |       0.532 |          2.7× |
+| 16,000 |     2.70 |     1.28 |        1.06 |          2.5× |
+| 32,000 |     5.96 |     2.45 |        2.16 |          2.8× |
+| 64,000 |    11.26 |     3.02 |        4.40 |          2.6× |
 
 Cross-run range at the shipped count (16,000, steps = 4):
 fallback 2.70–3.95 ms, wasm-kernel 1.06–1.68 ms, ratio 2.3–2.5×.
 
 ## Results — steps = 1, per-call milliseconds (run 2)
 
-| cubes  | fallback | native-4 | wasm-kernel | fallback/wasm |
+|  cubes | fallback | native-4 | wasm-kernel | fallback/wasm |
 | -----: | -------: | -------: | ----------: | ------------: |
 |  4,000 |    0.227 |    0.610 |       0.095 |          2.4× |
-| 16,000 |    0.767 |    1.01  |       0.432 |          1.8× |
-| 64,000 |    3.37  |    1.81  |       1.56  |          2.2× |
+| 16,000 |    0.767 |     1.01 |       0.432 |          1.8× |
+| 64,000 |     3.37 |     1.81 |        1.56 |          2.2× |
 
 ## The decision
 
@@ -114,11 +114,11 @@ these values — the arithmetic is identical — and the bench now
 carries a shipped-record series corroborating exactly that
 (2026-12-11, same instrument, same host):
 
-| cubes  | fallback | native-4 | wasm-kernel | fallback/wasm |
+|  cubes | fallback | native-4 | wasm-kernel | fallback/wasm |
 | -----: | -------: | -------: | ----------: | ------------: |
 |  4,000 |    0.790 |    0.697 |       0.276 |          2.9× |
-| 16,000 |    3.31  |    1.24  |       1.11  |          3.0× |
-| 32,000 |    5.70  |    1.68  |       2.01  |          2.8× |
+| 16,000 |     3.31 |     1.24 |        1.11 |          3.0× |
+| 32,000 |     5.70 |     1.68 |        2.01 |          2.8× |
 
 At the shipped count the shipped record reads fallback 3.31 ms vs
 wasm-kernel 1.11 ms — inside the bench record's cross-run range

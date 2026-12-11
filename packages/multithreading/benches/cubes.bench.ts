@@ -123,7 +123,9 @@ for (const n of SIZES) {
     if (name === 'wasm-kernel') wasm = ms
     cells.push(fmt(ms))
   }
-  console.log(`| ${n.toLocaleString('en-US')} | ${cells.join(' | ')} | ${(fb / wasm).toFixed(1)}× |`)
+  console.log(
+    `| ${n.toLocaleString('en-US')} | ${cells.join(' | ')} | ${(fb / wasm).toFixed(1)}× |`,
+  )
 }
 
 console.log('')
@@ -141,17 +143,15 @@ for (const n of [4_000, 16_000, 64_000]) {
     if (name === 'wasm-kernel') wasm = ms
     cells.push(fmt(ms))
   }
-  console.log(`| ${n.toLocaleString('en-US')} | ${cells.join(' | ')} | ${(fb / wasm).toFixed(1)}× |`)
+  console.log(
+    `| ${n.toLocaleString('en-US')} | ${cells.join(' | ')} | ${(fb / wasm).toFixed(1)}× |`,
+  )
 }
 
 console.log('')
 console.log('## shipped scene record — steps=4 (per-call ms, median)')
-console.log(
-  'The scene ships gravity 0 / attractor 2.0 (a formation cannot hold against',
-)
-console.log(
-  'a 9.8 pull); per-body kernel cost is value-independent, corroborated here.',
-)
+console.log('The scene ships gravity 0 / attractor 2.0 (a formation cannot hold against')
+console.log('a 9.8 pull); per-body kernel cost is value-independent, corroborated here.')
 console.log('| cubes | fallback | native-4 | wasm-kernel | fallback/wasm |')
 console.log('| --- | --- | --- | --- | --- |')
 const PARAMS_SHIPPED: number[] = [1 / 60, 4, 0, 0.05, 2, 0, 0, 0, -10, 10, 0.7]
@@ -166,7 +166,9 @@ for (const n of [4_000, 16_000, 32_000]) {
     if (name === 'wasm-kernel') wasm = ms
     cells.push(fmt(ms))
   }
-  console.log(`| ${n.toLocaleString('en-US')} | ${cells.join(' | ')} | ${(fb / wasm).toFixed(1)}× |`)
+  console.log(
+    `| ${n.toLocaleString('en-US')} | ${cells.join(' | ')} | ${(fb / wasm).toFixed(1)}× |`,
+  )
 }
 
 await fallback.close()
