@@ -91,6 +91,7 @@ import { PoolsProvider, useNamedPool } from '@swcstudio/react/multithreading'
 function Gallery() {
   const pool = useNamedPool('images') // throws PoolNotFoundError without a provider
   // ... run kernels on pool
+  return null
 }
 
 export function App() {
@@ -110,6 +111,16 @@ redefined, and never closed by the provider; only provider-defined pools are
 closed on unmount. Lifetime is refcounted across providers.
 
 ```tsx
+import { PoolsProvider } from '@swcstudio/react/multithreading'
+
+function Simulation() {
+  return null
+}
+
+function Preview() {
+  return null
+}
+
 // Two providers sharing one pool: refcounted, closed once both unmount.
 ;<PoolsProvider pools={[{ name: 'physics', options: { backend: 'native' } }]}>
   <Simulation />

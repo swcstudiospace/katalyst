@@ -30,6 +30,9 @@ jobs:
           targets: wasm32-unknown-unknown
       - run: cargo install wasm-bindgen-cli --version 0.2.125
       - run: pnpm install --frozen-lockfile
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.9.6
       - run: pnpm build
       - run: pnpm lint
       - run: pnpm typecheck
@@ -80,3 +83,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: scripts/check-no-framer-motion.sh
+
+  # SPE-47624: docs examples are typechecked against the built
+  # package types, and the GitBook migration manifest committed
+  # under docs/ must match what the harness regenerates.
+  docs-examples:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - run: cargo install wasm-bindgen-cli --version 0.2.125
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm docs:check
+      - name: Manifest must be committed fresh
+        run: git diff --exit-code -- docs/docs-manifest.json docs/DOCS-MANIFEST.md

@@ -96,6 +96,9 @@ await physicsIntegrate(pool, new Float64Array(6 * 1000), {
 Want the executing backend too? Use `runDetailed`:
 
 ```ts
+import { getPool } from '@swcstudio/multithreading'
+
+const pool = getPool('default')
 const outcome = await pool.runDetailed('sort.asc', new Float64Array([3, 1, 2]))
 console.log(outcome.result, outcome.backend) // sorted array + 'native' | 'worker' | 'fallback'
 ```

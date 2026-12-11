@@ -124,6 +124,7 @@ it via `physicsParamsArray`:
 ```ts
 import { getPool, physicsIntegrate } from '@swcstudio/multithreading'
 
+const state = new Float64Array(6 * 100_000) // interleaved particle state, stride 6
 const next = await physicsIntegrate(getPool('engine-field'), state, {
   dt: 1 / 60,
   steps: 4,

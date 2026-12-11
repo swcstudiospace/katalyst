@@ -67,6 +67,7 @@ import { definePool, getPool, hasPool, physicsIntegrate } from '@swcstudio/multi
 if (!hasPool('engine-field')) {
   definePool('engine-field', { backend: 'auto' })
 }
+const state = new Float64Array(6 * 100_000) // interleaved particle state, stride 6
 const next = await physicsIntegrate(getPool('engine-field'), state, {
   dt: 1 / 60,
   steps: 4,
