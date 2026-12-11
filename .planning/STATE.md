@@ -605,9 +605,14 @@ Linear/Notion mirrors remain host gates — runbook:
   `@swcstudio/observability`, env validation), and the docs
   manifest + example-verification harness in CI. Phase summary:
   `.planning/phases/v0.4-01-foundation/SUMMARY.md`. **Phase 2
-  (SPE-47615) IN PROGRESS** on branch `v0.4/phase-2-capabilities`:
-  the nine full-stack capabilities (SPE-47625–47633) as framework
-  code with adapter + contract-test proof.
+  (SPE-47615) BUILT — PR pending** on branch
+  `v0.4/phase-2-capabilities`: all nine capabilities
+  (SPE-47625–47633) shipped as framework code — `@swcstudio/auth`,
+  `db`, `storage`, `email`, `jobs`, `cache`, `i18n`, `deploy` plus
+  the `apps/reference` composition — each with its adapter +
+  contract-test proof. Phase summary:
+  `.planning/phases/v0.4-02-capabilities/SUMMARY.md`. The merge
+  record lands here once the PR gate resolves.
 - Ship rule (v0.4): Muse Code Review 5/5 + all-green CI on
   every PR; Greptile skipped; phase exits verified on merged main
   with uncached CI.
