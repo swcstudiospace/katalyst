@@ -591,8 +591,17 @@ Linear/Notion mirrors remain host gates — runbook:
 
 ## Current position (v0.4)
 
-- v0.4.0 materialised 2026-12-11 (this branch). **Phase 1
-  (SPE-47614) is next** — no v0.4 code has been executed yet.
+- v0.4.0 materialised 2026-12-11. **Phase 1 (SPE-47614)
+  COMPLETE** on branch `v0.4/phase-1-foundation` (PR pending at
+  this writing; phase exit is verified on merged main):
+  inventory (`docs/FULL-STACK-INVENTORY.md`), Valibot adopted
+  behind `@swcstudio/validation` with cross-runtime contract
+  tests, the Start/Rsbuild server template proven over HTTP under
+  Node + Deno, thin builds (`@swcstudio/seo`,
+  `@swcstudio/observability`, env validation), and the docs
+  manifest + example-verification harness in CI. Phase summary:
+  `.planning/phases/v0.4-01-foundation/SUMMARY.md`. **Phase 2
+  (SPE-47615) is next.**
 - Ship rule (v0.4): Muse Code Review 5/5 + all-green CI on
   every PR; Greptile skipped; phase exits verified on merged main
   with uncached CI.
