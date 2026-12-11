@@ -1,0 +1,43 @@
+# @swcstudio/jobs
+
+Background jobs for Katalyst (SPE-47629): an in-process queue
+with named handlers, delays, exponential-backoff retries,
+dead-lettering, graceful shutdown, and cron schedules — all
+driven by an injectable clock so timing behaviour is testable
+without real waiting.
+
+```ts
+import { createJobQueue } from '@swcstudio/jobs'
+
+const queue = createJobQueue()
+queue.register('send-welcome', async (data: { userId: string }) => {
+  /* ... */
+})
+await queue.enqueue('send-welcome', { userId: 'u1' }, { delayMs: 60_000, maxAttempts: 3 })
+queue.schedule('send-welcome', '0 9 * * 1', { userId: 'weekly' })
+queue.start()
+// on shutdown:
+await queue.close()
+```
+
+## Semantics (the embedded adapter's promises)
+
+- **Serial, due-order execution** — one job at a time, earliest
+  due first, FIFO among equals. `drain()` pumps until nothing is
+  due (including retries whose backoff elapsed and jobs enqueued
+  by handlers); `start()` pumps on a poll interval.
+- **Retries** — attempt _n_ (1-based) waits `backoffMs · 2^(n−1)`;
+  after `maxAttempts` (default 3) the job lands in
+  `deadLetters()` with its error name/message recorded, and the
+  `onDeadLetter` hook fires.
+- **Graceful close** — stops timers and schedules, rejects new
+  enqueues (`queue_closed`), waits for the in-flight job and
+  drains due jobs, bounded by a real-time timeout (default 5s).
+  Not-yet-due jobs are left and visible in `stats()`.
+- **Cron** — five fields, `*`, ranges, steps, lists; 0 and 7 are
+  Sunday; the classic dom/dow OR rule; local-timezone matching.
+  `parseCron` / `nextCronTime` are exported for direct use.
+
+External queue adapters (broker/hosted) implement the same
+`JobQueue` surface and run the shared contract in
+`test/contract.ts`.

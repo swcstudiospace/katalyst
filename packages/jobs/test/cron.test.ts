@@ -1,0 +1,63 @@
+import { describe, expect, it } from '@rstest/core'
+import { JobError, nextCronTime, parseCron } from '../src/index'
+
+describe('parseCron', () => {
+  it('rejects malformed expressions', () => {
+    expect(() => parseCron('* * * *')).toThrow(JobError)
+    expect(() => parseCron('* * * * * *')).toThrow(JobError)
+    expect(() => parseCron('61 * * * *')).toThrow(JobError)
+    expect(() => parseCron('* * * * 8')).toThrow(JobError)
+    expect(() => parseCron('*/0 * * * *')).toThrow(JobError)
+    expect(() => parseCron('x * * * *')).toThrow(JobError)
+  })
+
+  it('matches steps, ranges and lists', () => {
+    const schedule = parseCron('*/15 9-17 * * 1,3,5')
+    // Monday 2026-01-05 10:15 — inside the window.
+    expect(schedule.matches(new Date(2026, 0, 5, 10, 15))).toBe(true)
+    // Monday 10:16 — not a step minute.
+    expect(schedule.matches(new Date(2026, 0, 5, 10, 16))).toBe(false)
+    // Tuesday 2026-01-06 10:15 — not a listed weekday.
+    expect(schedule.matches(new Date(2026, 0, 6, 10, 15))).toBe(false)
+    // Monday 08:15 — outside the hour range.
+    expect(schedule.matches(new Date(2026, 0, 5, 8, 15))).toBe(false)
+  })
+
+  it('applies the dom/dow OR rule when both are restricted', () => {
+    const schedule = parseCron('0 0 13 * 5')
+    // Friday 2026-02-13 — both hit.
+    expect(schedule.matches(new Date(2026, 1, 13, 0, 0))).toBe(true)
+    // Friday 2026-02-20 — weekday only.
+    expect(schedule.matches(new Date(2026, 1, 20, 0, 0))).toBe(true)
+    // Sunday 2026-04-13 — day-of-month only.
+    expect(schedule.matches(new Date(2026, 3, 13, 0, 0))).toBe(true)
+    // Monday 2026-02-16 — neither.
+    expect(schedule.matches(new Date(2026, 1, 16, 0, 0))).toBe(false)
+  })
+
+  it('treats 0 and 7 as Sunday', () => {
+    const sunday = new Date(2026, 0, 4, 12, 0) // a Sunday
+    expect(parseCron('0 12 * * 0').matches(sunday)).toBe(true)
+    expect(parseCron('0 12 * * 7').matches(sunday)).toBe(true)
+  })
+})
+
+describe('nextCronTime', () => {
+  it('finds the next step boundary strictly after from', () => {
+    const next = nextCronTime('*/15 * * * *', new Date(2026, 0, 5, 10, 7, 42))
+    expect(next).toEqual(new Date(2026, 0, 5, 10, 15, 0))
+  })
+
+  it('rolls over hours, days and months', () => {
+    expect(nextCronTime('0 9 * * *', new Date(2026, 0, 5, 9, 0, 0))).toEqual(
+      new Date(2026, 0, 6, 9, 0, 0),
+    )
+    expect(nextCronTime('0 0 1 * *', new Date(2026, 0, 15, 12, 0))).toEqual(
+      new Date(2026, 1, 1, 0, 0, 0),
+    )
+  })
+
+  it('finds leap day within the search window', () => {
+    expect(nextCronTime('0 0 29 2 *', new Date(2027, 5, 1))).toEqual(new Date(2028, 1, 29, 0, 0))
+  })
+})

@@ -1,0 +1,33 @@
+{
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@rslib/core": "1.1.1",
+    "@rstest/core": "0.12.6",
+    "@types/node": "26.6.11",
+    "typescript": "^5.3.0"
+  },
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "name": "@swcstudio/db",
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "rslib build",
+    "lint": "biome check .",
+    "test": "NODE_OPTIONS=--experimental-sqlite rstest run && deno run --allow-all deno/contract.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "version": "0.1.0"
+}

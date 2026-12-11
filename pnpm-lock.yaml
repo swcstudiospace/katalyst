@@ -143,14 +143,90 @@ importers:
         specifier: ^5.3.0
         version: 5.9.3
 
-  apps/start-rsbuild:
+  apps/reference:
     dependencies:
+      '@swcstudio/auth':
+        specifier: workspace:*
+        version: link:../../packages/auth
+      '@swcstudio/cache':
+        specifier: workspace:*
+        version: link:../../packages/cache
+      '@swcstudio/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@swcstudio/email':
+        specifier: workspace:*
+        version: link:../../packages/email
+      '@swcstudio/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
+      '@swcstudio/jobs':
+        specifier: workspace:*
+        version: link:../../packages/jobs
       '@swcstudio/observability':
         specifier: workspace:*
         version: link:../../packages/observability
       '@swcstudio/seo':
         specifier: workspace:*
         version: link:../../packages/seo
+      '@swcstudio/storage':
+        specifier: workspace:*
+        version: link:../../packages/storage
+      '@swcstudio/validation':
+        specifier: workspace:*
+        version: link:../../packages/validation
+      '@tanstack/react-router':
+        specifier: 1.171.0
+        version: 1.171.0(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@tanstack/react-start':
+        specifier: 1.170.1
+        version: 1.170.1(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0))(@rspack/core@2.3.6(@module-federation/runtime-tools@2.9.7)(@swc/helpers@0.5.24))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
+      srvx:
+        specifier: 1.0.8
+        version: 1.0.8
+    devDependencies:
+      '@biomejs/biome':
+        specifier: 2.6.10
+        version: 2.6.10
+      '@rsbuild/core':
+        specifier: 2.3.8
+        version: 2.3.8(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)
+      '@rsbuild/plugin-react':
+        specifier: 2.1.1
+        version: 2.1.1(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0))(@rspack/core@2.3.6(@module-federation/runtime-tools@2.9.7)(@swc/helpers@0.5.24))
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(jsdom@31.0.1)
+      '@types/react':
+        specifier: ^19.3.3
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: ^19.3.0
+        version: 19.3.0(@types/react@19.3.3)
+      typescript:
+        specifier: ^5.3.0
+        version: 5.9.3
+
+  apps/start-rsbuild:
+    dependencies:
+      '@swcstudio/auth':
+        specifier: workspace:*
+        version: link:../../packages/auth
+      '@swcstudio/observability':
+        specifier: workspace:*
+        version: link:../../packages/observability
+      '@swcstudio/seo':
+        specifier: workspace:*
+        version: link:../../packages/seo
+      '@swcstudio/storage':
+        specifier: workspace:*
+        version: link:../../packages/storage
       '@swcstudio/validation':
         specifier: workspace:*
         version: link:../../packages/validation
@@ -211,7 +287,43 @@ importers:
         specifier: ^5.3.0
         version: 5.9.3
 
+  packages/auth:
+    devDependencies:
+      '@biomejs/biome':
+        specifier: 2.6.10
+        version: 2.6.10
+      '@rslib/core':
+        specifier: 1.1.1
+        version: 1.1.1(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(typescript@5.9.3)
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(jsdom@31.0.1)
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: ^5.3.0
+        version: 5.9.3
+
   packages/brand: {}
+
+  packages/cache:
+    devDependencies:
+      '@biomejs/biome':
+        specifier: 2.6.10
+        version: 2.6.10
+      '@rslib/core':
+        specifier: 1.1.1
+        version: 1.1.1(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(typescript@5.9.3)
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(jsdom@31.0.1)
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: ^5.3.0
+        version: 5.9.3
 
   packages/core:
     devDependencies:
@@ -229,6 +341,124 @@ importers:
         version: 5.9.3
 
   packages/create-katalyst:
+    devDependencies:
+      '@biomejs/biome':
+        specifier: 2.6.10
+        version: 2.6.10
+      '@rslib/core':
+        specifier: 1.1.1
+        version: 1.1.1(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(typescript@5.9.3)
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(jsdom@31.0.1)
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: ^5.3.0
+        version: 5.9.3
+
+  packages/db:
+    devDependencies:
+      '@biomejs/biome':
+        specifier: 2.6.10
+        version: 2.6.10
+      '@rslib/core':
+        specifier: 1.1.1
+        version: 1.1.1(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(typescript@5.9.3)
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(jsdom@31.0.1)
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: ^5.3.0
+        version: 5.9.3
+
+  packages/deploy:
+    devDependencies:
+      '@biomejs/biome':
+        specifier: 2.6.10
+        version: 2.6.10
+      '@rslib/core':
+        specifier: 1.1.1
+        version: 1.1.1(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(typescript@5.9.3)
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(jsdom@31.0.1)
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: ^5.3.0
+        version: 5.9.3
+
+  packages/email:
+    dependencies:
+      '@swcstudio/validation':
+        specifier: 0.1.0
+        version: link:../validation
+    devDependencies:
+      '@biomejs/biome':
+        specifier: 2.6.10
+        version: 2.6.10
+      '@rslib/core':
+        specifier: 1.1.1
+        version: 1.1.1(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(typescript@5.9.3)
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(jsdom@31.0.1)
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: ^5.3.0
+        version: 5.9.3
+
+  packages/i18n:
+    devDependencies:
+      '@biomejs/biome':
+        specifier: 2.6.10
+        version: 2.6.10
+      '@rsbuild/plugin-react':
+        specifier: 2.1.1
+        version: 2.1.1(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0))(@rspack/core@2.3.6(@module-federation/runtime-tools@2.9.7)(@swc/helpers@0.5.24))
+      '@rslib/core':
+        specifier: 1.1.1
+        version: 1.1.1(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(typescript@5.9.3)
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(jsdom@31.0.1)
+      '@testing-library/dom':
+        specifier: 10.4.2
+        version: 10.4.2
+      '@testing-library/react':
+        specifier: 16.3.3
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      '@types/react':
+        specifier: ^19.3.3
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: ^19.3.0
+        version: 19.3.0(@types/react@19.3.3)
+      jsdom:
+        specifier: 31.0.1
+        version: 31.0.1
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
+      typescript:
+        specifier: ^5.3.0
+        version: 5.9.3
+
+  packages/jobs:
     devDependencies:
       '@biomejs/biome':
         specifier: 2.6.10
@@ -345,6 +575,24 @@ importers:
       jsdom:
         specifier: 31.0.1
         version: 31.0.1
+      typescript:
+        specifier: ^5.3.0
+        version: 5.9.3
+
+  packages/storage:
+    devDependencies:
+      '@biomejs/biome':
+        specifier: 2.6.10
+        version: 2.6.10
+      '@rslib/core':
+        specifier: 1.1.1
+        version: 1.1.1(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(typescript@5.9.3)
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(jsdom@31.0.1)
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
       typescript:
         specifier: ^5.3.0
         version: 5.9.3
@@ -5243,10 +5491,6 @@ packages:
     resolution: {integrity: sha512-CqbIVfk/7GL3ITwZI55lcPbpQbjHZ2DD5cUj4iH7E9YsCfHNJV1mx7yNp86Z84w5IpmkZZS/2s5vPOWmVWSdQg==}
     engines: {node: '>=10'}
 
-  seroval@1.8.6:
-    resolution: {integrity: sha512-3Eo3cKHwpFN79pdFGzs3mCTJqfxfFRsqEQfv0iSywXP1++re8LCJqMdlmg5NYLQudyRhQwnPCx8guSRCQUci7g==}
-    engines: {node: '>=20'}
-
   seroval@1.9.1:
     resolution: {integrity: sha512-sbu29ChyHTsd9QlGijwu1O89KPToJWudE2rIZAjybMd7jfZv3ZeWG2XUxhmI6JZPQityPb6MI0c6NmfqYuNfKg==}
     engines: {node: '>=20'}
@@ -8600,7 +8844,7 @@ snapshots:
       '@tanstack/router-core': 1.172.0
       '@tanstack/start-fn-stubs': 1.162.0
       '@tanstack/start-storage-context': 1.167.42
-      seroval: 1.8.6
+      seroval: 1.9.1
 
   '@tanstack/start-fn-stubs@1.162.0': {}
 
@@ -8619,7 +8863,7 @@ snapshots:
       lightningcss: 1.33.0
       pathe: 2.0.3
       picomatch: 4.0.7
-      seroval: 1.8.6
+      seroval: 1.9.1
       source-map: 0.7.6
       srvx: 1.0.8
       tinyglobby: 0.2.17
@@ -8650,7 +8894,7 @@ snapshots:
       '@tanstack/start-storage-context': 1.167.42
       cookie-es: 3.1.1
       fetchdts: 0.2.2
-      seroval: 1.8.6
+      seroval: 1.9.1
 
   '@tanstack/start-storage-context@1.167.42':
     dependencies:
@@ -11172,8 +11416,6 @@ snapshots:
       seroval: 1.9.1
 
   seroval@1.6.12: {}
-
-  seroval@1.8.6: {}
 
   seroval@1.9.1: {}
 

@@ -34,6 +34,27 @@ inside EMP; this app is the server path.
   (`src/routes/api/health.ts`): raw HTTP responses, no component.
   Health answers `200 {"status":"ok",…}` — the shape the
   framework's deployment targets expect.
+- **Auth** — `@swcstudio/auth` wired in `src/auth.ts`:
+  `POST /api/sign-in` validates the body against
+  `src/auth-schema.ts`, verifies credentials and issues the
+  session as an HttpOnly cookie; `GET /api/me` is the protected
+  route (401 for every unauthenticated shape). The demo user is
+  seeded from `DEMO_AUTH_EMAIL` / `DEMO_AUTH_PASSWORD` when both
+  are set — a template ships no baked-in credentials, and with
+  them unset the auth routes answer 503. Proof over HTTP under
+  Node and Deno:
+  [`.planning/research/AUTH-TEMPLATE-PROOF.md`](../../.planning/research/AUTH-TEMPLATE-PROOF.md).
+- **Deployment targets** — `@swcstudio/deploy` generates this
+  template's `vercel.json` (committed; a test in the deploy
+  package asserts it equals the generator output) and states the
+  build-output contracts for the node/deno/vercel/static targets.
+- **Uploads / storage** — `@swcstudio/storage` wired in
+  `src/storage.ts` (disk adapter, `UPLOAD_DIR`): `POST /api/upload`
+  takes a multipart `file` field under a 1 MiB limit and a
+  content-type allowlist (413 / 415 on violation), stores under a
+  sanitised filename key; `GET /api/upload?key=` downloads with
+  the stored content type. Proof over HTTP:
+  [`.planning/research/STORAGE-TEMPLATE-PROOF.md`](../../.planning/research/STORAGE-TEMPLATE-PROOF.md).
 - **Middleware composition** — `src/middleware.ts` defines a
   request middleware (request id, response-time header, one
   structured log line per request via `@swcstudio/observability`);

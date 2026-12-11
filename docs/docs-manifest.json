@@ -4,10 +4,10 @@
   "sourceRoot": "apps/docs/docs",
   "sourceConfig": "apps/docs/rspress.config.ts",
   "totals": {
-    "pages": 10,
-    "codeBlocks": 32,
-    "verifiable": 29,
-    "verified": 29,
+    "pages": 11,
+    "codeBlocks": 39,
+    "verifiable": 35,
+    "verified": 35,
     "failed": 0
   },
   "pages": [
@@ -69,6 +69,64 @@
       "inNav": true,
       "words": 536,
       "blocks": []
+    },
+    {
+      "path": "apps/docs/docs/full-stack.md",
+      "route": "/full-stack",
+      "title": "Full-Stack Capabilities",
+      "inNav": true,
+      "words": 728,
+      "blocks": [
+        {
+          "index": 0,
+          "language": "ts",
+          "lines": 16,
+          "verifiable": true,
+          "status": "verified"
+        },
+        {
+          "index": 1,
+          "language": "ts",
+          "lines": 21,
+          "verifiable": true,
+          "status": "verified"
+        },
+        {
+          "index": 2,
+          "language": "ts",
+          "lines": 8,
+          "verifiable": true,
+          "status": "verified"
+        },
+        {
+          "index": 3,
+          "language": "ts",
+          "lines": 26,
+          "verifiable": true,
+          "status": "verified"
+        },
+        {
+          "index": 4,
+          "language": "ts",
+          "lines": 9,
+          "verifiable": true,
+          "status": "verified"
+        },
+        {
+          "index": 5,
+          "language": "ts",
+          "lines": 10,
+          "verifiable": true,
+          "status": "verified"
+        },
+        {
+          "index": 6,
+          "language": "bash",
+          "lines": 2,
+          "verifiable": false,
+          "status": "not-verifiable"
+        }
+      ]
     },
     {
       "path": "apps/docs/docs/getting-started.md",

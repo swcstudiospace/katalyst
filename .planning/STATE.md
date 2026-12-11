@@ -592,8 +592,12 @@ Linear/Notion mirrors remain host gates — runbook:
 ## Current position (v0.4)
 
 - v0.4.0 materialised 2026-12-11. **Phase 1 (SPE-47614)
-  COMPLETE** on branch `v0.4/phase-1-foundation` (PR pending at
-  this writing; phase exit is verified on merged main):
+  COMPLETE** — merged to main as `c7f4dd8` (PR #22) under Ove's
+  documented owner exception (2026-12-11): the Muse Review gate
+  failed to run (Muse leg quota-exhausted; Qwen/OpenRouter
+  fallback legs crashed E2BIG), so the PR merged on its local
+  receipts with NO review score claimed. Post-merge battery on
+  merged main verified all-green (uncached). Phase 1 delivered:
   inventory (`docs/FULL-STACK-INVENTORY.md`), Valibot adopted
   behind `@swcstudio/validation` with cross-runtime contract
   tests, the Start/Rsbuild server template proven over HTTP under
@@ -601,7 +605,14 @@ Linear/Notion mirrors remain host gates — runbook:
   `@swcstudio/observability`, env validation), and the docs
   manifest + example-verification harness in CI. Phase summary:
   `.planning/phases/v0.4-01-foundation/SUMMARY.md`. **Phase 2
-  (SPE-47615) is next.**
+  (SPE-47615) BUILT — PR pending** on branch
+  `v0.4/phase-2-capabilities`: all nine capabilities
+  (SPE-47625–47633) shipped as framework code — `@swcstudio/auth`,
+  `db`, `storage`, `email`, `jobs`, `cache`, `i18n`, `deploy` plus
+  the `apps/reference` composition — each with its adapter +
+  contract-test proof. Phase summary:
+  `.planning/phases/v0.4-02-capabilities/SUMMARY.md`. The merge
+  record lands here once the PR gate resolves.
 - Ship rule (v0.4): Muse Code Review 5/5 + all-green CI on
   every PR; Greptile skipped; phase exits verified on merged main
   with uncached CI.

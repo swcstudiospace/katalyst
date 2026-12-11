@@ -1,0 +1,120 @@
+import { describe, expect, it } from '@rstest/core'
+import type { Cache } from '../src/index'
+
+/**
+ * The cache contract suite (SPE-47630): every `Cache` adapter
+ * must pass these tests — round-trips, TTL under a fake clock,
+ * the stated eviction policy, tag invalidation, read-through.
+ * The embedded in-memory adapter runs them here.
+ */
+export interface FakeClock {
+  now(): number
+  advance(ms: number): void
+}
+
+export function createFakeClock(start = 1_700_000_000_000): FakeClock {
+  let current = start
+  return {
+    now: () => current,
+    advance(ms: number) {
+      current += ms
+    },
+  }
+}
+
+export function describeCacheContract(
+  name: string,
+  make: (options?: { maxEntries?: number }) => { cache: Cache; clock: FakeClock },
+): void {
+  describe(`cache contract: ${name}`, () => {
+    it('round-trips values and reports misses as undefined', async () => {
+      const { cache } = make()
+      expect(await cache.get('absent')).toBeUndefined()
+      await cache.set('greeting', 'hello')
+      expect(await cache.get('greeting')).toBe('hello')
+      expect(await cache.has('greeting')).toBe(true)
+      expect(await cache.delete('greeting')).toBe(true)
+      expect(await cache.delete('greeting')).toBe(false)
+      expect(await cache.get('greeting')).toBeUndefined()
+      expect(cache.stats()).toMatchObject({ hits: 1, misses: 2, size: 0 })
+    })
+
+    it('expires entries by TTL under the injected clock', async () => {
+      const { cache, clock } = make()
+      await cache.set('short', 'lived', { ttlMs: 1000 })
+      await cache.set('long', 'lived-too')
+      clock.advance(999)
+      expect(await cache.get('short')).toBe('lived')
+      clock.advance(1)
+      expect(await cache.get('short')).toBeUndefined()
+      expect(await cache.get('long')).toBe('lived-too')
+      expect(cache.stats().expirations).toBe(1)
+    })
+
+    it('evicts the least-recently-used entry when full (a read counts as use)', async () => {
+      const { cache } = make({ maxEntries: 3 })
+      await cache.set('a', 1)
+      await cache.set('b', 2)
+      await cache.set('c', 3)
+      expect(await cache.get('a')).toBe(1) // a is now most-recent; b is LRU
+      await cache.set('d', 4)
+      expect(await cache.get('b')).toBeUndefined()
+      expect(await cache.get('a')).toBe(1)
+      expect(await cache.get('c')).toBe(3)
+      expect(await cache.get('d')).toBe(4)
+      expect(cache.stats()).toMatchObject({ size: 3, evictions: 1 })
+    })
+
+    it('invalidates by tag, and re-setting a key replaces its tags', async () => {
+      const { cache } = make()
+      await cache.set('n1', 'one', { tags: ['notes'] })
+      await cache.set('n2', 'two', { tags: ['notes', 'pinned'] })
+      await cache.set('other', 'x', { tags: ['misc'] })
+      expect(await cache.invalidateTag('notes')).toBe(2)
+      expect(await cache.get('n1')).toBeUndefined()
+      expect(await cache.get('other')).toBe('x')
+      await cache.set('n2', 'two-again', { tags: ['fresh'] })
+      expect(await cache.invalidateTag('notes')).toBe(0)
+      expect(await cache.invalidateTag('pinned')).toBe(0)
+      expect(await cache.get('n2')).toBe('two-again')
+    })
+
+    it('getOrSet runs the factory once for concurrent callers and caches the result', async () => {
+      const { cache } = make()
+      let calls = 0
+      const factory = async () => {
+        calls += 1
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        return 'computed'
+      }
+      const [one, two] = await Promise.all([
+        cache.getOrSet('k', factory),
+        cache.getOrSet('k', factory),
+      ])
+      expect(one).toBe('computed')
+      expect(two).toBe('computed')
+      expect(calls).toBe(1)
+      expect(await cache.getOrSet('k', factory)).toBe('computed')
+      expect(calls).toBe(1)
+    })
+
+    it('getOrSet caches nothing when the factory rejects', async () => {
+      const { cache } = make()
+      await expect(
+        cache.getOrSet('bad', () => {
+          throw new Error('factory failed')
+        }),
+      ).rejects.toThrow('factory failed')
+      expect(await cache.get('bad')).toBeUndefined()
+      expect(await cache.getOrSet('bad', () => 'recovered')).toBe('recovered')
+    })
+
+    it('clear() empties everything', async () => {
+      const { cache } = make()
+      await cache.set('a', 1, { tags: ['t'] })
+      await cache.clear()
+      expect(cache.stats().size).toBe(0)
+      expect(await cache.invalidateTag('t')).toBe(0)
+    })
+  })
+}
