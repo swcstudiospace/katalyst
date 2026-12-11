@@ -94,12 +94,13 @@ try {
     `apps/${NAME}/emp-config.ts`,
     `apps/${NAME}/src/pages/MultithreadingPage.tsx`,
     `apps/${NAME}/tests/multithreading.test.tsx`,
-    // Phase 3 showcase parity: landing route, engine, fonts, Tailwind, logo.
+    // Landing route, the SAB probe's design-point field, fonts,
+    // Tailwind, logo. (v0.4 Phase 3: the v0.2 in-app Engine was
+    // superseded by the packed @swcstudio/scene package — asserted
+    // below via the app manifest and the scaffolded build.)
     `apps/${NAME}/src/pages/HomePage.tsx`,
     `apps/${NAME}/src/pages/ShowcasePage.tsx`,
     `apps/${NAME}/src/router.tsx`,
-    `apps/${NAME}/src/engine/Engine.tsx`,
-    `apps/${NAME}/src/engine/scene.ts`,
     `apps/${NAME}/src/engine/particleField.ts`,
     `apps/${NAME}/src/assets/brand/mark-192.png`,
     `apps/${NAME}/src/assets/fonts/Anybody-Variable.woff2`,
@@ -113,7 +114,9 @@ try {
   assertContains(join(target, `apps/${NAME}/src/router.tsx`), '/showcase')
   assertContains(join(target, `apps/${NAME}/src/router.tsx`), 'ShowcasePage')
   assertContains(join(target, `apps/${NAME}/src/pages/HomePage.tsx`), NAME)
-  assertContains(join(target, `apps/${NAME}/src/pages/HomePage.tsx`), 'Engine')
+  assertContains(join(target, `apps/${NAME}/src/pages/HomePage.tsx`), 'ShowcaseScene')
+  assertContains(join(target, `apps/${NAME}/src/pages/HomePage.tsx`), '@swcstudio/scene')
+  assertContains(join(target, `apps/${NAME}/package.json`), '"@swcstudio/scene"')
   assertContains(join(target, `apps/${NAME}/package.json`), '"@swcstudio/ui"')
   assertContains(join(target, `apps/${NAME}/src/pages/HomePage.tsx`), '@swcstudio/ui')
   assertContains(join(target, `apps/${NAME}/src/pages/HomePage.tsx`), 'Spotlight')
@@ -123,7 +126,7 @@ try {
   assertContains(join(target, `apps/${NAME}/src/App.css`), '--color-katalyst')
   assertContains(join(target, `apps/${NAME}/src/App.css`), '--font-anybody')
   assertContains(join(target, `apps/${NAME}/src/fonts.css`), 'Anybody')
-  assertContains(join(target, `apps/${NAME}/src/engine/particleField.ts`), 'engine-field')
+  assertContains(join(target, `apps/${NAME}/src/engine/particleField.ts`), 'makeInitialField')
 
   step('scaffolded project: build', 'pnpm', ['build'], target)
   step('scaffolded project: lint', 'pnpm', ['lint'], target)

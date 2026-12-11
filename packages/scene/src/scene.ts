@@ -1,21 +1,23 @@
 /**
- * Spectrum Engine scene: the spectrumwebco-marketing engine rig ported to
- * Katalyst's green-on-charcoal brand tokens, wrapped in the pooled
- * particle field. Geometry/material layout mirrors spectrum's
- * `lib/engine/parts.ts` (chassis, six pistons, glass core + crystal,
- * three rotors, crown, cartridge bays, swarm ring); motion stays on the
- * existing Anime.js scroll-scrub spine and `physics.integrate` beats on
- * the named pool `engine-field` — this module only renders inside
- * `update()`.
+ * Showcase scene rig (SPE-47635): the spectrumwebco-marketing engine
+ * rig — ported in v0.2 to Katalyst's green-on-charcoal brand tokens —
+ * as the shared central object, now orbited by the pooled cube field
+ * instead of a static swarm: an instanced cube mesh whose per-cube
+ * matrices are written from the interleaved `physics.integrate`
+ * state the `showcase-field` pool steps (see `cubeField.ts`).
  *
- * House rules (motion-playbook): reached only through a dynamic `import()`
- * after first paint, instanced repeats (swarm, blades, fins), one draw
- * call per particle system, fixed min(devicePixelRatio, 2) pixel ratio
- * (never downgraded from frame timing), `compileAsync` + prewarm before
- * the first visible frame, nothing rendered while hidden or idle.
+ * House rules (motion-playbook): reached only through a dynamic
+ * `import()` after first paint; instancing for every repeated solid
+ * (one draw call for the whole cube field); pixel ratio fixed at
+ * min(devicePixelRatio, 2) for the whole visit — the site rule is
+ * that resolution is never lowered from frame timing; `compileAsync`
+ * + prewarm before the first visible frame; nothing rendered while
+ * hidden (the mount owns visibility; `update()` also early-outs on
+ * `document.hidden`).
  */
 
 import * as THREE from 'three'
+import { makeRng } from './formations'
 
 export const CHARCOAL = 0x1d1e22
 export const GREEN = 0x10b050
@@ -33,24 +35,32 @@ const INK = {
   edge: 0x07130c,
 } as const
 
+/** Field state is in physics units; the stage renders it at this scale. */
+export const FIELD_SCALE = 0.9
+
 export interface SceneCounts {
-  /** Swarm units orbiting the engine (instanced cubes). */
+  /** Physics cubes in the field (instanced). */
   cubes: number
   /** Crown fins + cap/emitter/bead assembly pieces. */
   spikes: number
   /** Rotor rings (each an instanced blade ring). */
   rotorSegments: number
-  particles: number
 }
 
-export interface EngineScene {
+export interface ShowcaseScene {
   counts: SceneCounts
-  /** Advance the spine (scrub 0..1), ambient clock and pointer lean, then render. */
+  /** Advance the spine (scrub 0..1) and ambient clock, then render. */
   update: (scrub: number, timeSec: number) => void
-  /** Push fresh particle positions; interleaved [px,py,pz,vx,vy,vz]×N. */
-  setParticles: (state: Float64Array) => void
+  /** Push fresh cube positions; interleaved [px,py,pz,vx,vy,vz]×N. */
+  setCubes: (state: Float64Array, timeSec: number) => void
   /** Pointer lean in −1..1; smoothed internally, no per-move animation. */
   setPointer: (nx: number, ny: number) => void
+  /**
+   * Field-space point under a pointer position (NDC −1..1): the ray
+   * through the pointer, intersected with the plane through the
+   * field centre facing the camera. Click impulses originate here.
+   */
+  pickFieldPoint: (nx: number, ny: number) => [number, number, number]
   resize: () => void
   dispose: () => void
 }
@@ -329,30 +339,6 @@ function buildCartridge(m: EngineMaterials): THREE.Group {
   return dock
 }
 
-const UNIT_COUNT = 27
-
-function ringPoint(n: number, radius = 3.45, y = 2.1): { x: number; y: number; z: number } {
-  const a = (n / UNIT_COUNT) * Math.PI * 2
-  return { x: Math.sin(a) * radius, y: y + Math.sin(a * 3) * 0.18, z: Math.cos(a) * radius }
-}
-
-function buildSwarm(m: EngineMaterials): THREE.Group {
-  const swarmGroup = new THREE.Group()
-  const swarm = instanced(
-    new THREE.BoxGeometry(0.24, 0.24, 0.24),
-    m.unit,
-    UNIT_COUNT,
-    (n, dummy) => {
-      const p = ringPoint(n)
-      dummy.position.set(p.x, p.y, p.z)
-      dummy.rotation.set(0.6, n * 0.4, 0.3)
-    },
-  )
-  swarm.frustumCulled = false
-  swarmGroup.add(swarm)
-  return swarmGroup
-}
-
 interface EngineRig {
   root: THREE.Group
   pistons: Piston[]
@@ -360,8 +346,6 @@ interface EngineRig {
   coreLight: THREE.PointLight
   rotors: Rotor[]
   emitter: THREE.Mesh
-  swarmGroup: THREE.Group
-  grid: THREE.GridHelper
   materials: EngineMaterials
 }
 
@@ -375,7 +359,6 @@ function buildEngineRig(): EngineRig {
   const { core, crystal, coreLight } = buildCore(materials)
   const rotors = ROTOR_Y.map((y, n) => buildRotor(materials, y, n as 0 | 1 | 2, n === 2))
   const { crown, emitter } = buildCrown(materials)
-  const swarmGroup = buildSwarm(materials)
   const cartridges = Array.from({ length: 4 }, (_, n) => {
     const dock = buildCartridge(materials)
     dock.rotation.y = (n / 4) * Math.PI * 2
@@ -390,7 +373,7 @@ function buildEngineRig(): EngineRig {
   const shadow = new THREE.Mesh(new THREE.CircleGeometry(4.2, 48), materials.shadow)
   shadow.rotation.x = -Math.PI / 2
   shadow.position.y = -0.005
-  root.add(shadow, grid, chassis, core, crown, swarmGroup)
+  root.add(shadow, grid, chassis, core, crown)
   for (const p of pistons) {
     root.add(p.arm)
   }
@@ -400,20 +383,26 @@ function buildEngineRig(): EngineRig {
   for (const c of cartridges) {
     root.add(c)
   }
-  return { root, pistons, crystal, coreLight, rotors, emitter, swarmGroup, grid, materials }
+  return { root, pistons, crystal, coreLight, rotors, emitter, materials }
 }
 
-export async function createEngineScene(
+export interface ShowcaseSceneOptions {
+  /** Physics cubes in the field — the package's headline parameter. */
+  cubeCount: number
+}
+
+export async function createShowcaseScene(
   canvas: HTMLCanvasElement,
-  particleCount: number,
-): Promise<EngineScene> {
+  options: ShowcaseSceneOptions,
+): Promise<ShowcaseScene> {
+  const cubeCount = Math.max(1, Math.floor(options.cubeCount))
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false })
   renderer.setClearColor(CHARCOAL, 1)
 
-  // Site rule (motion-playbook, owner 2026-10-12): the stage renders at a
-  // fixed min(devicePixelRatio, 2) for the whole visit and re-applies it
-  // when the screen density changes. Never lower the resolution from
-  // frame timing.
+  // Site rule (motion-playbook, owner 2026-10-12): the stage renders at
+  // a fixed min(devicePixelRatio, 2) for the whole visit and re-applies
+  // it when the screen density changes. Never lower the resolution
+  // from frame timing.
   const fixedDpr = (): number => Math.min(window.devicePixelRatio || 1, 2)
   const applySize = (): void => {
     const w = canvas.clientWidth || 1
@@ -428,7 +417,7 @@ export async function createEngineScene(
   scene.fog = new THREE.Fog(CHARCOAL, 18, 46)
 
   const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 120)
-  camera.position.set(0, 2.4, 16)
+  camera.position.set(0, 2.4, 20)
   const syncAspect = (): void => {
     const w = canvas.clientWidth || 1
     const h = canvas.clientHeight || 1
@@ -456,31 +445,45 @@ export async function createEngineScene(
   key.position.set(6, 10, 8)
   scene.add(key)
 
-  // Machine sits on its chassis at y≈0; recentre the rig on the old
-  // scene's visual centre (spine column mid-height ≈ 0.4) so camera,
-  // fog and particle bounds keep their proven framing.
+  // Machine sits on its chassis at y≈0; recentre the rig on the
+  // stage's visual centre (spine column mid-height ≈ 0.4) so camera,
+  // fog and field framing keep the v0.2 engine's proven composition.
   const machine = new THREE.Group()
   const rig = buildEngineRig()
   rig.root.position.y = -2.2
   machine.add(rig.root)
   scene.add(machine)
 
-  // Particle field: one Points draw call, positions fed by pool beats.
-  const positions = new Float32Array(particleCount * 3)
-  const particleGeometry = new THREE.BufferGeometry()
-  particleGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-  const particles = new THREE.Points(
-    particleGeometry,
-    new THREE.PointsMaterial({
-      color: GREEN_ACCENT,
-      size: 0.045,
-      transparent: true,
-      opacity: 0.75,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
+  // Cube field: ONE instanced draw call. Per-cube tumble axes,
+  // rates and phases are precomputed once (deterministic); a frame
+  // only writes matrices from the physics state.
+  const cubes = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.13, 0.13, 0.13),
+    rig.materials.unit,
+    cubeCount,
   )
-  machine.add(particles)
+  cubes.frustumCulled = false
+  machine.add(cubes)
+  const rng = makeRng(0xc0be)
+  const axes = new Float32Array(cubeCount * 3)
+  const rates = new Float32Array(cubeCount)
+  const phases = new Float32Array(cubeCount)
+  for (let i = 0; i < cubeCount; i++) {
+    let ax = rng() * 2 - 1
+    let ay = rng() * 2 - 1
+    let az = rng() * 2 - 1
+    const len = Math.hypot(ax, ay, az) || 1
+    ax /= len
+    ay /= len
+    az /= len
+    axes[i * 3] = ax
+    axes[i * 3 + 1] = ay
+    axes[i * 3 + 2] = az
+    rates[i] = 0.25 + rng() * 0.75
+    phases[i] = rng() * Math.PI * 2
+  }
+  const dummy = new THREE.Object3D()
+  const axis = new THREE.Vector3()
 
   // compileAsync + prewarm: no half-built first frame.
   try {
@@ -494,38 +497,60 @@ export async function createEngineScene(
   let disposed = false
 
   const counts: SceneCounts = {
-    cubes: UNIT_COUNT,
+    cubes: cubeCount,
     spikes: 16 + 3, // crown fins + cap/emitter/bead assembly
     rotorSegments: rig.rotors.length,
-    particles: particleCount,
   }
 
   return {
     counts,
-    setParticles(state: Float64Array): void {
-      const n = Math.min(particleCount, Math.floor(state.length / 6))
+    setCubes(state: Float64Array, timeSec: number): void {
+      const n = Math.min(cubeCount, Math.floor(state.length / 6))
       for (let i = 0; i < n; i++) {
-        positions[i * 3] = state[i * 6] * 0.9
-        positions[i * 3 + 1] = state[i * 6 + 1] * 0.9
-        positions[i * 3 + 2] = state[i * 6 + 2] * 0.9
+        dummy.position.set(
+          (state[i * 6] as number) * FIELD_SCALE,
+          (state[i * 6 + 1] as number) * FIELD_SCALE,
+          (state[i * 6 + 2] as number) * FIELD_SCALE,
+        )
+        axis.set(axes[i * 3] as number, axes[i * 3 + 1] as number, axes[i * 3 + 2] as number)
+        dummy.quaternion.setFromAxisAngle(
+          axis,
+          (phases[i] as number) + timeSec * (rates[i] as number),
+        )
+        dummy.scale.set(1, 1, 1)
+        dummy.updateMatrix()
+        cubes.setMatrixAt(i, dummy.matrix)
       }
-      particleGeometry.attributes.position.needsUpdate = true
+      cubes.instanceMatrix.needsUpdate = true
     },
     setPointer(nx: number, ny: number): void {
       pointer.tx = Math.max(-1, Math.min(1, nx))
       pointer.ty = Math.max(-1, Math.min(1, ny))
+    },
+    pickFieldPoint(nx: number, ny: number): [number, number, number] {
+      const ray = new THREE.Raycaster()
+      ray.setFromCamera(new THREE.Vector2(nx, ny), camera)
+      // Plane through the field centre, facing the camera.
+      const normal = new THREE.Vector3()
+      camera.getWorldDirection(normal)
+      const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, new THREE.Vector3())
+      const hit = new THREE.Vector3()
+      if (ray.ray.intersectPlane(plane, hit) === null) {
+        return [0, 0, 0]
+      }
+      // Cubes render at state × FIELD_SCALE on the unshifted machine
+      // group (only the central rig carries the −2.2 recentring), so
+      // field space is the hit point with the render scale undone.
+      return [hit.x / FIELD_SCALE, hit.y / FIELD_SCALE, hit.z / FIELD_SCALE]
     },
     update(scrub: number, timeSec: number): void {
       if (disposed || document.hidden) {
         return
       }
 
-      // Scrubbed spine: the swarm orbit rides the anime timeline (four
-      // full turns across the section), rotors counter-spin, and the
-      // crystal/emitter pulse on the ambient clock.
+      // Scrubbed spine: rotors counter-spin on the scrub, the
+      // crystal/emitter pulse on the ambient clock, pistons breathe.
       const clamped = Math.max(0, Math.min(1, scrub))
-      rig.swarmGroup.rotation.y = clamped * Math.PI * 4 + timeSec * 0.12
-      rig.swarmGroup.position.y = Math.sin(clamped * Math.PI) * 0.6
       for (let r = 0; r < rig.rotors.length; r++) {
         const rotor = rig.rotors[r]
         if (rotor) {

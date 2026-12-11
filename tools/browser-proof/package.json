@@ -1,5 +1,5 @@
 {
-  "description": "Real-browser proof harness (SPE-46318): serves the built example app and asserts in Chromium that the multithreading demo executes through the Web Worker + WASM backend. Standalone on purpose — not a workspace member, not part of turbo or CI (see README.md).",
+  "description": "Real-browser proof harness (SPE-46318): serves the built example app and asserts in Chromium that the multithreading demo executes through the Web Worker + WASM backend. Standalone on purpose \u2014 not a workspace member, not part of turbo or CI (see README.md).",
   "devDependencies": {
     "@playwright/test": "1.57.0"
   },
@@ -9,7 +9,8 @@
     "install-browser": "playwright install chromium",
     "proof": "playwright test",
     "proof:v03": "PROOF_SUITE=v03 playwright test",
-    "proof:v03:sab": "COOP=1 PROOF_SUITE=v03 playwright test"
+    "proof:v03:sab": "COOP=1 PROOF_SUITE=v03 playwright test",
+    "proof:scene": "PROOF_SUITE=scene playwright test"
   },
   "type": "module",
   "version": "0.1.0"

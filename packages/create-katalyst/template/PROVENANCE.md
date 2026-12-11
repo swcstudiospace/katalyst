@@ -55,3 +55,17 @@ is re-distilled from `apps/example`.
   density change) — its previous adaptive frame-time DPR adapter
   violated the 2026-10-12 site rule and is deleted, not kept as an
   exception.
+
+## v0.4 Phase 3 re-distillation (2026-12-11)
+
+- The default page is rebuilt on `@swcstudio/scene`: `src/pages/HomePage.tsx`
+  and `src/App.css` re-distilled from `apps/example` (wordmark placeholder
+  applied as usual). The scene package joins the template's declared
+  framework surface in `template/app/package.json` and the CLI's
+  `FRAMEWORK_PACKAGES` list, so scaffolds pack it like every other
+  framework package.
+- `src/engine/Engine.tsx` and `src/engine/scene.ts` are **deleted**: the
+  v0.2 landing Engine was superseded by `@swcstudio/scene` (its rig moved
+  into the package; the particle scheduler was replaced by the pooled
+  cube field). `src/engine/particleField.ts` is re-distilled in its
+  reduced form — the ENGINE-BENCH design-point field the SAB probe steps.

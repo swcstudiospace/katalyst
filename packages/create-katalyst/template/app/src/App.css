@@ -282,11 +282,21 @@ code,
   font-size: 1.05rem;
 }
 
-.engine {
+/* Showcase scene (@swcstudio/scene): the tall scroll section pins
+   its sticky stage while the formation sequence plays; the HUD and
+   controls ride under the stage inside the sticky frame. */
+.showcase-scene {
+  height: 340vh;
   margin: 2rem 0;
+  position: relative;
 }
 
-.engine-stage {
+.showcase-sticky {
+  position: sticky;
+  top: 0.5rem;
+}
+
+.showcase-stage {
   background: #1d1e22;
   border: 1px solid rgba(28, 192, 93, 0.4);
   border-radius: 1rem;
@@ -295,13 +305,55 @@ code,
   position: relative;
 }
 
-.engine-canvas {
+.showcase-canvas {
+  cursor: pointer;
   display: block;
   height: 26rem;
   width: 100%;
 }
 
-.engine-static {
+.showcase-overlay {
+  left: 1rem;
+  max-width: 22rem;
+  pointer-events: none;
+  position: absolute;
+  top: 1rem;
+  z-index: 2;
+}
+
+.landing-caption {
+  animation: caption-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  background: rgba(29, 30, 34, 0.88);
+  border: 1px solid rgba(28, 192, 93, 0.45);
+  border-radius: 0.75rem;
+  padding: 1rem 1.1rem;
+  text-align: left;
+}
+
+.landing-caption h2 {
+  color: #1cc05d;
+  font-size: 1.05rem;
+  margin: 0 0 0.4rem;
+}
+
+.landing-caption p {
+  font-size: 0.95rem;
+  margin: 0;
+  opacity: 0.85;
+}
+
+@keyframes caption-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.showcase-static {
   align-items: center;
   background: radial-gradient(circle at 50% 30%, rgba(28, 192, 93, 0.25), transparent 60%), #1d1e22;
   bottom: 0;
@@ -315,7 +367,7 @@ code,
   top: 0;
 }
 
-.engine-static-title {
+.showcase-static-title {
   color: #1cc05d;
   font-family: var(--font-display);
   font-size: 1.5rem;
@@ -324,17 +376,18 @@ code,
   text-transform: uppercase;
 }
 
-.engine-bar {
+.showcase-bar {
   margin-top: 1rem;
 }
 
-.engine-controls {
+.showcase-controls {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.75rem;
   justify-content: center;
 }
 
-.engine .engine-controls button {
+.showcase-scene .showcase-controls button {
   background: #10b050;
   border: none;
   border-radius: 0.5rem;
@@ -345,45 +398,72 @@ code,
   padding: 0.5rem 1rem;
 }
 
-.engine .engine-controls button:disabled {
+.showcase-scene .showcase-controls button:disabled {
   cursor: not-allowed;
   opacity: 0.5;
 }
 
-.engine-hud {
+.showcase-hud {
   display: grid;
   gap: 0.5rem 1.5rem;
-  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   margin: 1rem auto 0;
-  max-width: 52rem;
+  max-width: 56rem;
   text-align: left;
 }
 
-.engine-hud > div {
+.showcase-hud > div {
   background: rgba(29, 30, 34, 0.9);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 0.5rem;
   padding: 0.6rem 0.8rem;
 }
 
-.engine-hud dt {
+.showcase-hud dt {
   color: #1cc05d;
   font-size: 0.8rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
-.engine-hud dd {
+.showcase-hud dd {
   font-size: 0.95rem;
   margin: 0.15rem 0 0;
   opacity: 0.9;
 }
 
-.engine-note {
+.showcase-note {
   font-size: 0.95rem;
   opacity: 0.75;
 }
 
+/* Scroll reveal for the sections under the stage. The hidden state
+   exists only when JS has armed it (.js-reveal on <html>), so
+   no-JS readers and reduced-motion readers never lose content. */
+.js-reveal .reveal {
+  opacity: 0;
+  transform: translateY(16px);
+  transition:
+    opacity 750ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 750ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.js-reveal .reveal.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@media (max-width: 40rem) {
+  .showcase-canvas {
+    height: 20rem;
+  }
+
+  .showcase-overlay {
+    left: 0.5rem;
+    max-width: 16rem;
+    top: 0.5rem;
+  }
+}
 /* Phase 4 composition: @swcstudio/ui ports on the landing surface.
    Spacing only, plus ink overrides so the token-driven cards read on the
    dark landing gradient. No motion here — each port owns its animation
@@ -422,5 +502,15 @@ code,
 @media (prefers-reduced-motion: reduce) {
   .landing-enter {
     animation: none;
+  }
+
+  .landing-caption {
+    animation: none;
+  }
+
+  .js-reveal .reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
   }
 }
