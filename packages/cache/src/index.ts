@@ -1,0 +1,220 @@
+/**
+ * Caching (SPE-47630). One `Cache` interface — get/set/delete,
+ * per-entry TTL, invalidation by tag — with the embedded in-memory
+ * adapter. The eviction policy is LRU: when the cache is full, the
+ * least-recently-used entry goes (a `get` counts as use). Expiry
+ * is lazy — an expired entry is a miss the next time it is
+ * touched, and is swept then — so behaviour is fully determined
+ * by the injectable clock and no timers run.
+ *
+ * External adapters (Redis-class) implement the same surface and
+ * run the shared contract in `test/contract.ts`.
+ */
+export interface CacheClock {
+  now(): number
+}
+
+export interface SetOptions {
+  /** Time to live for this entry; falls back to the cache default, else no expiry. */
+  ttlMs?: number
+  tags?: ReadonlyArray<string>
+}
+
+export interface CacheStats {
+  size: number
+  hits: number
+  misses: number
+  evictions: number
+  expirations: number
+}
+
+export interface Cache {
+  get<T>(key: string): Promise<T | undefined>
+  set<T>(key: string, value: T, options?: SetOptions): Promise<void>
+  delete(key: string): Promise<boolean>
+  has(key: string): Promise<boolean>
+  /**
+   * Read-through: returns the cached value, or runs `factory`
+   * once (concurrent callers share the in-flight call), caches
+   * its result, and returns it. A rejected factory caches nothing.
+   */
+  getOrSet<T>(key: string, factory: () => Promise<T> | T, options?: SetOptions): Promise<T>
+  /** Remove every entry carrying `tag`; returns how many were removed. */
+  invalidateTag(tag: string): Promise<number>
+  clear(): Promise<void>
+  stats(): CacheStats
+}
+
+export interface MemoryCacheOptions {
+  /** LRU capacity. Default 1000. */
+  maxEntries?: number
+  defaultTtlMs?: number
+  clock?: CacheClock
+}
+
+interface Entry {
+  value: unknown
+  expiresAt: number
+  tags: ReadonlyArray<string>
+}
+
+class MemoryCache implements Cache {
+  readonly #entries = new Map<string, Entry>()
+  readonly #tagIndex = new Map<string, Set<string>>()
+  readonly #inflight = new Map<string, Promise<unknown>>()
+  readonly #maxEntries: number
+  readonly #defaultTtlMs: number | undefined
+  readonly #clock: CacheClock
+  #hits = 0
+  #misses = 0
+  #evictions = 0
+  #expirations = 0
+
+  constructor(options: MemoryCacheOptions) {
+    this.#maxEntries = options.maxEntries ?? 1000
+    this.#defaultTtlMs = options.defaultTtlMs
+    this.#clock = options.clock ?? { now: () => Date.now() }
+  }
+
+  #isExpired(entry: Entry): boolean {
+    return entry.expiresAt <= this.#clock.now()
+  }
+
+  #remove(key: string): boolean {
+    const entry = this.#entries.get(key)
+    if (!entry) {
+      return false
+    }
+    this.#entries.delete(key)
+    for (const tag of entry.tags) {
+      const keys = this.#tagIndex.get(tag)
+      if (keys) {
+        keys.delete(key)
+        if (keys.size === 0) {
+          this.#tagIndex.delete(tag)
+        }
+      }
+    }
+    return true
+  }
+
+  /** Fetch a live entry, sweeping (and counting) it if expired. */
+  #live(key: string): Entry | undefined {
+    const entry = this.#entries.get(key)
+    if (!entry) {
+      return undefined
+    }
+    if (this.#isExpired(entry)) {
+      this.#remove(key)
+      this.#expirations += 1
+      return undefined
+    }
+    return entry
+  }
+
+  get<T>(key: string): Promise<T | undefined> {
+    const entry = this.#live(key)
+    if (!entry) {
+      this.#misses += 1
+      return Promise.resolve(undefined)
+    }
+    this.#hits += 1
+    // LRU: a read is a use — move the entry to the recent end.
+    this.#entries.delete(key)
+    this.#entries.set(key, entry)
+    return Promise.resolve(entry.value as T)
+  }
+
+  set<T>(key: string, value: T, options?: SetOptions): Promise<void> {
+    const ttlMs = options?.ttlMs ?? this.#defaultTtlMs
+    const entry: Entry = {
+      value,
+      expiresAt: ttlMs === undefined ? Number.POSITIVE_INFINITY : this.#clock.now() + ttlMs,
+      tags: options?.tags ?? [],
+    }
+    this.#remove(key)
+    this.#entries.set(key, entry)
+    for (const tag of entry.tags) {
+      let keys = this.#tagIndex.get(tag)
+      if (!keys) {
+        keys = new Set()
+        this.#tagIndex.set(tag, keys)
+      }
+      keys.add(key)
+    }
+    while (this.#entries.size > this.#maxEntries) {
+      const oldest = this.#entries.keys().next().value as string
+      this.#remove(oldest)
+      this.#evictions += 1
+    }
+    return Promise.resolve()
+  }
+
+  delete(key: string): Promise<boolean> {
+    if (!this.#live(key)) {
+      return Promise.resolve(false)
+    }
+    return Promise.resolve(this.#remove(key))
+  }
+
+  async has(key: string): Promise<boolean> {
+    return this.#live(key) !== undefined
+  }
+
+  async getOrSet<T>(key: string, factory: () => Promise<T> | T, options?: SetOptions): Promise<T> {
+    const cached = await this.get<T>(key)
+    if (cached !== undefined) {
+      return cached
+    }
+    const existing = this.#inflight.get(key)
+    if (existing) {
+      return existing as Promise<T>
+    }
+    const pending = (async () => {
+      const value = await factory()
+      await this.set(key, value, options)
+      return value
+    })()
+    this.#inflight.set(key, pending)
+    try {
+      return await pending
+    } finally {
+      this.#inflight.delete(key)
+    }
+  }
+
+  invalidateTag(tag: string): Promise<number> {
+    const keys = [...(this.#tagIndex.get(tag) ?? [])]
+    let removed = 0
+    for (const key of keys) {
+      if (this.#remove(key)) {
+        removed += 1
+      }
+    }
+    return Promise.resolve(removed)
+  }
+
+  clear(): Promise<void> {
+    this.#entries.clear()
+    this.#tagIndex.clear()
+    return Promise.resolve()
+  }
+
+  stats(): CacheStats {
+    // Report only live entries; sweep expired ones lazily here too.
+    for (const key of [...this.#entries.keys()]) {
+      this.#live(key)
+    }
+    return {
+      size: this.#entries.size,
+      hits: this.#hits,
+      misses: this.#misses,
+      evictions: this.#evictions,
+      expirations: this.#expirations,
+    }
+  }
+}
+
+export function createMemoryCache(options: MemoryCacheOptions = {}): Cache {
+  return new MemoryCache(options)
+}
