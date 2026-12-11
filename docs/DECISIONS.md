@@ -111,3 +111,18 @@ locked program decision.
 | Cross-backend parity (design point) | Bitwise EQUAL wasm vs fallback                                           | physics.integrate at N=0/1/8192/100000 bitwise-identical (Uint32-pair compare); sort.asc total order (signed zero, NaN last), map.square, reduce.sum parity OK. WASM 17.4 ms vs fallback 51.8 ms at 100k x 4 — pool wins 3.0x, inside the 16.7 ms frame budget at kernel depth.                                                         |
 | Scene port verification             | Graph proof passed against real three 0.186.1                            | 27 swarm / 3 rotors / 19 crown pieces, 8 instanced systems, one Points draw call, fixed DPR 2, pointer lean moves camera, dispose frees 119 geometries + renderer. tsc --noEmit exit 0 (example, react, ui, docs).                                                                                                                      |
 | Realm execution limits (this run)   | Recorded, not worked around                                              | Sandbox mounts are noexec: biome binary, rspack native binding and the napi .node all fail "failed to map segment from shared object"; /tmp is noexec tmpfs; no network (registry EACCES), no git/gh/deno/chromium. Rstest/EMP builds, deno build, scaffold proof, browser proofs and lockfile regen are host gates (v0.3-HOST-RUN.md). |
+
+## v0.4 programme — HITL rulings (Ove, 2026-12-11)
+
+Recorded at materialisation. These are owner decisions taken via
+HITL cards on the Ultrathink plan (session
+`a649934b-0331-409f-bbed-8dba405b82f5`); where they differ from the
+plan's recommended defaults, the ruling wins and the plan text is
+not re-litigated.
+
+| Decision | Ruling | Reason / consequence |
+| --- | --- | --- |
+| Milestone name + version | **v0.4.0 Full Stack** | Owner's choice from the plan's options (v0.4.0 Full Stack / v1.0.0 Full Stack / name later). Anchors the Linear milestone `7f37f425-280f-4200-b71d-4a7da8daa1a3`, this roadmap section and requirements R27–R38. |
+| Full-stack scope line | **Ship EVERYTHING listed as framework code** — supersedes the plan's "recipes for stateful" default | Auth & sessions, database/ORM & migrations, file upload/storage, transactional email, background jobs/queues, caching, i18n runtime and deployment targets are framework code with CI proof, not RECIPE_ONLY. Stateful pieces are designed testable-in-CI (embedded/test adapters + contract tests) so the CI-provability standard still holds. Recipes remain only as documentation around shipped code. Consequence: the plan's Phase 1 split into Phase 1 (Foundation) + Phase 2 (Full-Stack Capabilities); the milestone runs six phases. |
+| GitBook hosting model | **Self-hosted open-source GitBook on the VPS** — supersedes the plan's "SaaS + GitHub sync" default | Phase 5 includes standing the service up on the VPS: deployment, update/patching ownership and uptime are ours. Content lives as markdown in-repo, so GitBook stays a replaceable rendering layer; exit ramp = repoint the same content tree at another renderer (Rspress-class) or GitBook SaaS without a content migration. CI never depends on the live service. |
+| Marketing site hosting | **Live deployment to Vercel authorised in this programme** — supersedes the plan's "recipe only, no deploy" default | Phase 4 includes the deploy step + live-URL verification, not just build-output proof + recipe. The build stays Vercel-compatible with the transferables-only browser pool path (no SharedArrayBuffer assumption), so the deployment does not fork the app's architecture. |

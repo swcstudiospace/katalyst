@@ -532,3 +532,67 @@ Linear/Notion mirrors remain host gates — runbook:
   real-browser COOP/COEP receipt host-side.
 - Phase 6 (docs): showcase guide **landed**; parity expansion
   continues; live deploy owner-gated (prep-only).
+
+## Milestone v0.4.0 — Full Stack (materialised 2026-12-11)
+
+- Planning: Ultrathink session `a649934b-0331-409f-bbed-8dba405b82f5`,
+  status planned. Full plan: `.planning/milestones/v0.4-PLAN.md`;
+  brief: `~/workspace/katalyst-v04-uplift-prompt.md` (Muse workspace).
+- Tracking: Linear milestone "v0.4.0 Full Stack" (id
+  `7f37f425-280f-4200-b71d-4a7da8daa1a3`) on project P-SPE-12 with 6
+  phase issues (SPE-47614–SPE-47619) + 26 sub-issues
+  (SPE-47620–SPE-47645), all Backlog; Notion mirrors under the v0.1
+  program page (v0.4 program page
+  `433bc1a0-c7ae-81ba-ad67-ffe8d47a5a18`). Full map: TRACKING-MAP.md
+  in the v0.4 goal workspace.
+- Planning branch: `planning/v0.4-full-stack` (this section's
+  commit) — pushed, NOT merged; it lands with Phase 1's PR, per the
+  v0.2 precedent.
+
+### Locked HITL decisions (Ove, 2026-12-11 — these override plan defaults)
+
+1. **Milestone name:** "v0.4.0 Full Stack".
+2. **Scope line: ship EVERYTHING as framework code.** Auth &
+   sessions, database/ORM & migrations, file upload/storage,
+   transactional email, background jobs/queues, caching, i18n
+   runtime and deployment targets are all framework code with CI
+   proof (embedded/test adapters + contract tests). The plan's
+   "recipes for stateful" default is superseded; recipes document
+   shipped code only. Consequence: the plan's Phase 1 split into
+   Phase 1 (Foundation) + Phase 2 (Full-Stack Capabilities);
+   phases renumbered 1–6.
+3. **GitBook: self-hosted on the VPS.** The docs phase stands up
+   the open-source GitBook service on the VPS (deployment,
+   patching/update ownership, uptime). Content stays in-repo
+   markdown; exit ramp in DECISIONS.md. Supersedes the plan's
+   SaaS + GitHub sync default.
+4. **Marketing site: live Vercel deployment authorised.** Phase 4
+   includes the deploy step + live-URL verification. Supersedes
+   the plan's recipe-only default.
+
+### Phase map
+
+- Phase 1 (SPE-47614) Full-Stack Foundation — 5 subs
+  (SPE-47620–47624): inventory, validator, server template, thin
+  builds, docs manifest + harness.
+- Phase 2 (SPE-47615) Full-Stack Capabilities — 9 subs
+  (SPE-47625–47633): auth, database, storage, email, jobs,
+  caching, i18n, deployment targets, recipes + reference app.
+- Phase 3 (SPE-47616) Default Page & Scene Package — 3 subs
+  (SPE-47634–47636): cube-field bench, packages/scene, default
+  page + template.
+- Phase 4 (SPE-47617) Marketing Website & Vercel Deploy — 3 subs
+  (SPE-47637–47639): apps/marketing, claims sweep, live deploy.
+- Phase 5 (SPE-47618) GitBook Migration & Brand — 4 subs
+  (SPE-47640–47643): brand kit, self-hosted GitBook stand-up,
+  content migration + parity, Rspress retirement.
+- Phase 6 (SPE-47619) SOTA Closeout — 2 subs (SPE-47644–47645):
+  programme-diff audit, records reconciliation + milestone close.
+
+## Current position (v0.4)
+
+- v0.4.0 materialised 2026-12-11 (this branch). **Phase 1
+  (SPE-47614) is next** — no v0.4 code has been executed yet.
+- Ship rule (v0.4): Muse Code Review 5/5 + all-green CI on
+  every PR; Greptile skipped; phase exits verified on merged main
+  with uncached CI.
