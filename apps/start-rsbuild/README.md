@@ -44,6 +44,10 @@ inside EMP; this app is the server path.
   them unset the auth routes answer 503. Proof over HTTP under
   Node and Deno:
   [`.planning/research/AUTH-TEMPLATE-PROOF.md`](../../.planning/research/AUTH-TEMPLATE-PROOF.md).
+- **Deployment targets** — `@swcstudio/deploy` generates this
+  template's `vercel.json` (committed; a test in the deploy
+  package asserts it equals the generator output) and states the
+  build-output contracts for the node/deno/vercel/static targets.
 - **Uploads / storage** — `@swcstudio/storage` wired in
   `src/storage.ts` (disk adapter, `UPLOAD_DIR`): `POST /api/upload`
   takes a multipart `file` field under a 1 MiB limit and a
