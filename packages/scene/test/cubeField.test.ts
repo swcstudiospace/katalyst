@@ -1,0 +1,145 @@
+import { describe, expect, it } from '@rstest/core'
+import {
+  applyImpulse,
+  CubeField,
+  clampSpeeds,
+  IMPULSE_MAX_ADD,
+  MAX_SPEED,
+  makeInitialCubeState,
+  steerTowardTargets,
+} from '../src/cubeField'
+import { formationTargets } from '../src/formations'
+
+function maxSpeed(state: Float64Array): number {
+  let max = 0
+  for (let i = 0; i < state.length; i += 6) {
+    const speed = Math.hypot(state[i + 3] as number, state[i + 4] as number, state[i + 5] as number)
+    if (speed > max) {
+      max = speed
+    }
+  }
+  return max
+}
+
+function meanDistanceToTargets(state: Float64Array, targets: Float64Array): number {
+  let sum = 0
+  for (let i = 0; i < state.length; i += 6) {
+    const t = (i / 6) * 3
+    sum += Math.hypot(
+      (state[i] as number) - (targets[t] as number),
+      (state[i + 1] as number) - (targets[t + 1] as number),
+      (state[i + 2] as number) - (targets[t + 2] as number),
+    )
+  }
+  return sum / (state.length / 6)
+}
+
+describe('makeInitialCubeState', () => {
+  it('starts on the orbit formation with finite, capped velocities', () => {
+    const state = makeInitialCubeState(200)
+    expect(state).toHaveLength(200 * 6)
+    for (const value of state) {
+      expect(Number.isFinite(value)).toBe(true)
+    }
+    expect(maxSpeed(state)).toBeLessThanOrEqual(MAX_SPEED)
+  })
+})
+
+describe('clampSpeeds', () => {
+  it('caps over-limit speeds and zeroes NaN velocities', () => {
+    const state = new Float64Array([0, 0, 0, 100, 0, 0, 0, 0, 0, Number.NaN, 1, 1])
+    clampSpeeds(state, MAX_SPEED)
+    expect(state[3]).toBe(MAX_SPEED)
+    expect(state[9]).toBe(0)
+    expect(state[10]).toBe(0)
+    expect(state[11]).toBe(0)
+  })
+})
+
+describe('applyImpulse', () => {
+  it('pushes cubes away from the origin, capped per cube and overall', () => {
+    const state = makeInitialCubeState(64)
+    const before = Float64Array.from(state)
+    applyImpulse(state, [0, 0, 0], 1)
+    // Every cube gained speed but none exceeds the global cap, and
+    // no cube's velocity jump exceeds the per-cube impulse cap
+    // (plus the initial drift).
+    expect(maxSpeed(state)).toBeLessThanOrEqual(MAX_SPEED)
+    for (let i = 0; i < state.length; i += 6) {
+      const dv = Math.hypot(
+        (state[i + 3] as number) - (before[i + 3] as number),
+        (state[i + 4] as number) - (before[i + 4] as number),
+        (state[i + 5] as number) - (before[i + 5] as number),
+      )
+      expect(dv).toBeLessThanOrEqual(IMPULSE_MAX_ADD + 1e-9)
+    }
+    for (const value of state) {
+      expect(Number.isFinite(value)).toBe(true)
+    }
+  })
+
+  it('never produces NaN when a cube sits exactly on the impulse origin', () => {
+    const state = new Float64Array([0, 0, 0, 0, 0, 0])
+    applyImpulse(state, [0, 0, 0], 5)
+    for (const value of state) {
+      expect(Number.isFinite(value)).toBe(true)
+    }
+    expect(maxSpeed(state)).toBeGreaterThan(0)
+  })
+})
+
+describe('steerTowardTargets', () => {
+  it('adds velocity toward the targets', () => {
+    const state = new Float64Array([0, 0, 0, 0, 0, 0])
+    const targets = new Float64Array([10, 0, 0])
+    steerTowardTargets(state, targets, 0.05)
+    expect(state[3]).toBeCloseTo(0.5)
+    expect(state[4]).toBe(0)
+    expect(state[5]).toBe(0)
+  })
+})
+
+describe('CubeField scheduler', () => {
+  it('coalesces concurrent beats like the v0.2 field scheduler', async () => {
+    const field = new CubeField(8)
+    const first = field.request('fallback')
+    const dropped = await field.request('fallback')
+    expect(dropped.backend).toBe('dropped')
+    const result = await first
+    expect(result.backend).toBe('fallback')
+    const telemetry = field.snapshot()
+    expect(telemetry.beats).toBe(2)
+    expect(telemetry.droppedStale).toBe(1)
+    expect(telemetry.cubeCount).toBe(8)
+    expect(telemetry.lastBackend).toBe('fallback')
+  }, 30_000)
+
+  it('steers the field toward a new formation over beats', async () => {
+    const field = new CubeField(120)
+    const grid = formationTargets('grid', 120)
+    const before = meanDistanceToTargets(field.currentState, grid)
+    field.setFormation('grid')
+    for (let beat = 0; beat < 240; beat++) {
+      await field.request('fallback')
+    }
+    const after = meanDistanceToTargets(field.currentState, grid)
+    expect(after).toBeLessThan(before * 0.5)
+    const telemetry = field.snapshot()
+    expect(telemetry.formation).toBe('grid')
+    expect(telemetry.morph).toBe(1)
+    for (const value of field.currentState) {
+      expect(Number.isFinite(value)).toBe(true)
+    }
+  }, 60_000)
+
+  it('applies a queued impulse on the next beat without NaN', async () => {
+    const field = new CubeField(32)
+    field.impulse([0, 0, 0], 2)
+    const result = await field.request('fallback')
+    expect(result.backend).toBe('fallback')
+    for (const value of result.state) {
+      expect(Number.isFinite(value)).toBe(true)
+    }
+    expect(maxSpeed(result.state)).toBeLessThanOrEqual(MAX_SPEED)
+  }, 30_000)
+})
