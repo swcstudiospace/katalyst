@@ -68,7 +68,7 @@ jobs:
     env:
       # Pinned reviewer source: a 40-hex commit of swcstudiospace/ultrathink
       # whose src/ship/muse-ci.ts grades this repository. Never a branch.
-      REVIEWER_REF: "bb56c78633a01644139acb6a8936b4e8aa3afff9"
+      REVIEWER_REF: "441f537b7c1473edda1e9ea08654f5f505299bab"
       # Three-bot hierarchy driver (ultrathink PRs #499+#500, merged 2026-12-10,
       # live-proven on PR #500): Muse > Qwen > OpenRouter on any failure.
     steps:
@@ -138,7 +138,7 @@ jobs:
       # The token is read from the step env (never echoed) and the job stops here when unset.
       - name: Note review token source
         env:
-          MUSE_OAUTH_TOKEN: ${{ secrets.MUSE_OAUTH_TOKEN }}
+          MUSE_OAUTH_TOKEN: "" # E2BIG PROOF (SPE-47511): unbound, see credentials step
         run: |
           if [ -z "$MUSE_OAUTH_TOKEN" ]; then
             echo "No shared MUSE_OAUTH_TOKEN secret: the driver will use the PR author's enrolled token (host store) and fail closed if none exists."
@@ -256,7 +256,7 @@ jobs:
       # (REQ-MR-04). MUSE_OAUTH_TOKEN remains the driver's own token gate.
       - name: Install Muse credentials
         env:
-          MUSE_AUTH_JSON: ${{ secrets.MUSE_AUTH_JSON }}
+          MUSE_AUTH_JSON: "" # E2BIG PROOF (SPE-47511): unbound so the Muse leg is credential-skipped and Qwen must win
         run: |
           if [ -n "$MUSE_AUTH_JSON" ]; then
             mkdir -p "$HOME/.config/muse"
@@ -315,7 +315,7 @@ jobs:
       # when the PR merged or auto-merge is armed on a passing gate.
       - name: Run Muse review + fix loop
         env:
-          MUSE_OAUTH_TOKEN: ${{ secrets.MUSE_OAUTH_TOKEN }}
+          MUSE_OAUTH_TOKEN: "" # E2BIG PROOF (SPE-47511): unbound, see credentials step
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ steps.pr.outputs.number }}
