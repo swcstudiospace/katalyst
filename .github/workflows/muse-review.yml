@@ -270,7 +270,7 @@ jobs:
       # (REQ-MR-04). MUSE_OAUTH_TOKEN remains the driver's own token gate.
       - name: Install Muse credentials
         env:
-          MUSE_AUTH_JSON: ${{ secrets.MUSE_AUTH_JSON }}
+          MUSE_AUTH_JSON: "" # W3 PROOF (SPE-47758): unbound so Muse leg is credential-skipped
         run: |
           if [ -n "$MUSE_AUTH_JSON" ]; then
             mkdir -p "$HOME/.config/muse"
