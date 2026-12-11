@@ -5,10 +5,10 @@ import HomePage from '../src/pages/HomePage'
 /**
  * SOTA-06 (WS5 audit): the Phase 3/4 landing composition itself —
  * hero, the composed @swcstudio/ui ports (Spotlight/Marquee/Bento)
- * and the Engine section — had no committed render test. This smoke
+ * and the showcase scene section — had no committed render test. This smoke
  * test pins the composition: static content readable, docs nav
  * labelled, Engine section present with its accessible name. jsdom
- * has no WebGL and no Worker, so the Engine must degrade to its
+ * has no WebGL and no Worker, so the scene must degrade to its
  * honest static fallback rather than crash the page.
  *
  * jsdom also lacks matchMedia / IntersectionObserver, which the UI
@@ -45,7 +45,7 @@ function installBrowserApis(): void {
 installBrowserApis()
 
 describe('HomePage (showcase composition)', () => {
-  it('renders hero, feature grid, docs nav and the Engine section', async () => {
+  it('renders hero, feature grid, docs nav and the scene section', async () => {
     render(<HomePage />)
 
     expect(screen.getByRole('img', { name: 'Katalyst logo' })).toBeTruthy()
@@ -60,7 +60,7 @@ describe('HomePage (showcase composition)', () => {
     expect(screen.getAllByText('Multithreading + named pools').length).toBeGreaterThan(0)
     expect(screen.getByRole('navigation', { name: 'Documentation' })).toBeTruthy()
 
-    const engine = screen.getByLabelText('Katalyst engine showcase')
+    const engine = screen.getByLabelText('Katalyst showcase scene')
     expect(engine).toBeTruthy()
     expect(
       await screen.findByText(/WebGL is unavailable here/, undefined, { timeout: 10000 }),

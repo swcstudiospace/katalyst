@@ -1,0 +1,201 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { expect, test } from '@playwright/test'
+
+/**
+ * v0.4 Phase 3 proof: the default page's showcase scene (SPE-47636).
+ *
+ * The v0.2/v0.3 proofs taught this repo how a page can lie: a static
+ * fallback that looks like success (SOTA-01), a pool that never
+ * engages, a toggle that changes nothing measurable. This spec
+ * asserts the three lies directly against the production build:
+ *
+ * 1. **The worker backend actually engages** on the default page:
+ *    the HUD's last-beat backend reads `pool` and the named pool's
+ *    own counters show submitted/completed beats. There is no
+ *    honest-fallback branch in this spec — the harness runs with
+ *    SwiftShader WebGL flags precisely so the pooled path is the
+ *    one under test; if the stage settles on its static hero, the
+ *    test fails.
+ * 2. **The pool-vs-fallback toggle measurably changes step time**:
+ *    median HUD step times are sampled on both routes and must
+ *    differ by a real margin (≥1.25× in either direction). The
+ *    direction is environment-dependent and the receipt records
+ *    it: the bench proves pooled-wins on kernel time (≈2.5–3× at
+ *    the shipped count), but in THIS harness the renderer is
+ *    SwiftShader — the main thread is saturated by software
+ *    rasterisation, so the pool's measured duration is dominated
+ *    by round-trip latency through the busy event loop while the
+ *    fallback's measures only its inline compute. What must never
+ *    happen is the lie this assertion catches: a toggle that
+ *    changes nothing measurable.
+ * 3. **Zero console errors** across the whole run — load, beats,
+ *    formation morphs, the toggle, and a click impulse.
+ *
+ * Plus the composition facts: exactly one h1, the shipped cube
+ * count in the HUD, and the formation sequence advancing under
+ * scroll (orbit → ring → scatter).
+ */
+
+const RESULT_TIMEOUT = 120_000
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b)
+  return sorted[Math.floor(sorted.length / 2)] as number
+}
+
+/** Sample distinct per-beat step times from the HUD readout. */
+async function sampleStepMs(page: import('@playwright/test').Page, samples: number) {
+  const values: number[] = []
+  let last = ''
+  const deadline = Date.now() + 90_000
+  while (values.length < samples && Date.now() < deadline) {
+    const text = await page.getByTestId('scene-step-ms').innerText()
+    if (text !== last && /\d/.test(text)) {
+      values.push(Number.parseFloat(text))
+      last = text
+    }
+    await page.waitForTimeout(300)
+  }
+  return values
+}
+
+/** Wait until the stage is ready and reporting measured pool beats. */
+async function waitForPooledBeats(page: import('@playwright/test').Page) {
+  await page.waitForFunction(
+    () => {
+      const hero = document.querySelector('.showcase-static')?.textContent ?? ''
+      if (/WebGL is unavailable here|could not start/.test(hero)) {
+        return 'static'
+      }
+      const ms = document.querySelector('[data-testid="scene-step-ms"]')?.textContent ?? ''
+      const backend = document.querySelector('[data-testid="scene-backend"]')?.textContent ?? ''
+      return /\d/.test(ms) && backend === 'pool' ? 'pooled' : false
+    },
+    undefined,
+    { timeout: RESULT_TIMEOUT },
+  )
+  const settled = await page.evaluate(
+    () => document.querySelector('[data-testid="scene-backend"]')?.textContent ?? '',
+  )
+  expect(settled).toBe('pool')
+}
+
+test('default page: pooled cube field, honest toggle, zero console errors', async ({ page }) => {
+  const consoleErrors: string[] = []
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text())
+  })
+  page.on('pageerror', (err) => {
+    consoleErrors.push(`pageerror: ${err.message}`)
+  })
+
+  await page.goto('/')
+  await expect(page.locator('h1')).toHaveCount(1)
+  await expect(page.locator('h1')).toHaveText('The engine under the framework')
+
+  // (1) The worker-backed pool engages and reports its own counters.
+  await waitForPooledBeats(page)
+  await expect(page.getByTestId('scene-cubes')).toContainText('16,000')
+  await expect(page.getByTestId('scene-pool-stats')).toContainText('submitted')
+  await expect(page.getByTestId('scene-formation')).toContainText('orbit')
+  await page.screenshot({ path: 'artifacts/scene-desktop-hero.png' })
+
+  const poolSamples = await sampleStepMs(page, 6)
+  expect(poolSamples.length).toBeGreaterThanOrEqual(4)
+  const poolMedian = median(poolSamples)
+
+  // Formation choreography: scroll the tall stage and watch the
+  // sequence advance orbit → ring, then on to scatter.
+  const stage = await page.evaluate(() => {
+    const section = document.querySelector('.showcase-scene') as HTMLElement
+    const top = section.getBoundingClientRect().top + window.scrollY
+    return { top, range: Math.max(1, section.offsetHeight - window.innerHeight) }
+  })
+  await page.evaluate(
+    ({ top, range }) => window.scrollTo(0, top + range * 0.3),
+    stage,
+  )
+  await expect(page.getByTestId('scene-formation')).toContainText('ring', {
+    timeout: RESULT_TIMEOUT,
+  })
+  await page.screenshot({ path: 'artifacts/scene-desktop-stage.png' })
+  await page.evaluate(
+    ({ top, range }) => window.scrollTo(0, top + range * 0.95),
+    stage,
+  )
+  await expect(page.getByTestId('scene-formation')).toContainText('scatter', {
+    timeout: RESULT_TIMEOUT,
+  })
+
+  // Back to the top so the stage is framed for the toggle sampling.
+  await page.evaluate(({ top }) => window.scrollTo(0, top), stage)
+
+  // Click impulse through the pool: beats keep completing after it.
+  const statsBefore = await page.getByTestId('scene-pool-stats').innerText()
+  await page.locator('.showcase-canvas').click({ position: { x: 400, y: 200 } })
+  await page.waitForTimeout(1500)
+  const statsAfter = await page.getByTestId('scene-pool-stats').innerText()
+  expect(statsAfter).not.toBe(statsBefore)
+
+  // (2) The toggle measurably changes the step time.
+  await page.getByRole('button', { name: /Backend:/ }).click()
+  await expect(page.getByTestId('scene-backend')).toHaveText('fallback', {
+    timeout: RESULT_TIMEOUT,
+  })
+  const fallbackSamples = await sampleStepMs(page, 6)
+  expect(fallbackSamples.length).toBeGreaterThanOrEqual(4)
+  const fallbackMedian = median(fallbackSamples)
+  console.log(
+    `toggle samples: pool median ${poolMedian} ms (${poolSamples.join(', ')}), ` +
+      `fallback median ${fallbackMedian} ms (${fallbackSamples.join(', ')})`,
+  )
+  const toggleRatio = Math.max(poolMedian, fallbackMedian) / Math.min(poolMedian, fallbackMedian)
+  expect(toggleRatio).toBeGreaterThan(1.25)
+
+  // And back — the pool route resumes.
+  await page.getByRole('button', { name: /Backend:/ }).click()
+  await expect(page.getByTestId('scene-backend')).toHaveText('pool', {
+    timeout: RESULT_TIMEOUT,
+  })
+
+  // (3) Zero console errors across everything above.
+  const receipt = {
+    provenAt: new Date().toISOString(),
+    userAgent: await page.evaluate(() => navigator.userAgent),
+    cubes: await page.getByTestId('scene-cubes').innerText(),
+    threads: await page.getByTestId('scene-threads').innerText(),
+    poolSamplesMs: poolSamples,
+    poolMedianMs: poolMedian,
+    fallbackSamplesMs: fallbackSamples,
+    fallbackMedianMs: fallbackMedian,
+    ratio: Number((fallbackMedian / poolMedian).toFixed(2)),
+    toggleNote:
+      'Pool duration here is round-trip latency through a SwiftShader-saturated event loop; kernel-time pooled-wins evidence is the CUBE-FIELD-BENCH record.',
+    formationsSeen: ['orbit', 'ring', 'scatter'],
+    consoleErrors,
+  }
+  mkdirSync('artifacts', { recursive: true })
+  writeFileSync('artifacts/scene-receipt.json', `${JSON.stringify(receipt, null, 2)}\n`)
+  console.log(`scene-proof receipt: ${JSON.stringify(receipt)}`)
+  expect(consoleErrors).toEqual([])
+})
+
+test.describe('mobile viewport', () => {
+  test.use({ viewport: { width: 390, height: 844 } })
+
+  test('default page boots pooled on a phone-sized viewport', async ({ page }) => {
+    const consoleErrors: string[] = []
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text())
+    })
+    page.on('pageerror', (err) => {
+      consoleErrors.push(`pageerror: ${err.message}`)
+    })
+
+    await page.goto('/')
+    await expect(page.locator('h1')).toHaveCount(1)
+    await waitForPooledBeats(page)
+    await page.screenshot({ path: 'artifacts/scene-mobile.png' })
+    expect(consoleErrors).toEqual([])
+  })
+})

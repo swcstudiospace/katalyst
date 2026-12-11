@@ -120,6 +120,12 @@ export interface ShowcaseSceneProps {
   formations?: readonly FormationName[]
   /** Called when the scrub enters a new formation. */
   onFormationChange?: (formation: FormationName, index: number) => void
+  /**
+   * Optional overlay rendered inside the sticky stage (caption
+   * cards, formation stories). Pointer events are disabled on the
+   * overlay container — the canvas keeps its clicks.
+   */
+  overlay?: React.ReactNode
   className?: string
 }
 
@@ -141,6 +147,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
     lowPowerCubeCount = LOW_POWER_CUBE_COUNT,
     formations = FORMATION_SEQUENCE,
     onFormationChange,
+    overlay,
     className,
   } = props
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -496,6 +503,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
           <div aria-hidden="true">
             <canvas ref={canvasRef} className="showcase-canvas" onClick={onCanvasClick} />
           </div>
+          {overlay ? <div className="showcase-overlay">{overlay}</div> : null}
           {hud.status !== 'ready' ? (
             <div className="showcase-static" role="status">
               <p className="showcase-static-title">Katalyst Engine</p>

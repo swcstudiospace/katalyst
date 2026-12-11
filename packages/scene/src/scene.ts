@@ -417,7 +417,7 @@ export async function createShowcaseScene(
   scene.fog = new THREE.Fog(CHARCOAL, 18, 46)
 
   const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 120)
-  camera.position.set(0, 2.4, 16)
+  camera.position.set(0, 2.4, 20)
   const syncAspect = (): void => {
     const w = canvas.clientWidth || 1
     const h = canvas.clientHeight || 1
@@ -458,7 +458,7 @@ export async function createShowcaseScene(
   // rates and phases are precomputed once (deterministic); a frame
   // only writes matrices from the physics state.
   const cubes = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(0.2, 0.2, 0.2),
+    new THREE.BoxGeometry(0.13, 0.13, 0.13),
     rig.materials.unit,
     cubeCount,
   )

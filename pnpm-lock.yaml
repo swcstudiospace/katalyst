@@ -54,6 +54,9 @@ importers:
       '@swcstudio/react':
         specifier: workspace:*
         version: link:../../packages/react
+      '@swcstudio/scene':
+        specifier: workspace:*
+        version: link:../../packages/scene
       '@swcstudio/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -564,7 +567,7 @@ importers:
   packages/scene:
     dependencies:
       '@swcstudio/multithreading':
-        specifier: workspace:*
+        specifier: 0.1.0
         version: link:../multithreading
       animejs:
         specifier: 4.5.0

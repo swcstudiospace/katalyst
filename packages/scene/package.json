@@ -1,6 +1,6 @@
 {
   "dependencies": {
-    "@swcstudio/multithreading": "workspace:*",
+    "@swcstudio/multithreading": "0.1.0",
     "animejs": "4.5.0",
     "three": "0.186.1"
   },
