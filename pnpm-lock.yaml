@@ -57,6 +57,9 @@ importers:
       '@swcstudio/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@swcstudio/validation':
+        specifier: workspace:*
+        version: link:../../packages/validation
       '@tanstack/react-form':
         specifier: 1.33.6
         version: 1.33.6(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -348,6 +351,28 @@ importers:
       typescript:
         specifier: ^5.3.0
         version: 5.9.2
+
+  packages/validation:
+    dependencies:
+      '@standard-schema/spec':
+        specifier: 1.1.0
+        version: 1.1.0
+      valibot:
+        specifier: 1.6.0
+        version: 1.6.0(typescript@5.9.3)
+    devDependencies:
+      '@biomejs/biome':
+        specifier: 2.6.10
+        version: 2.6.10
+      '@rslib/core':
+        specifier: 1.1.1
+        version: 1.1.1(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(typescript@5.9.3)
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(@module-federation/runtime-tools@2.9.7)(core-js@3.51.0)(jsdom@31.0.1)
+      typescript:
+        specifier: ^5.3.0
+        version: 5.9.3
 
 packages:
 
@@ -5585,6 +5610,14 @@ packages:
   utils-merge@1.0.1:
     resolution: {integrity: sha512-pMZTvIkT1d+TFGvDOqodOclx0QWkkgi6Tdoa8gC8ffGAAqz9pzPTZWAybbsHHoED/ztMtkv/VoYTYyShUn81hA==}
     engines: {node: '>= 0.4.0'}
+
+  valibot@1.6.0:
+    resolution: {integrity: sha512-r8Cpu38zehdfONp8KbtWDDAFR3S3sklmSm0hAn61yC5WUKJvMr4LTds+c3kQqkjw4bKliHlo29doqZk0mbiTXQ==}
+    peerDependencies:
+      typescript: '>=5'
+    peerDependenciesMeta:
+      typescript:
+        optional: true
 
   varint@6.0.0:
     resolution: {integrity: sha512-cXEIW6cfr15lFv563k4GuVuW/fiwjknytD37jIOLSdSWuOI6WnO/oKwmP2FQTU2l01LP8/M5TSAJpzUaGe3uWg==}
@@ -11493,6 +11526,10 @@ snapshots:
   utila@0.4.0: {}
 
   utils-merge@1.0.1: {}
+
+  valibot@1.6.0(typescript@5.9.3):
+    optionalDependencies:
+      typescript: 5.9.3
 
   varint@6.0.0: {}
 

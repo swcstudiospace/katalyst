@@ -1,7 +1,21 @@
 import { useForm } from '@tanstack/react-form'
 import { useState } from 'react'
+import { ageSchema, emailSchema, nameSchema } from './personSchema'
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+/**
+ * Field errors arrive as strings from function validators and as
+ * Standard Schema issue objects from schema validators; render the
+ * message either way.
+ */
+function errorText(error: unknown): string {
+  if (typeof error === 'string') {
+    return error
+  }
+  if (error && typeof error === 'object' && 'message' in error) {
+    return String((error as { message: unknown }).message)
+  }
+  return String(error)
+}
 
 export default function PersonForm() {
   const [submittedName, setSubmittedName] = useState<string | null>(null)
@@ -25,12 +39,7 @@ export default function PersonForm() {
         void form.handleSubmit()
       }}
     >
-      <form.Field
-        name="name"
-        validators={{
-          onChange: ({ value }) => (value.trim() ? undefined : 'Name is required'),
-        }}
-      >
+      <form.Field name="name" validators={{ onChange: nameSchema }}>
         {(field) => (
           <div>
             <label htmlFor="person-name">Full name</label>
@@ -41,19 +50,13 @@ export default function PersonForm() {
               onChange={(event) => field.handleChange(event.target.value)}
             />
             {field.state.meta.isTouched && field.state.meta.errors.length ? (
-              <div className="field-error">{field.state.meta.errors.join(', ')}</div>
+              <div className="field-error">{field.state.meta.errors.map(errorText).join(', ')}</div>
             ) : null}
           </div>
         )}
       </form.Field>
 
-      <form.Field
-        name="email"
-        validators={{
-          onChange: ({ value }) =>
-            EMAIL_PATTERN.test(value) ? undefined : 'Enter a valid email address',
-        }}
-      >
+      <form.Field name="email" validators={{ onChange: emailSchema }}>
         {(field) => (
           <div>
             <label htmlFor="person-email">Email</label>
@@ -64,18 +67,13 @@ export default function PersonForm() {
               onChange={(event) => field.handleChange(event.target.value)}
             />
             {field.state.meta.isTouched && field.state.meta.errors.length ? (
-              <div className="field-error">{field.state.meta.errors.join(', ')}</div>
+              <div className="field-error">{field.state.meta.errors.map(errorText).join(', ')}</div>
             ) : null}
           </div>
         )}
       </form.Field>
 
-      <form.Field
-        name="age"
-        validators={{
-          onChange: ({ value }) => (value >= 18 ? undefined : 'Must be at least 18'),
-        }}
-      >
+      <form.Field name="age" validators={{ onChange: ageSchema }}>
         {(field) => (
           <div>
             <label htmlFor="person-age">Age</label>
@@ -87,7 +85,7 @@ export default function PersonForm() {
               onChange={(event) => field.handleChange(event.target.valueAsNumber || 0)}
             />
             {field.state.meta.isTouched && field.state.meta.errors.length ? (
-              <div className="field-error">{field.state.meta.errors.join(', ')}</div>
+              <div className="field-error">{field.state.meta.errors.map(errorText).join(', ')}</div>
             ) : null}
           </div>
         )}
