@@ -1,0 +1,23 @@
+import { createObservability } from '@swcstudio/observability'
+import { v } from '@swcstudio/validation'
+import { defineEnv } from '@swcstudio/validation/env'
+
+const { logger } = createObservability()
+
+/**
+ * The server template's environment contract (host process side).
+ * Declared on the framework validation surface; `loadServerEnv`
+ * runs it before the server binds a port, so a malformed env fails
+ * the boot with named keys — never mid-request. Apps extend this
+ * schema with their own required keys.
+ */
+export const serverEnvSchema = v.object({
+  NODE_ENV: v.optional(v.string(), 'development'),
+  PORT: v.optional(v.pipe(v.string(), v.regex(/^\d+$/, 'PORT must be a port number')), '3210'),
+})
+
+export async function loadServerEnv() {
+  const env = await defineEnv(serverEnvSchema)
+  logger.info('server env validated', { nodeEnv: env.NODE_ENV, port: env.PORT })
+  return env
+}
