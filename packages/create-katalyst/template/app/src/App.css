@@ -291,6 +291,13 @@ code,
   position: relative;
 }
 
+/* Degraded modes (no WebGL, failed start, reduced motion): nothing
+   scrubs, so the tall pin collapses to a compact static stage
+   instead of ~240vh of frozen scrolling. */
+.showcase-scene--static {
+  height: auto;
+}
+
 .showcase-sticky {
   position: sticky;
   top: 0.5rem;

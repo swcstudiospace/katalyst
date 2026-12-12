@@ -38,6 +38,18 @@ import { expect, test } from '@playwright/test'
 
 const RESULT_TIMEOUT = 120_000
 
+// Pin the device signals lowPowerDevice() reads, so the proof
+// always exercises the shipped 16,000-cube design point instead of
+// stepping down to the 4,000 low-power tier on small CI hosts
+// (hardwareConcurrency <= 4 or deviceMemory <= 4 would otherwise
+// make the cube-count assertion host-dependent).
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 })
+    Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 })
+  })
+})
+
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b)
   return sorted[Math.floor(sorted.length / 2)] as number

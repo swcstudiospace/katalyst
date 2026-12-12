@@ -293,6 +293,9 @@ export class CubeField {
   private morphFrom: Float64Array
   private morphTo: Float64Array
   private morphT = 1
+  /** Bumped by every setFormation; a beat captures it so its
+   *  rollback can tell its own morph from a newer one. */
+  private morphEpoch = 0
   private readonly seed: number
   private inFlight = false
   private pendingBeat = false
@@ -332,6 +335,7 @@ export class CubeField {
     if (name === this.formation && this.morphT >= 1) {
       return
     }
+    this.morphEpoch += 1
     this.morphFrom = this.effectiveTargets()
     this.morphTo = formationTargets(name, this.count, this.seed)
     this.morphT = 0
@@ -415,6 +419,7 @@ export class CubeField {
     // already hands the buffer to the pool on every beat.
     const snapshot = this.state.slice()
     const morphTBefore = this.morphT
+    const morphEpochBefore = this.morphEpoch
     const drained = this.impulses
     this.impulses = []
     // Impulses and steering are inputs to this beat's integration.
@@ -442,7 +447,13 @@ export class CubeField {
       return { state: advanced, backend, durationMs, queueFull: false }
     } catch (error) {
       this.state.set(snapshot)
-      this.morphT = morphTBefore
+      // Roll the morph back only if it is still this beat's morph:
+      // a setFormation that landed while the beat was in flight
+      // starts a NEW morph at 0, and restoring the old progress
+      // over it would start it part-way through (or settled).
+      if (this.morphEpoch === morphEpochBefore) {
+        this.morphT = morphTBefore
+      }
       this.impulses = [...drained, ...this.impulses]
       if (isQueueFull(error)) {
         this.telemetry.queueFull += 1

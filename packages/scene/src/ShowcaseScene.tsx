@@ -413,6 +413,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
 
       const clockStart = performance.now()
       let beatPending = false
+      let beatFailureNoted = false
 
       const pushHud = (): void => {
         // SOTA-04 discipline: the HUD timer must not re-render while
@@ -445,11 +446,19 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
               if (cancelled || beat.backend === 'dropped') {
                 return
               }
+              if (beatFailureNoted) {
+                // A successful beat clears the failure note — the
+                // HUD must not keep reporting a failure the field
+                // has recovered from.
+                beatFailureNoted = false
+                setPartial({ note: null })
+              }
               active.setCubes(beat.state, timeSec)
               active.update(scrubState.v, timeSec)
             })
             .catch((error: unknown) => {
               beatPending = false
+              beatFailureNoted = true
               setPartial({
                 note: `Cube beat failed (${error instanceof Error ? error.message : String(error)}) — keeping the last good frame.`,
                 telemetry: field.snapshot(),
@@ -536,12 +545,15 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
   const formation = telemetry?.formation ?? formations[0] ?? 'orbit'
   const morph = telemetry?.morph ?? 1
 
+  // Degraded modes (no WebGL, failed start, reduced motion) never
+  // scrub, so the tall pin would be a long frozen scroll — the
+  // static modifier collapses the section to a compact stage.
+  const isStatic = hud.status === 'no-webgl' || hud.status === 'failed' || hud.reducedMotion
+  const sectionClass = ['showcase-scene', isStatic ? 'showcase-scene--static' : null, className]
+    .filter(Boolean)
+    .join(' ')
   return (
-    <section
-      ref={sectionRef}
-      className={className ? `showcase-scene ${className}` : 'showcase-scene'}
-      aria-label="Katalyst showcase scene"
-    >
+    <section ref={sectionRef} className={sectionClass} aria-label="Katalyst showcase scene">
       <div className="showcase-sticky">
         <div className="showcase-stage">
           <div aria-hidden="true">

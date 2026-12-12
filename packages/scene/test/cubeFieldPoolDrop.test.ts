@@ -141,3 +141,22 @@ describe('CubeField failed beats (integration error)', () => {
     expect(field.snapshot().impulses).toBe(1)
   }, 30_000)
 })
+
+describe('CubeField morph rollback (concurrent setFormation)', () => {
+  it("does not roll a newer morph back to the failed beat's progress", async () => {
+    gate.mode = 'full'
+    const field = new CubeField(32)
+    expect(field.snapshot().formation).toBe('orbit')
+    expect(field.snapshot().morph).toBe(1)
+
+    const inFlight = field.request('pool')
+    // Lands while the beat is in flight: a NEW morph starts at 0.
+    field.setFormation('grid')
+    const result = await inFlight
+    expect(result.queueFull).toBe(true)
+    expect(field.snapshot().formation).toBe('grid')
+    // The rollback must not restore the old morph's settled
+    // progress (1) over the new morph: it starts from 0.
+    expect(field.snapshot().morph).toBe(0)
+  }, 30_000)
+})
