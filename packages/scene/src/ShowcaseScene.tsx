@@ -306,7 +306,13 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       }
       measure()
 
-      let formationIndex = 0
+      // Starts at -1, not 0: the first applyFormation call (the
+      // startup applyScrub below) must APPLY the sequence's first
+      // formation — with 0, a custom sequence whose first entry is
+      // not the field's 'orbit' default would never be applied (nor
+      // reported via onFormationChange) until the scroll crossed
+      // into the second formation.
+      let formationIndex = -1
       const applyFormation = (progress: number): void => {
         if (formations.length === 0) {
           return

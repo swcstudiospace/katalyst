@@ -4,6 +4,7 @@ import {
   CubeField,
   clampCubeCount,
   clampSpeeds,
+  DEFAULT_CUBE_COUNT,
   IMPULSE_MAX_ADD,
   MAX_CUBE_COUNT,
   MAX_PENDING_IMPULSES,
@@ -143,6 +144,14 @@ describe('CubeField scheduler', () => {
     expect(clampCubeCount(MAX_CUBE_COUNT)).toBe(MAX_CUBE_COUNT)
     expect(clampCubeCount(100_000)).toBe(MAX_CUBE_COUNT)
     expect(new CubeField(100_000).snapshot().cubeCount).toBe(MAX_CUBE_COUNT)
+  })
+
+  it('falls back to the default count for a NaN count instead of sizing from NaN', () => {
+    // Math.floor/Math.min/Math.max all propagate NaN, so an
+    // unguarded clamp would size the field (and the mesh) from NaN.
+    expect(clampCubeCount(Number.NaN)).toBe(DEFAULT_CUBE_COUNT)
+    expect(clampCubeCount(Number.POSITIVE_INFINITY)).toBe(MAX_CUBE_COUNT)
+    expect(new CubeField(Number.NaN).snapshot().cubeCount).toBe(DEFAULT_CUBE_COUNT)
   })
 
   it('bounds the pending-impulse queue, dropping the oldest beyond the cap', async () => {

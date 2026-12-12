@@ -23,7 +23,11 @@ export function makeRng(seed: number): () => number {
   let state = seed >>> 0
   return (): number => {
     state = (state * 1664525 + 1013904223) >>> 0
-    return state / 0xffffffff
+    // Divide by 2^32, not 2^32 − 1: state can be exactly 0xffffffff,
+    // and the [0, 1) contract is load-bearing — gridTargets feeds
+    // the result to floor(rng() * (i + 1)) as a shuffle index, where
+    // a 1.0 would index one past the end.
+    return state / 0x100000000
   }
 }
 

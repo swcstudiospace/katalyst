@@ -524,6 +524,10 @@ export async function createShowcaseScene(
         dummy.updateMatrix()
         cubes.setMatrixAt(i, dummy.matrix)
       }
+      // Render exactly the instances just written: if a state ever
+      // arrives shorter than the allocation, the tail must not keep
+      // stale matrices on screen.
+      cubes.count = n
       cubes.instanceMatrix.needsUpdate = true
     },
     setPointer(nx: number, ny: number): void {

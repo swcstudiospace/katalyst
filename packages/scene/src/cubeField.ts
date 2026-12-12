@@ -50,8 +50,15 @@ export const MAX_CUBE_COUNT = 32_000
  * {@link MAX_CUBE_COUNT}. Layers must never clamp independently —
  * a mesh allocated for more bodies than the field holds renders the
  * remainder at their identity matrices, stacked at the origin.
+ * A NaN count (an unset or mis-computed prop) falls back to
+ * {@link DEFAULT_CUBE_COUNT}: Math.floor/Math.min/Math.max all
+ * propagate NaN, so without the guard both layers would be sized
+ * from NaN and break outright.
  */
 export function clampCubeCount(count: number): number {
+  if (Number.isNaN(count)) {
+    return DEFAULT_CUBE_COUNT
+  }
   return Math.max(1, Math.min(MAX_CUBE_COUNT, Math.floor(count)))
 }
 
@@ -388,11 +395,23 @@ export class CubeField {
   }
 
   private async runBeat(backend: FieldBackend): Promise<CubeBeatResult> {
+    // A dropped beat must leave the field exactly as it was: the
+    // beat's inputs (impulses, morph advance, steering) mutate the
+    // live state before integration, so on the pool path — the only
+    // path that can refuse with QueueFull — snapshot first and roll
+    // back on a drop, re-queueing the drained impulses; the
+    // follow-up beat then applies the inputs exactly once instead of
+    // steering a second time from already-steered velocities. The
+    // fallback path integrates inline and cannot drop, so it pays
+    // no copy.
+    const snapshot = backend === 'pool' ? this.state.slice() : null
+    const morphTBefore = this.morphT
+    const drained = this.impulses
+    this.impulses = []
     // Impulses and steering are inputs to this beat's integration.
-    for (const pending of this.impulses) {
+    for (const pending of drained) {
       applyImpulse(this.state, pending.origin, pending.strength)
     }
-    this.impulses = []
     if (this.morphT < 1) {
       this.morphT = Math.min(1, this.morphT + 1 / MORPH_BEATS)
     }
@@ -413,6 +432,11 @@ export class CubeField {
       return { state: advanced, backend, durationMs, queueFull: false }
     } catch (error) {
       if (isQueueFull(error)) {
+        if (snapshot !== null) {
+          this.state.set(snapshot)
+          this.morphT = morphTBefore
+          this.impulses = [...drained, ...this.impulses]
+        }
         this.telemetry.queueFull += 1
         this.telemetry.lastBackend = 'dropped'
         return { state: this.state, backend: 'dropped', durationMs: 0, queueFull: true }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@rstest/core'
-import { blendTargets, formationTargets } from '../src/formations'
+import { blendTargets, formationTargets, makeRng } from '../src/formations'
 
 const COUNT = 500
 
@@ -66,6 +66,19 @@ describe('formationTargets', () => {
     }
     // 3×3×3 lattice at spacing 1.6 centred on the origin.
     expect([...xs].sort((a, b) => a - b)).toEqual([-1.6, 0, 1.6])
+  })
+})
+
+describe('makeRng', () => {
+  it('never leaves [0, 1) \u2014 the grid shuffle indexes with floor(rng() * (i + 1))', () => {
+    // Dividing the LCG state by 2^32 - 1 could return exactly 1.0
+    // (state 0xffffffff), indexing one past the shuffle's end.
+    const rng = makeRng(0x5eed)
+    for (let i = 0; i < 100_000; i++) {
+      const value = rng()
+      expect(value).toBeGreaterThanOrEqual(0)
+      expect(value).toBeLessThan(1)
+    }
   })
 })
 
