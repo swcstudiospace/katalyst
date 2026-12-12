@@ -28,6 +28,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   CubeField,
   type CubeTelemetry,
+  clampCubeCount,
   DEFAULT_CUBE_COUNT,
   type FieldBackend,
   LOW_POWER_CUBE_COUNT,
@@ -172,7 +173,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
     workerMissing: false,
     reducedMotion: false,
     lowPower: false,
-    cubeCount: cubeCountProp ?? DEFAULT_CUBE_COUNT,
+    cubeCount: clampCubeCount(cubeCountProp ?? DEFAULT_CUBE_COUNT),
     note: null,
     telemetry: null,
   })
@@ -186,11 +187,18 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
     let onScroll: (() => void) | null = null
     let onPointer: ((event: PointerEvent) => void) | null = null
     let onResize: (() => void) | null = null
+    let onVisibility: (() => void) | null = null
     let visible = true
     let hudTimer = 0
 
     const lowPower = cubeCountProp === undefined && lowPowerDevice()
-    const cubeCount = cubeCountProp ?? (lowPower ? lowPowerCubeCount : DEFAULT_CUBE_COUNT)
+    // The one shared clamp, resolved once: the field, the scene
+    // and the HUD all report this count — never the raw prop (an
+    // explicit count above the max, fractional, or NaN would
+    // otherwise be reported while a different count renders).
+    const cubeCount = clampCubeCount(
+      cubeCountProp ?? (lowPower ? lowPowerCubeCount : DEFAULT_CUBE_COUNT),
+    )
     const field = new CubeField(cubeCount)
     fieldRef.current = field
 
@@ -290,6 +298,16 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       const active = scene
       setPartial({ status: 'ready' })
 
+      // The reduced-motion still: one painted frame, no loop. The
+      // scene's resize clears the drawing buffer without rendering,
+      // and update() renders nothing while the document is hidden
+      // — so the still is repainted on resize and on visibility
+      // return, or either one leaves a blank canvas behind.
+      const paintStill = (): void => {
+        active.setCubes(field.currentState, 0)
+        active.update(0.5, 0)
+      }
+
       // Scroll-scrubbed spine timeline: one tween, sampled per frame.
       const scrubState = { v: 0 }
       const timeline = anime.createTimeline({ autoplay: false })
@@ -333,6 +351,12 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       const applyScrub = (): void => {
         scrubQueued = false
         if (reducedMotion) {
+          // No scrub under reduced motion — but the sequence's
+          // first formation still applies (field state +
+          // onFormationChange), so the still frame and the HUD agree
+          // with the formations prop instead of silently staying on
+          // the field's orbit default.
+          applyFormation(0)
           return
         }
         const y = window.scrollY || window.pageYOffset
@@ -364,8 +388,20 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       onResize = () => {
         measure()
         active.resize()
+        if (reducedMotion) {
+          paintStill()
+        }
       }
       window.addEventListener('resize', onResize)
+
+      if (reducedMotion) {
+        onVisibility = () => {
+          if (!document.hidden) {
+            paintStill()
+          }
+        }
+        document.addEventListener('visibilitychange', onVisibility)
+      }
 
       observer = new IntersectionObserver(
         (entries) => {
@@ -424,8 +460,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
 
       if (reducedMotion) {
         // One still frame: scrub and ambient stay off, physics idles.
-        active.setCubes(field.currentState, 0)
-        active.update(0.5, 0)
+        paintStill()
         pushHud()
       } else {
         raf = requestAnimationFrame(frame)
@@ -451,6 +486,9 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       }
       if (onResize) {
         window.removeEventListener('resize', onResize)
+      }
+      if (onVisibility) {
+        document.removeEventListener('visibilitychange', onVisibility)
       }
       scene?.dispose()
       scene = null
@@ -571,6 +609,10 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
             <div>
               <dt>pool</dt>
               <dd data-testid="scene-pool-stats">{formatPoolStats(stats)}</dd>
+            </div>
+            <div>
+              <dt>impulses</dt>
+              <dd data-testid="scene-impulses">{telemetry ? telemetry.impulses : '\u2014'}</dd>
             </div>
             <div>
               <dt>drops</dt>

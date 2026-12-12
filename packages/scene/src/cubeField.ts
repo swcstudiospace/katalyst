@@ -122,6 +122,8 @@ export interface CubeTelemetry {
   beats: number
   droppedStale: number
   queueFull: number
+  /** Impulses actually applied (drained into a beat that integrated). */
+  impulses: number
   lastDurationMs: number
   lastBackend: FieldBackend | 'dropped' | 'none'
   poolStats: PoolStats | null
@@ -302,6 +304,7 @@ export class CubeField {
     beats: 0,
     droppedStale: 0,
     queueFull: 0,
+    impulses: 0,
     lastDurationMs: 0,
     lastBackend: 'none',
     poolProven: false,
@@ -380,6 +383,12 @@ export class CubeField {
         result = await this.runBeat(backend)
       }
       return result
+    } catch (error) {
+      // A failed beat must not leave a coalesced follow-up armed:
+      // the next successful request would otherwise run an extra
+      // beat nobody asked for.
+      this.pendingBeat = false
+      throw error
     } finally {
       this.inFlight = false
     }
@@ -395,16 +404,16 @@ export class CubeField {
   }
 
   private async runBeat(backend: FieldBackend): Promise<CubeBeatResult> {
-    // A dropped beat must leave the field exactly as it was: the
-    // beat's inputs (impulses, morph advance, steering) mutate the
-    // live state before integration, so on the pool path — the only
-    // path that can refuse with QueueFull — snapshot first and roll
-    // back on a drop, re-queueing the drained impulses; the
-    // follow-up beat then applies the inputs exactly once instead of
-    // steering a second time from already-steered velocities. The
-    // fallback path integrates inline and cannot drop, so it pays
-    // no copy.
-    const snapshot = backend === 'pool' ? this.state.slice() : null
+    // A failed or dropped beat must leave the field exactly as it
+    // was: the beat's inputs (impulses, morph advance, steering)
+    // mutate the live state before integration, so snapshot first
+    // and roll back on ANY integration failure, re-queueing the
+    // drained impulses; the next beat then applies the inputs
+    // exactly once instead of steering a second time from
+    // already-steered velocities. The snapshot is one flat copy of
+    // the state buffer — small against the beat's own cost, which
+    // already hands the buffer to the pool on every beat.
+    const snapshot = this.state.slice()
     const morphTBefore = this.morphT
     const drained = this.impulses
     this.impulses = []
@@ -424,6 +433,7 @@ export class CubeField {
       const durationMs = performance.now() - started
       this.state = advanced
       this.telemetry.beats += 1
+      this.telemetry.impulses += drained.length
       this.telemetry.lastDurationMs = durationMs
       this.telemetry.lastBackend = backend
       if (backend === 'pool') {
@@ -431,12 +441,10 @@ export class CubeField {
       }
       return { state: advanced, backend, durationMs, queueFull: false }
     } catch (error) {
+      this.state.set(snapshot)
+      this.morphT = morphTBefore
+      this.impulses = [...drained, ...this.impulses]
       if (isQueueFull(error)) {
-        if (snapshot !== null) {
-          this.state.set(snapshot)
-          this.morphT = morphTBefore
-          this.impulses = [...drained, ...this.impulses]
-        }
         this.telemetry.queueFull += 1
         this.telemetry.lastBackend = 'dropped'
         return { state: this.state, backend: 'dropped', durationMs: 0, queueFull: true }

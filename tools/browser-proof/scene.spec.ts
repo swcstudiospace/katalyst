@@ -124,12 +124,18 @@ test('default page: pooled cube field, honest toggle, zero console errors', asyn
   // Back to the top so the stage is framed for the toggle sampling.
   await page.evaluate(({ top }) => window.scrollTo(0, top), stage)
 
-  // Click impulse through the pool: beats keep completing after it.
-  const statsBefore = await page.getByTestId('scene-pool-stats').innerText()
+  // Click impulse through the pool: the applied-impulse counter is
+  // the impulse-specific signal — periodic beats never increment
+  // it, so it moves only if the click really delivered an impulse
+  // through the queue. (Comparing pool-stats text cannot prove
+  // this: ordinary beats change submitted/completed on their own.)
+  const impulsesBefore = Number(await page.getByTestId('scene-impulses').innerText())
   await page.locator('.showcase-canvas').click({ position: { x: 400, y: 200 } })
-  await page.waitForTimeout(1500)
-  const statsAfter = await page.getByTestId('scene-pool-stats').innerText()
-  expect(statsAfter).not.toBe(statsBefore)
+  await expect
+    .poll(async () => Number(await page.getByTestId('scene-impulses').innerText()), {
+      timeout: RESULT_TIMEOUT,
+    })
+    .toBeGreaterThan(impulsesBefore)
 
   // (2) The toggle measurably changes the step time.
   await page.getByRole('button', { name: /Backend:/ }).click()

@@ -12,16 +12,18 @@ import { createPool, registerPoolFactory } from '@swcstudio/multithreading'
 import { CubeField } from '../src/cubeField'
 
 /**
- * F-8 regression harness: a pool that refuses with QueueFull while
- * `full` is set and delegates to a real fallback pool otherwise,
- * registered through the multithreading package's factory seam so
- * the field's named `showcase-field` pool is this fake. A dropped
- * beat must leave the field bitwise untouched (impulse, steering
- * and morph advance all rolled back, impulses re-queued), and the
- * follow-up beat must apply the inputs exactly once — landing
- * bitwise-identical to a field that never dropped.
+ * F-8/F-12 regression harness: a pool whose behaviour is switched
+ * by `gate.mode` — 'full' refuses with QueueFull, 'error' throws a
+ * generic integration failure, 'open' delegates to a real fallback
+ * pool — registered through the multithreading package's factory
+ * seam so the field's named `showcase-field` pool is this fake.
+ * A dropped or failed beat must leave the field bitwise untouched
+ * (impulse, steering and morph advance all rolled back, impulses
+ * re-queued, no coalesced follow-up left armed), and the next
+ * successful beat must apply the inputs exactly once — landing
+ * bitwise-identical to a field that never failed.
  */
-const gate = { full: true }
+const gate = { mode: 'full' as 'full' | 'error' | 'open' }
 
 function queueFullError(): Error {
   const error = new Error('QueueFull: fake pool is saturated') as Error & { code: string }
@@ -31,27 +33,29 @@ function queueFullError(): Error {
 
 function makeFakePool(): Pool {
   const inner = createPool({ backend: 'fallback' })
+  const run = async (
+    kernelId: string,
+    payload: KernelPayload,
+    options?: RunOptions,
+  ): Promise<KernelResult> => {
+    if (gate.mode === 'full') {
+      throw queueFullError()
+    }
+    if (gate.mode === 'error') {
+      throw new Error('integration exploded (fake)')
+    }
+    return inner.run(kernelId, payload, options)
+  }
   return {
     kind: 'auto',
-    async run(
-      kernelId: string,
-      payload: KernelPayload,
-      options?: RunOptions,
-    ): Promise<KernelResult> {
-      if (gate.full) {
-        throw queueFullError()
-      }
-      return inner.run(kernelId, payload, options)
-    },
+    run,
     async runDetailed(
       kernelId: string,
       payload: KernelPayload,
       options?: RunOptions,
     ): Promise<RunOutcome> {
-      if (gate.full) {
-        throw queueFullError()
-      }
-      return inner.runDetailed(kernelId, payload, options)
+      const result = await run(kernelId, payload, options)
+      return { result, backend: 'fallback' }
     },
     stats(): PoolStats {
       return {
@@ -74,7 +78,7 @@ registerPoolFactory((_options?: PoolOptions): Pool => makeFakePool())
 
 describe('CubeField dropped beats (QueueFull)', () => {
   it('rolls a dropped beat back completely and applies its inputs exactly once on retry', async () => {
-    gate.full = true
+    gate.mode = 'full'
     const dropped = new CubeField(32)
     const before = Float64Array.from(dropped.currentState)
     dropped.impulse([0, 0, 0], 2)
@@ -91,7 +95,7 @@ describe('CubeField dropped beats (QueueFull)', () => {
     // The retry applies the queued inputs exactly once: the field
     // lands bitwise-identical to a reference field that queued the
     // same inputs and never dropped.
-    gate.full = false
+    gate.mode = 'open'
     const reference = new CubeField(32)
     reference.impulse([0, 0, 0], 2)
     reference.setFormation('grid')
@@ -99,5 +103,41 @@ describe('CubeField dropped beats (QueueFull)', () => {
     await dropped.request('pool')
     expect(Array.from(dropped.currentState)).toEqual(Array.from(reference.currentState))
     expect(dropped.snapshot().morph).toBe(reference.snapshot().morph)
+    expect(dropped.snapshot().impulses).toBe(1)
+  }, 30_000)
+})
+
+describe('CubeField failed beats (integration error)', () => {
+  it('rolls back on a non-QueueFull failure and leaves no follow-up beat armed', async () => {
+    gate.mode = 'error'
+    const field = new CubeField(32)
+    const before = Float64Array.from(field.currentState)
+    field.impulse([0, 0, 0], 2)
+
+    const failing = field.request('pool')
+    // A concurrent caller coalesces: it arms the follow-up beat and
+    // resolves as dropped.
+    const coalesced = await field.request('pool')
+    expect(coalesced.backend).toBe('dropped')
+    let failure: unknown = null
+    try {
+      await failing
+    } catch (error) {
+      failure = error
+    }
+    expect(failure).toBeInstanceOf(Error)
+    // The failed beat left nothing behind: state bitwise untouched.
+    expect(Array.from(field.currentState)).toEqual(Array.from(before))
+
+    // The next request runs exactly one beat — a follow-up left
+    // armed by the failure would run a second beat and diverge
+    // from the reference field.
+    gate.mode = 'open'
+    const reference = new CubeField(32)
+    reference.impulse([0, 0, 0], 2)
+    await reference.request('pool')
+    await field.request('pool')
+    expect(Array.from(field.currentState)).toEqual(Array.from(reference.currentState))
+    expect(field.snapshot().impulses).toBe(1)
   }, 30_000)
 })
