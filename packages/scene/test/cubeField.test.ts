@@ -2,8 +2,11 @@ import { describe, expect, it } from '@rstest/core'
 import {
   applyImpulse,
   CubeField,
+  clampCubeCount,
   clampSpeeds,
   IMPULSE_MAX_ADD,
+  MAX_CUBE_COUNT,
+  MAX_PENDING_IMPULSES,
   MAX_SPEED,
   makeInitialCubeState,
   steerTowardTargets,
@@ -131,6 +134,37 @@ describe('CubeField scheduler', () => {
       expect(Number.isFinite(value)).toBe(true)
     }
   }, 60_000)
+
+  it('clamps cube counts to the shared [1, MAX_CUBE_COUNT] range', () => {
+    expect(clampCubeCount(0)).toBe(1)
+    expect(clampCubeCount(-5)).toBe(1)
+    expect(clampCubeCount(3.9)).toBe(3)
+    expect(clampCubeCount(16_000)).toBe(16_000)
+    expect(clampCubeCount(MAX_CUBE_COUNT)).toBe(MAX_CUBE_COUNT)
+    expect(clampCubeCount(100_000)).toBe(MAX_CUBE_COUNT)
+    expect(new CubeField(100_000).snapshot().cubeCount).toBe(MAX_CUBE_COUNT)
+  })
+
+  it('bounds the pending-impulse queue, dropping the oldest beyond the cap', async () => {
+    // Regression: the queue drained only at the start of a beat, so
+    // clicks made while paused stacked unbounded work into the
+    // resumed beat. Queue cap+3 impulses — the first three (at a
+    // far origin) must drop, leaving exactly the last cap impulses,
+    // so the beat must land bitwise-identical to a field that only
+    // ever queued those.
+    const dropped = new CubeField(32)
+    const reference = new CubeField(32)
+    for (let i = 0; i < 3; i++) {
+      dropped.impulse([9, 9, 9], 1)
+    }
+    for (let i = 0; i < MAX_PENDING_IMPULSES; i++) {
+      dropped.impulse([0, 0, 0], 1)
+      reference.impulse([0, 0, 0], 1)
+    }
+    const a = await dropped.request('fallback')
+    const b = await reference.request('fallback')
+    expect(Array.from(a.state)).toEqual(Array.from(b.state))
+  }, 30_000)
 
   it('applies a queued impulse on the next beat without NaN', async () => {
     const field = new CubeField(32)

@@ -44,6 +44,20 @@ describe('formationTargets', () => {
     }
   })
 
+  it('keeps grid targets inside the bounds at the low-power and shipped counts', () => {
+    // Regression: at a fixed 1.6 spacing the lattice spans ±20 at
+    // 16,000 cubes and ±12 at 4,000 — outside the ±10 physics
+    // bounds, where the grid formation could never form.
+    for (const count of [4_000, 16_000]) {
+      const targets = formationTargets('grid', count)
+      let max = 0
+      for (const value of targets) {
+        max = Math.max(max, Math.abs(value))
+      }
+      expect(max).toBeLessThanOrEqual(9.5)
+    }
+  })
+
   it('places grid targets on a regular lattice', () => {
     const targets = formationTargets('grid', 27)
     const xs = new Set<number>()

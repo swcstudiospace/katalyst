@@ -17,6 +17,7 @@
  */
 
 import * as THREE from 'three'
+import { clampCubeCount } from './cubeField'
 import { makeRng } from './formations'
 
 export const CHARCOAL = 0x1d1e22
@@ -395,7 +396,9 @@ export async function createShowcaseScene(
   canvas: HTMLCanvasElement,
   options: ShowcaseSceneOptions,
 ): Promise<ShowcaseScene> {
-  const cubeCount = Math.max(1, Math.floor(options.cubeCount))
+  // The field's one shared clamp: the instanced mesh is allocated
+  // for exactly the bodies the field holds — never more.
+  const cubeCount = clampCubeCount(options.cubeCount)
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false })
   renderer.setClearColor(CHARCOAL, 1)
 
@@ -538,10 +541,16 @@ export async function createShowcaseScene(
       if (ray.ray.intersectPlane(plane, hit) === null) {
         return [0, 0, 0]
       }
-      // Cubes render at state × FIELD_SCALE on the unshifted machine
-      // group (only the central rig carries the −2.2 recentring), so
-      // field space is the hit point with the render scale undone.
-      return [hit.x / FIELD_SCALE, hit.y / FIELD_SCALE, hit.z / FIELD_SCALE]
+      // Cubes render at state × FIELD_SCALE as children of the
+      // machine group (only the central rig carries the −2.2
+      // recentring), and the group's yaw is animated every update —
+      // so field space is the hit point run back through the group's
+      // world transform (its matrixWorld from the last render is the
+      // frame the cubes are actually shown in), with the render
+      // scale undone. Skipping the inverse rotation would drift the
+      // impulse origin off the clicked point by that yaw.
+      const local = machine.worldToLocal(hit)
+      return [local.x / FIELD_SCALE, local.y / FIELD_SCALE, local.z / FIELD_SCALE]
     },
     update(scrub: number, timeSec: number): void {
       if (disposed || document.hidden) {

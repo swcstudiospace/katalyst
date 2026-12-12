@@ -42,6 +42,28 @@ export const DEFAULT_CUBE_COUNT = 16_000
 export const LOW_POWER_CUBE_COUNT = 4_000
 /** Supported maximum parameter (CUBE-FIELD-BENCH), not the default. */
 export const MAX_CUBE_COUNT = 32_000
+
+/**
+ * The one cube-count clamp, shared by every layer that sizes itself
+ * from a requested count (the fields body buffer, the scenes
+ * instanced mesh, the HUD): floor to an integer, at least 1, at most
+ * {@link MAX_CUBE_COUNT}. Layers must never clamp independently —
+ * a mesh allocated for more bodies than the field holds renders the
+ * remainder at their identity matrices, stacked at the origin.
+ */
+export function clampCubeCount(count: number): number {
+  return Math.max(1, Math.min(MAX_CUBE_COUNT, Math.floor(count)))
+}
+
+/**
+ * Cap on impulses queued for the next beat. Impulses drain only at
+ * the start of a beat, so an unbounded queue lets clicks made while
+ * paused / hidden / reduced-motion accumulate without limit and
+ * then apply sequentially over the whole field in a single resumed
+ * beat — O(clicks × cubes) of stacked work. Beyond the cap the
+ * oldest queued impulse drops.
+ */
+export const MAX_PENDING_IMPULSES = 4
 export const FIELD_STEPS = 4
 
 /**
@@ -279,7 +301,7 @@ export class CubeField {
   }
 
   constructor(count = DEFAULT_CUBE_COUNT, seed = 0x5eed) {
-    this.count = Math.max(1, Math.min(MAX_CUBE_COUNT, Math.floor(count)))
+    this.count = clampCubeCount(count)
     this.seed = seed
     this.state = makeInitialCubeState(this.count, seed)
     this.morphFrom = formationTargets('orbit', this.count, seed)
@@ -306,9 +328,17 @@ export class CubeField {
     this.formation = name
   }
 
-  /** Queue a radial impulse, applied at the start of the next beat. */
+  /**
+   * Queue a radial impulse, applied at the start of the next beat.
+   * The queue is bounded ({@link MAX_PENDING_IMPULSES}); beyond the
+   * cap the oldest queued impulse drops, so clicks made while no
+   * beat is running cannot stack unbounded work into the next one.
+   */
   impulse(origin: readonly [number, number, number], strength = 1): void {
     this.impulses.push({ origin, strength })
+    if (this.impulses.length > MAX_PENDING_IMPULSES) {
+      this.impulses.splice(0, this.impulses.length - MAX_PENDING_IMPULSES)
+    }
   }
 
   /** Coalesced telemetry snapshot — measured counters only. */

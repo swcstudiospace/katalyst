@@ -65,10 +65,17 @@ function ringTargets(count: number, rng: () => number): Float64Array {
 }
 
 function gridTargets(count: number, rng: () => number): Float64Array {
-  // Cubic lattice, spacing 1.6, centred on the origin. Indices are
+  // Cubic lattice, centred on the origin. Indices are
   // deterministically shuffled so the morph does not sweep the
-  // lattice in scan order.
+  // lattice in scan order. The spacing adapts to the count: a fixed
+  // 1.6 spacing spans ±20 at the shipped 16,000 cubes — far outside
+  // the physics bounds (±10), where the kernel bounce would fight
+  // the steering forever and the grid could never form. The span is
+  // capped at ±9.5 (the bounds margin the tests assert), so the
+  // lattice fits at every count; below ~1,700 cubes the full 1.6
+  // spacing applies unchanged.
   const side = Math.ceil(Math.cbrt(count))
+  const spacing = side > 1 ? Math.min(1.6, 19 / (side - 1)) : 0
   const out = new Float64Array(count * 3)
   const order = Array.from({ length: count }, (_, i) => i)
   for (let i = count - 1; i > 0; i--) {
@@ -77,15 +84,15 @@ function gridTargets(count: number, rng: () => number): Float64Array {
     order[i] = order[j] as number
     order[j] = tmp
   }
-  const half = ((side - 1) * 1.6) / 2
+  const half = ((side - 1) * spacing) / 2
   for (let n = 0; n < count; n++) {
     const cell = order[n] as number
     const gx = cell % side
     const gy = Math.floor(cell / side) % side
     const gz = Math.floor(cell / (side * side))
-    out[n * 3] = gx * 1.6 - half
-    out[n * 3 + 1] = gy * 1.6 - half
-    out[n * 3 + 2] = gz * 1.6 - half
+    out[n * 3] = gx * spacing - half
+    out[n * 3 + 1] = gy * spacing - half
+    out[n * 3 + 2] = gz * spacing - half
   }
   return out
 }
