@@ -446,7 +446,12 @@ export class CubeField {
       }
       return { state: advanced, backend, durationMs, queueFull: false }
     } catch (error) {
-      this.state.set(snapshot)
+      // Assign, never set(): a pool beat may have TRANSFERRED the
+      // state buffer to the worker, detaching this.state — writing
+      // into a detached array would throw and leave an empty field.
+      // The snapshot copy becomes the live buffer, exactly as the
+      // success path assigns the integrated buffer.
+      this.state = snapshot
       // Roll the morph back only if it is still this beat's morph:
       // a setFormation that landed while the beat was in flight
       // starts a NEW morph at 0, and restoring the old progress
