@@ -147,7 +147,11 @@ function validateMessageFields(message: ResolvedEmailMessage, ehloName: string):
     assertEnvelopeAddress(message.replyTo, 'reply-to address')
   }
   for (const [name, value] of Object.entries(message.headers)) {
-    if (!/^[A-Za-z0-9-]+$/.test(name)) {
+    // RFC 7230 token characters: everything printable that is
+    // not a separator - so `X_Custom_Header` and friends stay
+    // valid, while space / colon / CR / LF (the injection
+    // characters) stay rejected. (PR #34 F-8)
+    if (!/^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$/.test(name)) {
       throw new SmtpError('VALIDATE', `header name ${JSON.stringify(name)} is not a valid token`)
     }
     assertNoLineBreaks(value, `header ${name} value`)

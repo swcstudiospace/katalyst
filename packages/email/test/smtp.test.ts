@@ -94,6 +94,27 @@ describe('smtp transport against the in-process double', () => {
     expect(double.received).toHaveLength(0)
   })
 
+  it('neutralises a CR/LF subject into encoded-word form; RFC-token header names stay valid', async () => {
+    double = await startSmtpDouble()
+    const transport = createSmtpTransport({ host: '127.0.0.1', port: double.port })
+    // The subject invariant (PR #34 F-7): encodeSubject emits the
+    // raw subject only when every character is printable ASCII;
+    // a CR/LF forces the RFC 2047 base64 form, so no header line
+    // can be injected through the subject either.
+    const sent = await transport.send({
+      from: 'no-reply@katalyst.dev',
+      to: ['ada@example.com'],
+      subject: 'Hi\r\nBcc: victim@example.com',
+      text: 'x',
+      headers: { X_Custom_Header: 'yes' },
+    })
+    expect(sent.id).toBe('double-1')
+    const mail = double.received[0]
+    expect(mail?.data).not.toContain('\r\nBcc:')
+    expect(mail?.data).toContain('Subject: =?UTF-8?B?')
+    expect(mail?.data).toContain('X_Custom_Header: yes')
+  })
+
   it('surfaces a recipient rejection as an SmtpError with the reply code', async () => {
     double = await startSmtpDouble({ rejectRcpt: true })
     const mailer = createMailer({
