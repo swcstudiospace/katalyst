@@ -35,7 +35,19 @@ import {
 } from './cubeField'
 import { FORMATION_SEQUENCE, type FormationName } from './formations'
 import type { ShowcaseScene as SceneRig } from './scene'
-import { backendLabel, formatPoolStats, formatStepMs, formatThreads } from './telemetry'
+import {
+  backendLabel,
+  controlsLive,
+  emptyHudNotes,
+  failureNote,
+  formatPoolStats,
+  formatStepMs,
+  formatThreads,
+  type HudNotes,
+  recoveredNotes,
+  standingNote,
+  visibleNote,
+} from './telemetry'
 
 type SceneStatus = 'loading' | 'ready' | 'no-webgl' | 'failed'
 
@@ -138,7 +150,7 @@ interface HudState {
   reducedMotion: boolean
   lowPower: boolean
   cubeCount: number
-  note: string | null
+  notes: HudNotes
   telemetry: CubeTelemetry | null
 }
 
@@ -174,7 +186,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
     reducedMotion: false,
     lowPower: false,
     cubeCount: clampCubeCount(cubeCountProp ?? DEFAULT_CUBE_COUNT),
-    note: null,
+    notes: emptyHudNotes(),
     telemetry: null,
   })
 
@@ -220,6 +232,21 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         controlsRef.current.backend = 'fallback'
         setBackendState('fallback')
       }
+      // The HUD's two note slots (F-21): the standing explanation
+      // set here (Workers unavailable / low-power step-down) must
+      // survive a later beat failure and its recovery.
+      let currentNotes = standingNote(
+        emptyHudNotes(),
+        workerMissing
+          ? 'Web Workers unavailable — running the main-thread fallback.'
+          : lowPower
+            ? `Low-power device signals — the field steps down to ${cubeCount.toLocaleString()} cubes (bench tier).`
+            : null,
+      )
+      const pushNotes = (next: HudNotes): void => {
+        currentNotes = next
+        setPartial({ notes: next })
+      }
       setPartial({
         workerMissing,
         reducedMotion,
@@ -227,11 +254,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         cubeCount,
         backend: controlsRef.current.backend,
         paused: false,
-        note: workerMissing
-          ? 'Web Workers unavailable — running the main-thread fallback.'
-          : lowPower
-            ? `Low-power device signals — the field steps down to ${cubeCount.toLocaleString()} cubes (bench tier).`
-            : null,
+        notes: currentNotes,
       })
 
       if (!webglAvailable(canvas)) {
@@ -261,10 +284,10 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         return
       }
       if (!sceneModule || !animeModule) {
-        setPartial({
-          status: 'failed',
-          note: 'Motion libraries failed to load — showing the static hero.',
-        })
+        setPartial({ status: 'failed' })
+        pushNotes(
+          standingNote(currentNotes, 'Motion libraries failed to load — showing the static hero.'),
+        )
         return
       }
       const { createShowcaseScene } = sceneModule
@@ -274,17 +297,17 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       try {
         next = await createShowcaseScene(canvas, { cubeCount })
       } catch {
-        setPartial({
-          status: 'failed',
-          note: 'WebGL renderer failed to start — showing the static hero.',
-        })
+        setPartial({ status: 'failed' })
+        pushNotes(
+          standingNote(currentNotes, 'WebGL renderer failed to start — showing the static hero.'),
+        )
         return
       }
       if (next === null) {
-        setPartial({
-          status: 'failed',
-          note: 'WebGL renderer failed to start — showing the static hero.',
-        })
+        setPartial({ status: 'failed' })
+        pushNotes(
+          standingNote(currentNotes, 'WebGL renderer failed to start — showing the static hero.'),
+        )
         return
       }
       scene = next
@@ -304,6 +327,13 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       // — so the still is repainted on resize and on visibility
       // return, or either one leaves a blank canvas behind.
       const paintStill = (): void => {
+        // Settle-before-paint (F-20): no beats run under reduced
+        // motion, so the field is settled onto the applied
+        // formation's targets before the one paint — the still
+        // shows the formation the HUD reports, not the initial
+        // orbit positions. Idempotent across repaints (resize,
+        // visibility return).
+        field.settle()
         active.setCubes(field.currentState, 0)
         active.update(0.5, 0)
       }
@@ -447,11 +477,11 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
                 return
               }
               if (beatFailureNoted) {
-                // A successful beat clears the failure note — the
-                // HUD must not keep reporting a failure the field
-                // has recovered from.
+                // A successful beat clears ONLY the failure slot
+                // (F-21) — standing notes (low-power step-down,
+                // Workers unavailable) are still true and stay.
                 beatFailureNoted = false
-                setPartial({ note: null })
+                pushNotes(recoveredNotes(currentNotes))
               }
               active.setCubes(beat.state, timeSec)
               active.update(scrubState.v, timeSec)
@@ -459,10 +489,13 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
             .catch((error: unknown) => {
               beatPending = false
               beatFailureNoted = true
-              setPartial({
-                note: `Cube beat failed (${error instanceof Error ? error.message : String(error)}) — keeping the last good frame.`,
-                telemetry: field.snapshot(),
-              })
+              pushNotes(
+                failureNote(
+                  currentNotes,
+                  `Cube beat failed (${error instanceof Error ? error.message : String(error)}) — keeping the last good frame.`,
+                ),
+              )
+              setPartial({ telemetry: field.snapshot() })
             })
         }
       }
@@ -549,6 +582,10 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
   // scrub, so the tall pin would be a long frozen scroll — the
   // static modifier collapses the section to a compact stage.
   const isStatic = hud.status === 'no-webgl' || hud.status === 'failed' || hud.reducedMotion
+  // F-24: where no beat loop runs (loading, no-webgl, failed,
+  // reduced motion) the controls can have no effect — disabled,
+  // never dead-but-enabled.
+  const controlsEnabled = controlsLive(hud.status, hud.reducedMotion)
   const sectionClass = ['showcase-scene', isStatic ? 'showcase-scene--static' : null, className]
     .filter(Boolean)
     .join(' ')
@@ -572,7 +609,8 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
               ) : null}
               {hud.status === 'failed' ? (
                 <p>
-                  {hud.note ?? 'The 3D stage could not start — this static hero is the fallback.'}
+                  {hud.notes.standing ??
+                    'The 3D stage could not start — this static hero is the fallback.'}
                 </p>
               ) : null}
             </div>
@@ -580,13 +618,17 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         </div>
         <div className="showcase-bar">
           <div className="showcase-controls">
-            <button type="button" onClick={toggleBackend} disabled={hud.workerMissing}>
+            <button
+              type="button"
+              onClick={toggleBackend}
+              disabled={!controlsEnabled || hud.workerMissing}
+            >
               Backend: {backendLabel(backend)}
             </button>
-            <button type="button" onClick={togglePaused}>
+            <button type="button" onClick={togglePaused} disabled={!controlsEnabled}>
               {paused ? 'Resume' : 'Pause'}
             </button>
-            <button type="button" onClick={impulseFromCentre}>
+            <button type="button" onClick={impulseFromCentre} disabled={!controlsEnabled}>
               Impulse
             </button>
           </div>
@@ -635,7 +677,9 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
               </dd>
             </div>
           </dl>
-          {hud.note && hud.status === 'ready' ? <p className="showcase-note">{hud.note}</p> : null}
+          {visibleNote(hud.notes) && hud.status === 'ready' ? (
+            <p className="showcase-note">{visibleNote(hud.notes)}</p>
+          ) : null}
           {hud.reducedMotion && hud.status === 'ready' ? (
             <p className="showcase-note">
               Reduced motion: scroll scrub and ambient motion are off — one still frame, physics

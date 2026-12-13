@@ -300,6 +300,13 @@ export class CubeField {
   private inFlight = false
   private pendingBeat = false
   private impulses: PendingImpulse[] = []
+  /**
+   * The state as of the last completed beat (the initial state
+   * before the first). Coalesced callers resolve with this — never
+   * the live buffer, which an in-flight pool beat may already have
+   * steered, or transferred to a worker (detached, zero-length).
+   */
+  private lastSettledState: Float64Array
   private telemetry: Omit<
     CubeTelemetry,
     'poolStats' | 'cubeCount' | 'steps' | 'formation' | 'morph'
@@ -317,6 +324,7 @@ export class CubeField {
     this.count = clampCubeCount(count)
     this.seed = seed
     this.state = makeInitialCubeState(this.count, seed)
+    this.lastSettledState = this.state.slice()
     this.morphFrom = formationTargets('orbit', this.count, seed)
     this.morphTo = this.morphFrom
   }
@@ -340,6 +348,34 @@ export class CubeField {
     this.morphTo = formationTargets(name, this.count, this.seed)
     this.morphT = 0
     this.formation = name
+  }
+
+  /**
+   * Settle-before-paint (F-20): snap every body onto the active
+   * formation's targets, zero velocities, and mark the morph
+   * complete. Beats steer the field toward its targets gradually;
+   * a consumer that paints without running beats (the
+   * reduced-motion still) calls this first, so the one painted
+   * frame shows the formation the field reports — not the initial
+   * orbit positions under a different formation's name. Idempotent
+   * on an already-settled field. Must not be called while a beat
+   * is in flight (the still path runs no beats by construction).
+   */
+  settle(): void {
+    const targets = this.morphTo
+    for (let i = 0; i < this.count; i++) {
+      const s = i * 6
+      const t = i * 3
+      this.state[s] = targets[t] as number
+      this.state[s + 1] = targets[t + 1] as number
+      this.state[s + 2] = targets[t + 2] as number
+      this.state[s + 3] = 0
+      this.state[s + 4] = 0
+      this.state[s + 5] = 0
+    }
+    this.morphFrom = this.morphTo
+    this.morphT = 1
+    this.lastSettledState = this.state.slice()
   }
 
   /**
@@ -377,7 +413,7 @@ export class CubeField {
     if (this.inFlight) {
       this.pendingBeat = true
       this.telemetry.droppedStale += 1
-      return { state: this.state, backend: 'dropped', durationMs: 0, queueFull: false }
+      return { state: this.lastSettledState, backend: 'dropped', durationMs: 0, queueFull: false }
     }
     this.inFlight = true
     try {
@@ -437,6 +473,7 @@ export class CubeField {
       const advanced = await physicsIntegrate(pool, this.state, CUBE_PARAMS, { backend })
       const durationMs = performance.now() - started
       this.state = advanced
+      this.lastSettledState = advanced
       this.telemetry.beats += 1
       this.telemetry.impulses += drained.length
       this.telemetry.lastDurationMs = durationMs
@@ -460,6 +497,14 @@ export class CubeField {
         this.morphT = morphTBefore
       }
       this.impulses = [...drained, ...this.impulses]
+      if (this.impulses.length > MAX_PENDING_IMPULSES) {
+        // The re-queue obeys the same bound as impulse() (F-25):
+        // impulses queued while the beat was in flight join the
+        // drained ones, and repeated failures must not grow the
+        // queue past the cap — the oldest drop, exactly as in
+        // impulse().
+        this.impulses.splice(0, this.impulses.length - MAX_PENDING_IMPULSES)
+      }
       if (isQueueFull(error)) {
         this.telemetry.queueFull += 1
         this.telemetry.lastBackend = 'dropped'

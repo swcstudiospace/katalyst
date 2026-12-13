@@ -600,6 +600,12 @@ export async function createShowcaseScene(
       disposed = true
       window.removeEventListener('resize', onDensityChange)
       densityQuery?.removeEventListener('change', onDensityChange)
+      // InstancedMesh.dispose() releases the instanceMatrix /
+      // instanceColor GPU buffers (F-23); the traverse below only
+      // disposes geometry/material per mesh, so without this the
+      // per-instance buffers for up to MAX_CUBE_COUNT cubes leak
+      // on every unmount.
+      cubes.dispose()
       scene.traverse((child) => {
         const mesh = child as THREE.Mesh
         if (mesh.geometry) {

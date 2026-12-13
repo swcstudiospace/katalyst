@@ -39,4 +39,16 @@ export {
   formationTargets,
   makeRng,
 } from './formations'
-export { backendLabel, formatPoolStats, formatStepMs, formatThreads } from './telemetry'
+export type { HudNotes } from './telemetry'
+export {
+  backendLabel,
+  controlsLive,
+  emptyHudNotes,
+  failureNote,
+  formatPoolStats,
+  formatStepMs,
+  formatThreads,
+  recoveredNotes,
+  standingNote,
+  visibleNote,
+} from './telemetry'
