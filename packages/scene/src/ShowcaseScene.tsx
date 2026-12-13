@@ -416,6 +416,13 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       window.addEventListener('pointermove', onPointer, { passive: true })
 
       onResize = () => {
+        // Teardown race (PR #34 F-3): a resize that lands after
+        // the effect cleanup must not re-enter the scene - the
+        // same `cancelled` gate the frame loop's beat callback
+        // already honours.
+        if (cancelled) {
+          return
+        }
         measure()
         active.resize()
         if (reducedMotion) {
