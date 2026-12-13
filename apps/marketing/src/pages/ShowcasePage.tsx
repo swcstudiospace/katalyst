@@ -61,12 +61,12 @@ export default function ShowcasePage() {
             <tr>
               <td>Native pool (napi, 4 threads)</td>
               <td>{ENGINE_BENCH.native4Ms} ms</td>
-              <td>≈4.3× faster</td>
+              <td>≈{(ENGINE_BENCH.fallbackMs / ENGINE_BENCH.native4Ms).toFixed(1)}× faster</td>
             </tr>
             <tr>
               <td>WASM kernel layer (the browser pool’s compute)</td>
               <td>{ENGINE_BENCH.wasmKernelMs} ms</td>
-              <td>≈2.7× faster</td>
+              <td>≈{(ENGINE_BENCH.fallbackMs / ENGINE_BENCH.wasmKernelMs).toFixed(1)}× faster</td>
             </tr>
           </tbody>
         </table>

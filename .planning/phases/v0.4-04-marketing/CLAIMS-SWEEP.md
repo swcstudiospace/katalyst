@@ -73,7 +73,7 @@ inventory states.
 | The signup form validates through @swcstudio/validation and records through the app's own endpoint | `tests/form.test.tsx` (client rejection without a fetch; 202 → recorded; network failure → honest error; 422 → endpoint issues surfaced); endpoint code in `apps/marketing/api/subscribe.ts` sharing `src/lib/subscribeSchema.ts` |
 | GitHub stats fail open | `src/components/GitHubStats.tsx`: any fetch/parse failure leaves the plain repository link; no stale number is ever rendered |
 | Docs examples compile against the documented APIs | `docs:check` in CI — 35/35 verifiable blocks verified at this phase's head |
-| Content readable without JS; reduced motion honoured | The scene package's degradation ladder + the apps' CSS pattern (JS-armed reveal only); the jsdom page tests render every route's content without a browser |
+| Reduced motion honoured; scene degrades gracefully | The scene package's degradation ladder (no-WebGL / no-WASM / no-worker rungs) + the apps' CSS pattern (JS-armed reveal only, so a reduced-motion or failed-animation visit still shows content). **Correction (PR #32 review round 2, F-14):** an earlier draft of this sweep claimed content is readable without JavaScript. The app is a client-rendered SPA on the EMP shell — content requires JavaScript, and no such claim stands. |
 
 ## Known unverified surface (stated, not hidden)
 

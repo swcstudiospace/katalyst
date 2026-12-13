@@ -20,13 +20,16 @@
  * answer inside an app that owns a database; this endpoint does
  * not pretend to be one.
  *
- * Rate limiting is a platform concern (Vercel's firewall/WAF
- * layer): a per-instance in-memory limiter in a stateless
- * function would be theatre — it resets on every cold start and
- * is bypassed by fan-out — so it is not faked here. The checks
- * above (method, content-type, size, origin, schema) bound what
- * an abusive request can make this function do or log: at most
- * one small validated line per accepted signup.
+ * Rate limiting is a platform concern: a per-instance in-memory
+ * limiter in a stateless function would be theatre — it resets
+ * on every cold start and is bypassed by fan-out — so it is not
+ * faked here. The deploy runbook (apps/docs, hosting) carries
+ * the concrete step: enable a Vercel WAF rate-limit rule for
+ * /api/subscribe on the project after deploy. Until that rule is
+ * on, the checks above (method, content-type required, size,
+ * same-origin when an Origin is sent, schema) bound what an
+ * abusive request can make this function do or log: at most one
+ * small validated line per accepted signup.
  */
 
 import { issuePath, validate } from '@swcstudio/validation'
@@ -62,7 +65,10 @@ export default async function handler(
     return
   }
   const contentType = header(req, 'content-type')
-  if (contentType !== undefined && !contentType.includes('application/json')) {
+  if (contentType === undefined || !contentType.includes('application/json')) {
+    // Required, not just checked when present (PR #32, F-11): the
+    // endpoint's only client is the JSON form, so a missing or
+    // non-JSON content type is not a legitimate request shape.
     res.status(415).json({ error: 'unsupported_media_type' })
     return
   }

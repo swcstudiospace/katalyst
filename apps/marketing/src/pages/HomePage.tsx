@@ -7,9 +7,9 @@
  * Content first: the hero text and CTAs are the LCP; the
  * `@swcstudio/scene` stage lazy-loads after first paint. The hero
  * runs the scene package at the cube-field bench's marketing tier
- * (4,000 cubes — CUBE-FIELD-BENCH's low-power/marketing count,
- * where the pooled beat is ≈0.28 ms against the fallback's
- * ≈0.79 ms), not the default page's 16,000.
+ * (CUBE-FIELD-BENCH's low-power/marketing count — the pooled
+ * beat against the fallback's, both in `CUBE_FIELD.marketingTier`),
+ * not the default page's count.
  *
  * Every number on this page comes from `../data/numbers.ts`;
  * every capability statement from `../data/capabilities.ts` —
@@ -25,7 +25,7 @@ import { useState } from 'react'
 import markUrl from '../assets/brand/mark-192.png'
 import GitHubStats from '../components/GitHubStats'
 import NotifyForm from '../components/NotifyForm'
-import { CUBE_FIELD, ENGINE_BENCH, PARITY_CONTRACT_TESTS } from '../data/numbers'
+import { CUBE_FIELD, ENGINE_BENCH, PARITY_CONTRACT_TESTS, VALIDATOR_BUNDLE } from '../data/numbers'
 import { useReveal } from '../lib/reveal'
 import { useSeo } from '../lib/seo'
 import { CREATE_COMMAND, GITHUB_REPO_URL } from '../lib/site'
@@ -33,7 +33,7 @@ import { CREATE_COMMAND, GITHUB_REPO_URL } from '../lib/site'
 const formationStories: Record<FormationName, { title: string; body: string }> = {
   orbit: {
     title: 'A named pool does the work',
-    body: 'Every cube on this stage is a physics body, integrated by the physics.integrate kernel through the named pool showcase-field. The count — 4,000 — is the cube-field bench’s marketing tier, where the pooled beat measures ≈0.28 ms against the main-thread fallback’s ≈0.79 ms.',
+    body: `Every cube on this stage is a physics body, integrated by the physics.integrate kernel through the named pool showcase-field. The count — ${CUBE_FIELD.marketingTier.cubes.toLocaleString('en-AU')} — is the cube-field bench’s marketing tier, where the pooled beat measures ≈${CUBE_FIELD.marketingTier.wasmKernelMs} ms against the main-thread fallback’s ≈${CUBE_FIELD.marketingTier.fallbackMs} ms.`,
   },
   ring: {
     title: 'Measured, not asserted',
@@ -63,7 +63,7 @@ const bentoItems = [
     body: 'SSR and schema-validated server functions from the TanStack Start on Rsbuild template, proven over real HTTP under Node and Deno.',
   },
   {
-    title: 'Validation, 1,560 B gzip',
+    title: `Validation, ${VALIDATOR_BUNDLE.valibotGzipBytes.toLocaleString('en-AU')} B gzip`,
     body: 'One Standard Schema surface for client, server and Deno — Valibot behind @swcstudio/validation, chosen on a four-criteria spike.',
   },
   {

@@ -96,3 +96,9 @@ pool path stays transferables-only, so no SharedArrayBuffer
 assumption is made. The deployment is verified against the live
 URL with the browser-proof harness's marketing suite
 (`LIVE_URL` mode in `tools/browser-proof`).
+
+Post-deploy step for the endpoint: enable a Vercel WAF
+rate-limit rule for `/api/subscribe` on the project (the
+endpoint's own checks bound method, content type, body size and
+origin; sustained-rate abuse control belongs to the platform
+layer, and this rule is where it lives).

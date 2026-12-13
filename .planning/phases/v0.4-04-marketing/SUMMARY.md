@@ -39,8 +39,9 @@ and the merge awaits Ove's ruling. No exception is assumed.
     deployment's function log — stated in the sweep; no database
     is pretended. Endpoint failure is surfaced honestly in the UI.
   - Per-route heads from `@swcstudio/seo`; exactly one h1 per
-    route; content readable without JS; reduced-motion honoured
-    via the scene ladder + JS-armed reveal.
+    route; reduced-motion honoured via the scene ladder +
+    JS-armed reveal. (The app is a client-rendered SPA — content
+    requires JavaScript; corrected in PR #32 round 2, F-14.)
 - **SPE-47638 — claims sweep** (this directory's
   `CLAIMS-SWEEP.md`). Every statement traced to the inventory or
   a bench record; two CI guards (`numbers.test.ts`,

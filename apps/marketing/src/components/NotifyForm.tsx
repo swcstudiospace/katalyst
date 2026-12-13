@@ -11,9 +11,10 @@
  *   shows as an error with the input preserved — never a fake
  *   success, never a spinner forever.
  *
- * Without JavaScript the form still renders with its copy; the
- * submit path is a progressive enhancement like the rest of the
- * page.
+ * The app is a client-rendered SPA (the EMP shell, like the
+ * framework's other apps), so the form — like all content here —
+ * requires JavaScript to render; no no-JS claim is made for it
+ * (corrected in PR #32 review round 2, F-14).
  */
 
 import { validate } from '@swcstudio/validation'
