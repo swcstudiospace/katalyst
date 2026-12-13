@@ -413,7 +413,15 @@ export class CubeField {
     if (this.inFlight) {
       this.pendingBeat = true
       this.telemetry.droppedStale += 1
-      return { state: this.lastSettledState, backend: 'dropped', durationMs: 0, queueFull: false }
+      // A copy of the settled snapshot: the snapshot itself stays
+      // private, so a caller mutating its result cannot corrupt
+      // the state the next coalesced caller resolves with.
+      return {
+        state: this.lastSettledState.slice(),
+        backend: 'dropped',
+        durationMs: 0,
+        queueFull: false,
+      }
     }
     this.inFlight = true
     try {
@@ -473,7 +481,11 @@ export class CubeField {
       const advanced = await physicsIntegrate(pool, this.state, CUBE_PARAMS, { backend })
       const durationMs = performance.now() - started
       this.state = advanced
-      this.lastSettledState = advanced
+      // A COPY, never the live buffer (F-26): the next beat steers
+      // this.state in place and a pool beat may transfer it to a
+      // worker — either would silently rewrite (or detach) the
+      // snapshot coalesced callers resolve with.
+      this.lastSettledState = advanced.slice()
       this.telemetry.beats += 1
       this.telemetry.impulses += drained.length
       this.telemetry.lastDurationMs = durationMs

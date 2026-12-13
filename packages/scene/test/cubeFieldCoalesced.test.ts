@@ -106,15 +106,21 @@ describe('CubeField coalesced callers (F-22)', () => {
     gate.hold?.release()
     const settled = await inFlight
     expect(settled.backend).toBe('pool')
+    // Capture the settled values NOW, before any further beat can
+    // mutate the live buffer — comparing two live references after
+    // the fact would be tautological (F-27).
+    const settledValues = Array.from(settled.state)
 
     // After the beat, a new coalesced caller resolves with THAT
-    // beat's settled state.
+    // beat's settled state — as an independent buffer, not the
+    // live one the in-flight beat is already steering (F-26).
     gate.mode = 'hold'
     gate.hold = null
     const second = field.request('pool')
     const coalescedSecond = await field.request('pool')
     expect(coalescedSecond.backend).toBe('dropped')
-    expect(Array.from(coalescedSecond.state)).toEqual(Array.from(settled.state))
+    expect(coalescedSecond.state).not.toBe(field.currentState)
+    expect(Array.from(coalescedSecond.state)).toEqual(settledValues)
     gate.mode = 'open'
     gate.hold?.release()
     await second
