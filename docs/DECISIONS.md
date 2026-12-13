@@ -190,3 +190,18 @@ Full inventory: `docs/FULL-STACK-INVENTORY.md` (SPE-47620).
   fuzzy ball reaching ≈1.41× the intended radius, not a shell; the
   corrected mapping is recorded in `formations.ts`. Per-body cost
   was unaffected, so bench conclusions stand.
+
+## v0.4 Phase 5 — GitBook implementation record (2026-12-13)
+
+The HITL ruling above stands: documentation lives in GitBook form,
+self-hosted on the VPS, content as in-repo markdown. The engine
+that implements it, chosen on evidence gathered this phase:
+
+| Question | Verdict | Evidence |
+| --- | --- | --- |
+| Engine | **HonKit 8.1.0** — the community-maintained fork of the original open-source GitBook toolchain (the legacy GitBook CLI line), pinned exactly in `docs/package.json` and in `infra/gitbook/Dockerfile` | `npm view honkit` (8.1.0, actively published); trial build of the migrated tree: 11 pages generated, internal links/anchors rewritten, code highlighting on, favicon/font/stylesheet carried into the output |
+| Why not GitBook™ Open (GitbookIO/gitbook)? | It renders **already-published GitBook cloud sites** — its own README's getting-started opens a published space through the local renderer (`/url/<published-site>`); it has no route to ingest an in-repo markdown tree. Using it would put the content in GitBook's SaaS, contradicting the self-host ruling and the "CI never depends on the live service" rule | `~/src/repos/gitbook` (GitbookIO/gitbook clone on the VPS), README "Getting Started" + "Deployment" sections, read 2026-12-13 |
+| Why not the legacy `gitbook` CLI? | Unmaintained since the GitBook company moved to SaaS; HonKit is its designated community successor and consumes the same book format (SUMMARY.md + book.json) | npm: `gitbook` 2.6.9 (the book-format spec package); HonKit project statement |
+| Service shape | Docker on the VPS: the book is built at image-build time and served as static output by Caddy; bound to `127.0.0.1:4000`; compose healthcheck; `restart: unless-stopped`. Update = pull the repo on the VPS + `docker compose up -d --build` (see `infra/gitbook/OPS.md`). Patching ownership: us — the HonKit pin and base images are bumped deliberately, never auto-updated | `infra/gitbook/` in this repo |
+| Exit ramp (unchanged) | The content tree is plain GitBook-format markdown; repointing it at another renderer (an Rspress-class tool, a future GitBook self-host, or GitBook SaaS import) is a rendering change, not a content migration. The service is disposable; the tree is the asset | — |
+| Theme note | The Rspress site was force-dark; the HonKit default theme is light. The brand layer (`docs/styles/website.css`) carries Anybody + the mark-green link colours + the brand favicon/logo assets; it does not force the old dark chrome onto a light theme | `docs/styles/website.css` header |

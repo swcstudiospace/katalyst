@@ -664,6 +664,26 @@ Linear/Notion mirrors remain host gates — runbook:
   open**, blocked on the swcstudiospace Vercel team billing fix
   — the owner's action; the phase is fully complete only once
   the deploy lands and the live URL is verified.
+  **Phase 5 (SPE-47618) BUILT — PR open, NOT merged.**
+  Documentation migrated from Rspress to a GitBook content
+  tree at `docs/` with the parity checklist at 100%
+  (`.planning/phases/v0.4-05-gitbook/PARITY-CHECKLIST.md`;
+  docs:check still 35/35 against the new tree), `apps/docs` +
+  Rspress deleted in the same change, and the docs package
+  wired into turbo as `@swcstudio/docs` (HonKit build). The
+  self-hosted service is LIVE on the VPS: container
+  `katalyst-gitbook` (HonKit 8.1.0 + Caddy, `infra/gitbook/`)
+  healthy at http://127.0.0.1:4000, all 11 pages verified over
+  HTTP and by the browser-proof docs suite (zero console
+  errors). Engine honesty: the renderer is HonKit, the
+  maintained open-source GitBook toolchain fork — the modern
+  GitBook Open renderer only renders cloud-published sites and
+  cannot ingest an in-repo tree (record in `docs/DECISIONS.md`).
+  Brand kit derived (social preview 1280x640 committed; its
+  GitHub settings upload is an owner step, outstanding). The
+  merge awaits the review gate + Ove's ruling; no exception is
+  assumed. Phase summary:
+  `.planning/phases/v0.4-05-gitbook/SUMMARY.md`.
 - Ship rule (v0.4): Muse Code Review 5/5 + all-green CI on
   every PR; Greptile skipped; phase exits verified on merged main
   with uncached CI.

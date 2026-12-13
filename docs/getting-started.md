@@ -1,5 +1,4 @@
 ---
-
 title: Getting Started
 description: Install the workspace packages and run your first kernel.
 ---
@@ -14,8 +13,7 @@ description: Install the workspace packages and run your first kernel.
   has been performed yet), so inside the monorepo apps consume them
   as `workspace:*` while the manifests are ready for a registry.
 - React apps use the framework's React 19.3.1 (`react: ^19.3.1` peer)
-  everywhere, including `apps/docs` (Rspress v2 requires React >= 19)
-  — one React line, no isolation exception.
+  everywhere — one React line, no isolation exception.
 
 ## Install
 
@@ -38,7 +36,7 @@ Then depend on the framework packages from your app:
 ```
 
 React apps also need the peer range `react@^19.3.1` and, for
-[`useKatalystQuery`](./hooks), `@tanstack/react-query@5.108.6`.
+[`useKatalystQuery`](./hooks.md), `@tanstack/react-query@5.108.6`.
 
 The native backend is compiled Rust (napi). Server apps importing
 `@swcstudio/multithreading` under the `node` export condition get it
@@ -140,10 +138,10 @@ Common cases: `UnknownKernelError` (wrong id/version), `TypeMismatchError`
   `browser` export condition. Server code gets native + fallback.
 - **Pool never parallelises small inputs**: that is routing, not a bug.
   Light kernels stay on the fallback at or below 1M elements; see
-  [Multithreading](./multithreading) for the thresholds.
+  [Multithreading](./multithreading.md) for the thresholds.
 
 ## Next steps
 
-- [Hooks](./hooks) — `useKatalyst` and `useKatalystQuery` in components.
-- [Multithreading](./multithreading) — backends and routing.
-- [Pools](./pools) — named pools, `PoolsProvider`, and `useNamedPool`.
+- [Hooks](./hooks.md) — `useKatalyst` and `useKatalystQuery` in components.
+- [Multithreading](./multithreading.md) — backends and routing.
+- [Pools](./pools.md) — named pools, `PoolsProvider`, and `useNamedPool`.

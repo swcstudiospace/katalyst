@@ -1,5 +1,4 @@
 ---
-
 title: Pools
 description: Named pools with definePool, getPool, and closePool, plus PoolsProvider and useNamedPool for React subtrees.
 ---
@@ -132,5 +131,5 @@ function Preview() {
 
 ## Next steps
 
-- [Hooks](./hooks) — the shared singleton behind `useKatalyst`.
-- [Ecosystem](./ecosystem) — where the registry implementation lives.
+- [Hooks](./hooks.md) — the shared singleton behind `useKatalyst`.
+- [Ecosystem](./ecosystem.md) — where the registry implementation lives.

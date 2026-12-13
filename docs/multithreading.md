@@ -1,5 +1,4 @@
 ---
-
 title: Multithreading
 description: One pool interface over native, worker, and fallback backends with benchmark-driven auto routing.
 ---
@@ -41,7 +40,7 @@ definePool('images', {
 
 Kernel semantics — ids, versions, parameter shapes, error behaviour — are the
 Rust registry's and are mirrored, never re-invented, by every backend. The
-full per-kernel table lives in the [Kernel Reference](./api).
+full per-kernel table lives in the [Kernel Reference](./api.md).
 
 ## Running kernels
 
@@ -139,6 +138,6 @@ const next = await physicsIntegrate(pool, new Float64Array(6 * 100_000), {
 
 ## Next steps
 
-- [Kernel Reference](./api) — every built-in kernel, parameter shape, and error code.
-- [Pools](./pools) — `definePool`, `getPool`, and `closePool` in detail.
-- [Hosting](./hosting) — which backend runs on which platform.
+- [Kernel Reference](./api.md) — every built-in kernel, parameter shape, and error code.
+- [Pools](./pools.md) — `definePool`, `getPool`, and `closePool` in detail.
+- [Hosting](./hosting.md) — which backend runs on which platform.

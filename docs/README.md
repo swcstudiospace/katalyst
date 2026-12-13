@@ -1,5 +1,4 @@
 ---
-
 title: Katalyst
 description: Isomorphic multithreaded compute for React — one pool interface over native, worker, and fallback backends.
 ---
@@ -40,8 +39,8 @@ const total = await pool.run('reduce.sum', new Float64Array([1, 2, 3]))
 
 With `backend: 'auto'` a pool builds the environment's pool backend plus the
 fallback and routes each call between them. A concrete `backend` builds
-exactly that backend. [Multithreading](./multithreading) covers the routing
-thresholds; [Hosting](./hosting) covers where each backend runs.
+exactly that backend. [Multithreading](./multithreading.md) covers the routing
+thresholds; [Hosting](./hosting.md) covers where each backend runs.
 
 ## Kernels at a glance
 
@@ -63,10 +62,10 @@ fresh typed array — or `number`/`bigint` for reductions.
 
 ## Guide map
 
-- New here? Start with [Getting Started](./getting-started).
-- Running kernels from components? Read [Hooks](./hooks).
-- How execution is routed? See [Multithreading](./multithreading).
-- Sharing pools by name? See [Pools](./pools).
-- The 3D landing stage and its pool contract? See [Showcase Engine](./showcase).
-- What lives where? See [Ecosystem](./ecosystem).
-- Where each backend runs? See [Hosting](./hosting).
+- New here? Start with [Getting Started](./getting-started.md).
+- Running kernels from components? Read [Hooks](./hooks.md).
+- How execution is routed? See [Multithreading](./multithreading.md).
+- Sharing pools by name? See [Pools](./pools.md).
+- The 3D landing stage and its pool contract? See [Showcase Engine](./showcase.md).
+- What lives where? See [Ecosystem](./ecosystem.md).
+- Where each backend runs? See [Hosting](./hosting.md).

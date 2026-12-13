@@ -35,6 +35,9 @@ Produced by `derive.py` (Python + Pillow, deterministic):
 | `lockup-light.png`                 | mark + Anybody wordmark, charcoal text, transparent — light backgrounds / README |
 | `lockup-dark.png`                  | mark + Anybody wordmark, white text, transparent — dark backgrounds / README     |
 | `lockup-on-charcoal.png`           | lockup on the charcoal brand surface                                             |
+| `social-preview.png`               | GitHub social preview, 1280×640 (v0.4 Phase 5, SPE-47640) — upload is a repo-settings owner step; the artefact is committed because the setting is not versioned |
+| `gitbook-logo.png`                 | GitBook header logo: on-charcoal lockup at header height (SPE-47640); the favicon set above is the GitBook favicon set |
+| `../../docs/assets/banner.png`     | README banner, 1280×400, emitted into `docs/assets/` by `derive.py`               |
 
 Derivation: crop the white canvas, flood-fill the corner
 triangles outside the rounded square with the charcoal (the

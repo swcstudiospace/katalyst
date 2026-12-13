@@ -1,5 +1,4 @@
 ---
-
 title: Hosting
 description: Where each backend runs — static docs, browser WASM workers, and native server runtimes.
 ---
@@ -58,13 +57,16 @@ example app). Other serverless/edge runtimes without napi support get the
 fallback only — which is correct but single-threaded, so size `queueCapacity`
 and expectations accordingly.
 
-## Vercel recipe
+## Static hosting recipe
 
-Deploy the static build output. The docs site builds to `apps/docs/dist`
-(`pnpm --filter @swcstudio/docs build`); ship that directory as the static
-output. Browser visitors get the worker + fallback backends; no server
-component is needed and no `.node` binary ships to the browser. Confirm from
-the client:
+Deploy the static build output. An app builds to its own `dist`
+(`pnpm --filter @swcstudio/example build`); ship that directory as the
+static output. This documentation follows the same pattern on our own
+infrastructure: the `docs/` tree in the repo builds with HonKit (the
+open-source GitBook toolchain) and is self-hosted on the project VPS —
+see `infra/gitbook/` in the repo for the deployment. Browser visitors get
+the worker + fallback backends; no server component is needed and no
+`.node` binary ships to the browser. Confirm from the client:
 
 ```ts
 import { getPool } from '@swcstudio/multithreading'

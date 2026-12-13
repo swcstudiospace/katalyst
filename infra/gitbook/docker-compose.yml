@@ -1,0 +1,19 @@
+# Katalyst docs service — self-hosted GitBook (SPE-47641).
+# Run from the repo root on the VPS:
+#   docker compose -f infra/gitbook/docker-compose.yml up -d --build
+services:
+  gitbook:
+    build:
+      context: ../..
+      dockerfile: infra/gitbook/Dockerfile
+    image: katalyst-gitbook
+    container_name: katalyst-gitbook
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4000:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

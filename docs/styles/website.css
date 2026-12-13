@@ -1,0 +1,35 @@
+/* Katalyst docs brand layer for the GitBook (HonKit) build:
+   Anybody on the brand tokens, mark-green links. Ported from the
+   Rspress-era theme.css (retired with apps/docs, SPE-47643).
+   Element-level rules only, so theme markup changes cannot break
+   this sheet. The old sheet also forced a charcoal page
+   background (the Rspress site was force-dark); the HonKit
+   default theme is a light theme, so the brand is carried here
+   by the typeface, the link green and the favicon/logo assets
+   instead — recorded in the Phase 5 summary. */
+
+@font-face {
+  font-family: "Anybody";
+  src: url("../fonts/Anybody.ttf") format("truetype");
+  font-weight: 100 900;
+  font-stretch: 50% 125%;
+  font-display: swap;
+}
+
+body,
+.book-summary,
+.book-header {
+  font-family: "Anybody", system-ui, -apple-system, sans-serif;
+}
+
+.markdown-section a {
+  color: #10b050;
+}
+
+.markdown-section a:hover {
+  color: #1cc05d;
+}
+
+.markdown-section code {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}

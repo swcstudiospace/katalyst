@@ -1,5 +1,4 @@
 ---
-
 title: Hooks
 description: Run kernels from React with useKatalyst and useKatalystQuery.
 ---
@@ -191,5 +190,5 @@ cache.set(key, await pool.run('map.square', payload))
 
 ## Next steps
 
-- [Multithreading](./multithreading) — what `backend` and `durationMs` mean.
-- [Pools](./pools) — scoping pools to a subtree instead of the singleton.
+- [Multithreading](./multithreading.md) — what `backend` and `durationMs` mean.
+- [Pools](./pools.md) — scoping pools to a subtree instead of the singleton.

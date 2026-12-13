@@ -1,5 +1,4 @@
 ---
-
 title: Ecosystem
 description: The workspace packages around the multithreading core.
 ---
@@ -9,7 +8,7 @@ description: The workspace packages around the multithreading core.
 | Package                      | What it is                                                                                                                                                                                 |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `@swcstudio/core`            | Framework core the example app and templates build on.                                                                                                                                     |
-| `@swcstudio/react`           | React bindings: [`useKatalyst`](./hooks), `useKatalystQuery`, [`PoolsProvider`](./pools), and friends.                                                                                     |
+| `@swcstudio/react`           | React bindings: [`useKatalyst`](./hooks.md), `useKatalystQuery`, [`PoolsProvider`](./pools.md), and friends.                                                                                     |
 | `@swcstudio/multithreading`  | The isomorphic pool interface: `Pool`, backends, kernels, and the named-pool registry.                                                                                                     |
 | `@swcstudio/ai`              | AI package (v0.2).                                                                                                                                                                         |
 | `@swcstudio/ui`              | Component layer: curated MagicUI + Aceternity ports on Anime.js (`./magic/*`, `./aceternity/*`, `./lib/anime`), Tailwind v4 tokens; peers `react ^19.3.1`, `animejs ^4`, `tailwindcss ^4`. |
@@ -21,7 +20,7 @@ In v0.3 the six library packages are publish-ready
 workspace-private as the asset source of truth). No npm publish has
 been performed yet — inside the monorepo, apps consume the packages
 as `workspace:*` so versions move together rather than through a
-registry. The [Getting Started](./getting-started) guide shows how
+registry. The [Getting Started](./getting-started.md) guide shows how
 apps depend on them.
 
 The Rust kernel core under `@swcstudio/multithreading` defines kernel
@@ -48,8 +47,8 @@ The isomorphic pool contract plus everything around it:
   `InvalidInputError`, `TypeMismatchError`, `CancelledError`,
   `PanickedError`, `PoolAlreadyDefinedError`, `PoolNotFoundError`).
 
-See [Multithreading](./multithreading) for backends and routing, and
-[Pools](./pools) for the registry.
+See [Multithreading](./multithreading.md) for backends and routing, and
+[Pools](./pools.md) for the registry.
 
 ## @swcstudio/react
 
@@ -62,7 +61,7 @@ Two entry points. `@swcstudio/react` is the app shell — `KatalystProvider`
 (`ensureSharedPool`, `acquireSharedPool`, `releaseSharedPool`,
 `peekSharedPool`) used by tests and advanced apps.
 
-See [Hooks](./hooks) for the query hooks.
+See [Hooks](./hooks.md) for the query hooks.
 
 ## @swcstudio/core
 

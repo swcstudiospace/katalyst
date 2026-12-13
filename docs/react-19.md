@@ -1,5 +1,4 @@
 ---
-
 title: React 19 Migration
 description: What changed when the framework moved from React 18.2 to React 19.3, and what did not.
 ---
@@ -21,7 +20,8 @@ scaffolded on that line.
   multithreading backends are unchanged.
 - The docs site's React isolation workaround is deleted: Rspress
   v2 needs React >= 19, and the framework now satisfies that
-  directly.
+  directly. (The docs site has since moved to a GitBook content
+  tree — v0.4 Phase 5 — and runs no React at all.)
 
 ## What to check in your app
 

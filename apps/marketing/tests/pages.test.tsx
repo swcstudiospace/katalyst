@@ -77,10 +77,10 @@ describe('marketing pages', () => {
     expect(container.querySelectorAll('h1')).toHaveLength(1)
     const links = Array.from(container.querySelectorAll('a')).map((a) => a.getAttribute('href'))
     expect(links).toContain(
-      'https://github.com/swcstudiospace/katalyst/blob/main/apps/docs/docs/getting-started.md',
+      'https://github.com/swcstudiospace/katalyst/blob/main/docs/getting-started.md',
     )
     expect(links).toContain(
-      'https://github.com/swcstudiospace/katalyst/blob/main/apps/docs/docs/full-stack.md',
+      'https://github.com/swcstudiospace/katalyst/blob/main/docs/full-stack.md',
     )
   })
 

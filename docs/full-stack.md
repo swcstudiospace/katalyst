@@ -1,5 +1,4 @@
 ---
-
 title: Full-Stack Capabilities
 description: The v0.4 Phase 2 capabilities — auth, database, storage, email, jobs, cache, i18n, deploy targets — as framework code, composed in the reference app.
 ---

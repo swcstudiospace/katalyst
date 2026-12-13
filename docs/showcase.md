@@ -1,5 +1,4 @@
 ---
-
 title: Showcase Engine
 description: The default-page 3D engine — spectrum rig geometry on Katalyst tokens, driven by Anime.js and the multithreading pool.
 ---
@@ -84,7 +83,7 @@ The `FieldScheduler` coalesces beats: at most one is in flight; requests
 that arrive mid-beat collapse into a single pending beat holding the
 latest state (stale beats are counted, never queued). A `QueueFullError`
 is telemetry — the previous frame is kept and the loop continues. See
-[Pools](./pools) for sizing and [Multithreading](./multithreading) for
+[Pools](./pools.md) for sizing and [Multithreading](./multithreading.md) for
 routing thresholds.
 
 ## Motion rules (motion-playbook)
@@ -138,11 +137,11 @@ spectrumweb.co:
   fixed DPR, pointer lean and full disposal.
 - Real-browser receipts (worker backend, pooled beats, zero console
   errors) come from `tools/browser-proof/` against the production dist —
-  see [Hosting](./hosting) for the serve requirements (`.wasm` MIME,
+  see [Hosting](./hosting.md) for the serve requirements (`.wasm` MIME,
   COOP/COEP for SharedArrayBuffer).
 
 ## Next steps
 
-- [Multithreading](./multithreading) — backends, routing, cancellation.
-- [Pools](./pools) — named pools and per-workload sizing.
-- [Hosting](./hosting) — where each backend runs, and the header recipe.
+- [Multithreading](./multithreading.md) — backends, routing, cancellation.
+- [Pools](./pools.md) — named pools and per-workload sizing.
+- [Hosting](./hosting.md) — where each backend runs, and the header recipe.

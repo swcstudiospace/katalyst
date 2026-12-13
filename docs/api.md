@@ -1,5 +1,4 @@
 ---
-
 title: Kernel Reference
 description: Every built-in kernel, its typed parameter shape, return type, and error behaviour — mirrored from the Rust registry.
 ---
@@ -93,7 +92,7 @@ const exact = await filterEq(pool, new Float64Array([1, 2, 2]), 2) // [2, 2]
 
 Accepts f64 and i32; returns a sorted copy. Because a sort cannot stop at
 a chunk boundary, an `AbortSignal` cancels it only while it is queued —
-see [Multithreading](./multithreading#backpressure-and-cancellation).
+see [Multithreading](./multithreading.md#backpressure-and-cancellation).
 
 ```ts
 import { getPool, sortAsc } from '@swcstudio/multithreading'
@@ -138,7 +137,7 @@ const next = await physicsIntegrate(getPool('engine-field'), state, {
 ```
 
 Routing pools physics at ≥ 60,000 state elements (`PHYSICS_POOL_MIN_ELEMENTS`)
-— see the [thresholds table](./multithreading#auto-routing-thresholds).
+— see the [thresholds table](./multithreading.md#auto-routing-thresholds).
 
 ## debug.panic
 
@@ -192,5 +191,5 @@ worker protocol and the napi binding transport errors through
 
 ## Next steps
 
-- [Multithreading](./multithreading) — backends, routing, cancellation.
-- [Pools](./pools) — named pools and per-workload sizing.
+- [Multithreading](./multithreading.md) — backends, routing, cancellation.
+- [Pools](./pools.md) — named pools and per-workload sizing.

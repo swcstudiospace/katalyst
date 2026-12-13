@@ -13,7 +13,13 @@ Derivation (all deterministic, re-runnable):
      is that charcoal, so square assets stay seamless.
   3. Resize (Lanczos) into the icon set + favicon.ico.
   4. Compose the lockups: mark + "Katalyst" set in Anybody
-     (tools/Anybody.ttf, variable font at wght 700 / wdth 100).
+     (tools/Anybody.ttf, variable font — see the axis note in lockup()).
+  5. Compose the wide formats (v0.4 Phase 5, SPE-47640): the
+     GitHub social preview (1280x640, GitHub's documented size)
+     and the README banner (1280x400), both the lockup on
+     charcoal; plus the GitBook header logo (lockup on charcoal
+     at header height) — the favicon set above doubles as the
+     GitBook favicon set.
 
 Run: python3 derive.py   (requires Pillow)
 """
@@ -63,12 +69,11 @@ def save_resized(mark: Image.Image, name: str, size: int) -> None:
     print(f'{name}: {size}x{size}')
 
 
-def lockup(mark: Image.Image, name: str, text_rgb, bg_rgb=None) -> None:
-    height = 512
+def lockup(mark: Image.Image, name: str, text_rgb, bg_rgb=None, height: int = 512) -> None:
     mark_img = mark.resize((height, height), Image.LANCZOS)
     font = ImageFont.truetype(str(FONT), int(height * 0.52))
     try:
-        font.set_variation_by_axes([700, 100])  # wght 700, wdth 100
+        font.set_variation_by_axes([700, 100])  # axis order is [Width, Weight]: Width clamps to its 150 max, Weight 100 — the expanded-thin wordmark that is the shipped brand look
     except Exception as exc:  # older Pillow: default instance is fine
         print(f'variation not set ({exc})')
     probe = ImageDraw.Draw(Image.new('RGBA', (1, 1)))
@@ -92,8 +97,66 @@ def lockup(mark: Image.Image, name: str, text_rgb, bg_rgb=None) -> None:
     print(f'{name}: {width}x{canvas_h}')
 
 
-BANNER_W, BANNER_H = 1200, 384
+BANNER_W, BANNER_H = 1280, 400
 BANNER_PATH = HERE.parent.parent / 'docs' / 'assets' / 'banner.png'
+
+SOCIAL_W, SOCIAL_H = 1280, 640  # GitHub's documented social-preview size
+GREEN_ACCENT = (0x1C, 0xC0, 0x5D)  # #1cc05d, sampled from the artwork
+TAGLINE = 'Isomorphic multithreaded compute for React'
+
+
+def _fit_font(
+    probe: ImageDraw.ImageDraw, text: str, start: int, max_w: int
+) -> tuple[ImageFont.FreeTypeFont, tuple[int, int, int, int]]:
+    """Largest Anybody instance (the pipeline's variation, see
+    lockup()) whose rendered `text` fits `max_w` — measured, never
+    assumed, so a wide variation can never overflow the canvas."""
+    size = start
+    while True:
+        font = ImageFont.truetype(str(FONT), size)
+        try:
+            font.set_variation_by_axes([700, 100])
+        except Exception as exc:  # older Pillow: default instance is fine
+            print(f'variation not set ({exc})')
+        bbox = probe.textbbox((0, 0), text, font=font)
+        if bbox[2] - bbox[0] <= max_w or size <= 8:
+            return font, bbox
+        size -= 2
+
+
+def social_preview(mark: Image.Image) -> None:
+    """GitHub social preview (SPE-47640 / R37): the mark over the
+    Anybody wordmark over the tagline, one centred stack on
+    charcoal — the same lockup language as the README banner."""
+    canvas = Image.new('RGB', (SOCIAL_W, SOCIAL_H), CHARCOAL)
+    probe = ImageDraw.Draw(canvas)
+    word_font, word_bbox = _fit_font(probe, 'Katalyst', 150, 1080)
+    tag_font, tag_bbox = _fit_font(probe, TAGLINE, 48, 1080)
+    word_h = word_bbox[3] - word_bbox[1]
+    tag_h = tag_bbox[3] - tag_bbox[1]
+    mark_h = 264
+    gap_mark, gap_tag = 28, 30
+    total_h = mark_h + gap_mark + word_h + gap_tag + tag_h
+    y = (SOCIAL_H - total_h) // 2
+    mark_img = mark.resize((mark_h, mark_h), Image.LANCZOS)
+    canvas.paste(mark_img, ((SOCIAL_W - mark_h) // 2, y))
+    draw = ImageDraw.Draw(canvas)
+    word_y = y + mark_h + gap_mark
+    draw.text(
+        ((SOCIAL_W - (word_bbox[2] - word_bbox[0])) // 2 - word_bbox[0], word_y - word_bbox[1]),
+        'Katalyst',
+        font=word_font,
+        fill=WHITE,
+    )
+    tag_y = word_y + word_h + gap_tag
+    draw.text(
+        ((SOCIAL_W - (tag_bbox[2] - tag_bbox[0])) // 2 - tag_bbox[0], tag_y - tag_bbox[1]),
+        TAGLINE,
+        font=tag_font,
+        fill=GREEN_ACCENT,
+    )
+    canvas.save(HERE / 'social-preview.png', optimize=True)
+    print(f'social-preview.png: {SOCIAL_W}x{SOCIAL_H}')
 
 
 def banner(mark: Image.Image) -> None:
@@ -104,7 +167,7 @@ def banner(mark: Image.Image) -> None:
     while True:
         font = ImageFont.truetype(str(FONT), size)
         try:
-            font.set_variation_by_axes([700, 100])  # wght 700, wdth 100
+            font.set_variation_by_axes([700, 100])  # axis order is [Width, Weight]: Width clamps to its 150 max, Weight 100 — the expanded-thin wordmark that is the shipped brand look
         except Exception as exc:  # older Pillow: default instance is fine
             print(f'variation not set ({exc})')
         bbox = probe.textbbox((0, 0), 'Katalyst', font=font)
@@ -146,7 +209,11 @@ def main() -> None:
     lockup(mark, 'lockup-light.png', CHARCOAL)
     lockup(mark, 'lockup-dark.png', WHITE)
     lockup(mark, 'lockup-on-charcoal.png', WHITE, bg_rgb=CHARCOAL)
+    # GitBook header logo: the on-charcoal lockup at header height;
+    # the favicon set above is the GitBook favicon set (SPE-47640).
+    lockup(mark, 'gitbook-logo.png', WHITE, bg_rgb=CHARCOAL, height=120)
     banner(mark)
+    social_preview(mark)
 
 
 if __name__ == '__main__':
