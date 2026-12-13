@@ -21,7 +21,9 @@ export default defineConfig({
         ? 'scene.spec.ts'
         : process.env.PROOF_SUITE === 'marketing'
           ? 'marketing.spec.ts'
-          : 'proof.spec.ts',
+          : process.env.PROOF_SUITE === 'docs'
+            ? 'docs.spec.ts'
+            : 'proof.spec.ts',
   timeout: 180_000,
   workers: 1,
   reporter: 'list',

@@ -94,11 +94,10 @@ export default function DocsPage() {
         <p className="mkt-eyebrow">Documentation</p>
         <h1 className="landing-title">Docs, as they stand</h1>
         <p className="landing-tagline">
-          The documentation set lives in the repo at <code className="mono">docs/</code> in
-          GitBook form, served by a self-hosted GitBook service on the project VPS. These links go
-          to that source tree. Every verifiable code block in these pages is typechecked against
-          the built packages in CI — an example that stops compiling is a failing build, not a
-          stale page.
+          The documentation set lives in the repo at <code className="mono">docs/</code> in GitBook
+          form, served by a self-hosted GitBook service on the project VPS. These links go to that
+          source tree. Every verifiable code block in these pages is typechecked against the built
+          packages in CI — an example that stops compiling is a failing build, not a stale page.
         </p>
         <p className="landing-install">
           <code className="mono">{CREATE_COMMAND}</code>

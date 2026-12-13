@@ -59,3 +59,14 @@ With `LIVE_URL=<deployment URL>` the same suite runs against a
 live deployment instead of the local server (no webServer is
 started); that is the Phase 4 live-verification run, and its
 receipt records the live base URL.
+
+## Docs suite (v0.4 Phase 5, SPE-47641/47642)
+
+`LIVE_URL=http://127.0.0.1:4000 pnpm proof:docs` runs against
+the **self-hosted GitBook docs service** (no webServer — the
+service under test is the deployment in `infra/gitbook/`). It
+asserts all 11 migrated pages (200, exactly one h1 with the
+page's title, the sidebar listing all 11), highlighted code
+blocks on the nine pages that carry examples, and zero console
+errors — writing `artifacts/docs-home.png` +
+`docs-receipt.json`.
