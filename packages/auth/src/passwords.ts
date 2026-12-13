@@ -88,6 +88,16 @@ export async function verifyPassword(password: string, stored: string): Promise<
   if (salt.length === 0 || expected.length === 0 || expected.length > 1024) {
     return false
   }
-  const derived = await scryptAsync(password, salt, expected.length, { N: n, r, p })
+  let derived: Buffer
+  try {
+    derived = await scryptAsync(password, salt, expected.length, { N: n, r, p })
+  } catch {
+    // Parameters inside the sanity bounds can still exceed the
+    // runtime's scrypt memory limit (Node's default maxmem rejects
+    // e.g. N=2^20 with r=32): a derivation failure is a failed
+    // verification, never a throw - the contract above holds for
+    // every stored value, crafted or corrupt. (SOTA-V04-01)
+    return false
+  }
   return derived.length === expected.length && timingSafeEqual(derived, expected)
 }
