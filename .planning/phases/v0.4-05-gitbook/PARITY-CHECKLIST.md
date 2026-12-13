@@ -67,3 +67,21 @@ described the Rspress site itself:
   `docs/assets/logo.png`; `apps/docs/fonts/Anybody.ttf` →
   `docs/fonts/Anybody.ttf` (the brand layer's font); the
   Rspress `theme.css` is ported to `docs/styles/website.css`.
+
+## Addendum — review round 1 fixes (PR #33)
+
+- **F-1 (logo):** `docs/book.json` now sets
+  `"logo": "assets/gitbook-logo.png"` and the brand-derived
+  `gitbook-logo.png` is placed in the book at
+  `docs/assets/gitbook-logo.png` (a copy of
+  `packages/brand/gitbook-logo.png`, per the brand package's
+  app-wiring pattern); the built + served pages reference it.
+  The carried `docs/assets/logo.png` was byte-identical to
+  `packages/brand/lockup-on-charcoal.png` (md5-verified) and
+  unreferenced in both the old and new sites; it is removed
+  from the book tree — the brand package remains its home.
+- **F-2 (Dockerfile lockfile):** the image now installs
+  HonKit from the committed pnpm lockfile
+  (`pnpm install --frozen-lockfile --filter @swcstudio/docs`)
+  instead of a global npm install. Rebuilt + redeployed;
+  container healthy, logo serving, browser proof re-run green.

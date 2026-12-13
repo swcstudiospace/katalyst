@@ -40,9 +40,11 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:4000/
 
 Ours (the maintainers of this repo). Nothing auto-updates:
 
-- HonKit: bump the exact pin in `docs/package.json` **and**
-  `infra/gitbook/Dockerfile` together, run `pnpm docs:check`
-  and the repo battery, then rebuild the service as above.
+- HonKit: bump the exact pin in `docs/package.json`, refresh
+  the lockfile (`pnpm install`), run `pnpm docs:check` and the
+  repo battery, then rebuild the service as above. The image
+  installs from the committed lockfile (`--frozen-lockfile`),
+  so the service always runs the tree CI verified.
 - Base images (`node:24-slim`, `caddy:2-alpine`): refreshed by
   any `--build` that pulls a newer tag; review the Caddyfile
   against Caddy release notes when the major line moves.
