@@ -10,7 +10,8 @@
     "proof": "playwright test",
     "proof:v03": "PROOF_SUITE=v03 playwright test",
     "proof:v03:sab": "COOP=1 PROOF_SUITE=v03 playwright test",
-    "proof:scene": "PROOF_SUITE=scene playwright test"
+    "proof:scene": "PROOF_SUITE=scene playwright test",
+    "proof:marketing": "PROOF_SUITE=marketing playwright test"
   },
   "type": "module",
   "version": "0.1.0"

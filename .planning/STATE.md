@@ -638,6 +638,22 @@ Linear/Notion mirrors remain host gates — runbook:
   (pooled backend engaged, toggle measurable, zero console
   errors). Phase summary:
   `.planning/phases/v0.4-03-scene/SUMMARY.md`.
+  **Phase 4 (SPE-47617) BUILT — PR #32 open, NOT merged.**
+  `apps/marketing` ships the dogfooded marketing website (Home
+  with the scene package at the bench's 4,000-cube marketing
+  tier, Features rendering the capability matrix, Showcase with
+  the bench numbers + provenance, Docs entry points, Community)
+  plus the launch-list form on `@swcstudio/validation` with its
+  `/api/subscribe` serverless endpoint; the claims sweep is
+  recorded in `.planning/phases/v0.4-04-marketing/CLAIMS-SWEEP.md`
+  and guarded in CI, and the browser-proof harness gained a
+  marketing suite (local run green, zero console errors). The
+  live Vercel deploy (SPE-47639) is BLOCKED: the swcstudiospace
+  team account is suspended (402 — a valid payment method must
+  be added by the owner to reactivate); no project was created
+  and nothing was deployed or simulated. The merge awaits Ove's
+  ruling; no exception is assumed. Phase summary:
+  `.planning/phases/v0.4-04-marketing/SUMMARY.md`.
 - Ship rule (v0.4): Muse Code Review 5/5 + all-green CI on
   every PR; Greptile skipped; phase exits verified on merged main
   with uncached CI.

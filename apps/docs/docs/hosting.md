@@ -81,3 +81,24 @@ backend only to pin behaviour: `'native'` for server batch jobs that must
 never run single-threaded, `'fallback'` for deterministic tests. A pinned
 backend that cannot run in its environment throws at creation — fail fast,
 not silently slow.
+
+## The marketing site on Vercel
+
+`apps/marketing` — this framework's own marketing website, built
+with Katalyst — deploys to Vercel from its verified build output:
+the project serves the app's `dist` as static output
+(`buildCommand: null`, `outputDirectory: dist` in its
+`vercel.json`), with SPA rewrites for its client routes, the
+cross-origin-isolation and `application/wasm` headers above, and
+one serverless function (`api/subscribe.ts`, the launch-list
+endpoint, validated through `@swcstudio/validation`). The browser
+pool path stays transferables-only, so no SharedArrayBuffer
+assumption is made. The deployment is verified against the live
+URL with the browser-proof harness's marketing suite
+(`LIVE_URL` mode in `tools/browser-proof`).
+
+Post-deploy step for the endpoint: enable a Vercel WAF
+rate-limit rule for `/api/subscribe` on the project (the
+endpoint's own checks bound method, content type, body size and
+origin; sustained-rate abuse control belongs to the platform
+layer, and this rule is where it lives).

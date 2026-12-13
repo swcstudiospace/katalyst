@@ -19,12 +19,14 @@ export default defineConfig({
       ? 'v03.spec.ts'
       : process.env.PROOF_SUITE === 'scene'
         ? 'scene.spec.ts'
-        : 'proof.spec.ts',
+        : process.env.PROOF_SUITE === 'marketing'
+          ? 'marketing.spec.ts'
+          : 'proof.spec.ts',
   timeout: 180_000,
   workers: 1,
   reporter: 'list',
   use: {
-    baseURL: 'http://127.0.0.1:4173',
+    baseURL: process.env.LIVE_URL ?? 'http://127.0.0.1:4173',
     screenshot: 'only-on-failure',
     // SOTA-01 (WS5 audit): headless Chromium has no GPU, and without
     // SwiftShader flags WebGL is unavailable — the v03 Engine test
@@ -45,10 +47,20 @@ export default defineConfig({
       ],
     },
   },
-  webServer: {
-    command: 'node server.ts',
-    url: 'http://127.0.0.1:4173/',
-    reuseExistingServer: false,
-    timeout: 30_000,
-  },
+  // LIVE_URL runs the marketing suite against a deployed site
+  // instead of the local server (Phase 4 live verification).
+  webServer: process.env.LIVE_URL
+    ? undefined
+    : {
+        command: 'node server.ts',
+        url: 'http://127.0.0.1:4173/',
+        reuseExistingServer: false,
+        timeout: 30_000,
+        env: {
+          APP_DIR:
+            process.env.PROOF_SUITE === 'marketing'
+              ? '../../apps/marketing/dist/'
+              : '../../apps/example/dist/',
+        },
+      },
 })

@@ -45,3 +45,17 @@ its Module Federation runtime from the unpkg CDN, so a CI run would
 gate the pipeline on two external downloads. It runs on demand —
 before releases and whenever the browser backend changes — and its
 receipt is the evidence. Revisit if the CDN runtime is ever vendored.
+
+## Marketing suite (v0.4 Phase 4, SPE-47637)
+
+`pnpm proof:marketing` serves the **marketing app's** production
+build (`apps/marketing/dist`, via the server's `APP_DIR`) and
+asserts all five routes (one h1 each), the home stage's pooled
+beats at the bench's marketing tier (4,000 cubes), the
+pool-vs-fallback toggle, a click impulse, and zero console errors
+— writing `artifacts/marketing-*.png` + `marketing-receipt.json`.
+
+With `LIVE_URL=<deployment URL>` the same suite runs against a
+live deployment instead of the local server (no webServer is
+started); that is the Phase 4 live-verification run, and its
+receipt records the live base URL.

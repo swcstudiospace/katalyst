@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url'
 /**
  * Static server for the browser-proof harness (SPE-46318).
  *
- * Serves the production build of `apps/example` (../../apps/example/dist)
+ * Serves a production app build (../../apps/example/dist by default;
+ * APP_DIR selects another app — the marketing suite serves
+ * ../../apps/marketing/dist)
  * with SPA fallback and an explicit `.wasm` MIME type — the two things a
  * plain static host must get right for the Web Worker + WASM backend.
  * Runs under Node's native TypeScript stripping (Node >= 22.6); keep the
@@ -18,7 +20,8 @@ import { fileURLToPath } from 'node:url'
  * same recipe apps/example/vercel.json ships to production.
  */
 
-const root = fileURLToPath(new URL('../../apps/example/dist/', import.meta.url))
+const appDir = process.env.APP_DIR ?? '../../apps/example/dist/'
+const root = fileURLToPath(new URL(appDir, import.meta.url))
 const port = Number(process.env.PORT ?? 4173)
 const coop = process.env.COOP === '1'
 
