@@ -52,6 +52,31 @@ describe('smtp transport against the in-process double', () => {
     expect(data).toContain('..hidden line')
   })
 
+  it('refuses CR/LF in envelope and header fields before opening the socket (SOTA-V04-02)', async () => {
+    double = await startSmtpDouble()
+    // Direct transport use: no service-layer validation in front,
+    // so the transport itself is the last line of defence.
+    const transport = createSmtpTransport({ host: '127.0.0.1', port: double.port })
+    const base = {
+      from: 'no-reply@katalyst.dev',
+      to: ['ada@example.com'],
+      subject: 'Hi',
+      text: 'x',
+      headers: {},
+    }
+    await expect(
+      transport.send({ ...base, from: 'a@b.dev\r\nRCPT TO:<victim@example.com>' }),
+    ).rejects.toBeInstanceOf(SmtpError)
+    await expect(
+      transport.send({ ...base, headers: { 'X-Note': 'ok\r\nBcc: victim@example.com' } }),
+    ).rejects.toBeInstanceOf(SmtpError)
+    await expect(transport.send({ ...base, headers: { 'Bad Name': 'v' } })).rejects.toBeInstanceOf(
+      SmtpError,
+    )
+    // Nothing was ever written to the peer.
+    expect(double.received).toHaveLength(0)
+  })
+
   it('surfaces a recipient rejection as an SmtpError with the reply code', async () => {
     double = await startSmtpDouble({ rejectRcpt: true })
     const mailer = createMailer({

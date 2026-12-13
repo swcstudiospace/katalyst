@@ -88,6 +88,37 @@ function toCrlf(text: string): string {
   return text.replace(/\r\n|\r|\n/g, '\r\n')
 }
 
+/**
+ * Envelope and header fields are interpolated into CRLF-delimited
+ * protocol lines: a line break in any of them is SMTP command /
+ * header injection. The service layer validates addresses, but
+ * this transport is exported for direct use and does not rely on
+ * its caller - every interpolated field is checked here before
+ * anything reaches the socket. (SOTA-V04-02)
+ */
+function assertNoLineBreaks(value: string, field: string): void {
+  if (value.includes('\r') || value.includes('\n')) {
+    throw new SmtpError('VALIDATE', `${field} must not contain a line break`)
+  }
+}
+
+function validateMessageFields(message: ResolvedEmailMessage, ehloName: string): void {
+  assertNoLineBreaks(ehloName, 'EHLO name')
+  assertNoLineBreaks(message.from, 'from address')
+  for (const recipient of message.to) {
+    assertNoLineBreaks(recipient, 'recipient address')
+  }
+  if (message.replyTo) {
+    assertNoLineBreaks(message.replyTo, 'reply-to address')
+  }
+  for (const [name, value] of Object.entries(message.headers)) {
+    if (!/^[A-Za-z0-9-]+$/.test(name)) {
+      throw new SmtpError('VALIDATE', `header name ${JSON.stringify(name)} is not a valid token`)
+    }
+    assertNoLineBreaks(value, `header ${name} value`)
+  }
+}
+
 function buildPayload(message: ResolvedEmailMessage): string {
   const headers: Array<string> = [
     `From: ${message.from}`,
@@ -149,6 +180,7 @@ export function createSmtpTransport(options: SmtpTransportOptions): MailTranspor
 
   return {
     async send(message: ResolvedEmailMessage): Promise<{ id: string }> {
+      validateMessageFields(message, name)
       const socket: Socket = createConnection({ host: options.host, port: options.port })
       socket.setTimeout(timeoutMs)
       const reader = new ResponseReader()
