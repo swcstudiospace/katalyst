@@ -84,7 +84,18 @@ describe('measured numbers match their bench records', () => {
     expect(Math.abs((wasm4 as number) - CUBE_FIELD.marketingTier.wasmKernelMs)).toBeLessThan(0.005)
     expect(CUBE_FIELD.defaultPage.cubes).toBe(16_000)
     expect(CUBE_FIELD.marketingTier.cubes).toBe(4_000)
-    expect(CUBE_FIELD.supportedMax).toBe(32_000)
+  })
+
+  it('CUBE-FIELD-BENCH supported maximum matches the decision the record states', () => {
+    const record = readRecord('.planning/research/CUBE-FIELD-BENCH.md')
+    // The record measures up to 64,000 but its decision section
+    // records a lower supported maximum ("32,000 is recorded as
+    // the scene package's supported maximum parameter") — parse
+    // the decision, not the largest measured row.
+    const decision = record.match(
+      /([\d,]+) is recorded as the\s+scene package['’]s supported maximum/,
+    )
+    expect(Number(decision?.[1].replaceAll(',', ''))).toBe(CUBE_FIELD.supportedMax)
   })
 
   it('validator bundle figures match the inventory record', () => {

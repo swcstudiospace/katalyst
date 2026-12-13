@@ -59,6 +59,26 @@ export default defineConfig(() => {
           tagName: 'link',
           voidTag: true,
           attributes: {
+            rel: 'icon',
+            type: 'image/png',
+            sizes: '192x192',
+            href: '/icons/icon-192.png',
+          },
+        },
+        {
+          tagName: 'link',
+          voidTag: true,
+          attributes: {
+            rel: 'icon',
+            type: 'image/png',
+            sizes: '512x512',
+            href: '/icons/icon-512.png',
+          },
+        },
+        {
+          tagName: 'link',
+          voidTag: true,
+          attributes: {
             rel: 'apple-touch-icon',
             sizes: '180x180',
             href: '/icons/apple-touch-icon.png',

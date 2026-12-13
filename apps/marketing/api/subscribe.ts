@@ -86,7 +86,9 @@ export default async function handler(
       return
     }
   }
-  if (JSON.stringify(req.body ?? null).length > MAX_BODY_BYTES) {
+  // Byte length, not string length: multi-byte characters must
+  // not smuggle an oversized body under the cap (F-15).
+  if (new TextEncoder().encode(JSON.stringify(req.body ?? null)).length > MAX_BODY_BYTES) {
     res.status(413).json({ error: 'body_too_large' })
     return
   }
