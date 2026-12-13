@@ -104,6 +104,7 @@ export const column = {
 
 type AnyColumn = ColumnBuilder<never, boolean, boolean>
 
+// biome-ignore lint/correctness/noUnusedVariables: T is a phantom type parameter - it carries the column value type so the query builder can infer it (eq(table.c.id, value) typechecks value against the column); removing it would silently degrade that inference (SOTA-V04-08)
 export interface ColumnRef<T> {
   readonly table: string
   readonly name: string

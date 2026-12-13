@@ -167,9 +167,10 @@ filtered test uncached.
 ### SOTA-V04-04 — low — FIX — the repo's own `pnpm check` is red on `main`
 
 `biome check .` exits 1 on `76fa2e0`: 27 errors, every one a
-**format** diagnostic — 26 Markdown files (the whole `docs/`
-GitBook tree, `README.md`, `.planning/` records) plus
-`docs/package.json`. No code file fails lint or format
+**format** diagnostic — Markdown files (the whole `docs/`
+GitBook tree, `README.md`, `.planning/` records), the JSON
+files `docs/package.json` and `docs/book.json`, and one
+browser-proof spec. No source file fails lint or format
 (per-package lint is green). Cause: `biome.json` includes `**`,
 so Biome's formatter gates prose line-wrapping — a standard no
 programme document sets, no CI job enforces, and one that cannot
@@ -178,9 +179,13 @@ documents. The baseline predates v0.4 (2 files at Phase 1,
 measured 5 on clean main) and grew with the docs migration.
 Fix: scope the formatter off Markdown via a `biome.json`
 `overrides` entry (`**/*.md` — prose is author-wrapped; Biome
-remains the code formatter/linter) and format
-`docs/package.json`. `pnpm check` then exits 0 with only the
-SOTA-05 deprecation info remaining.
+remains the code formatter/linter) and format the three
+non-Markdown files. `pnpm check` then exits 0. What remains is
+diagnostics that do not fail the check: the SOTA-05 deprecation
+info, and `useDomNodeTextContent` warnings on the browser-proof
+specs' Playwright `innerText()` reads — accepted: `innerText`
+(visible text) is the semantics the HUD assertions want, and the
+rule's premise targets application code, not a proof harness.
 
 ### SOTA-V04-05 — low — FIX — paused scene + window resize leaves a blank canvas until resume (PR #31 F-31)
 
@@ -227,6 +232,20 @@ the pooled state is accepted, keeping the backend text as
 corroboration. (The toggle and impulse assertions in the same
 spec already rest on measured quantities and are unchanged.)
 
+### SOTA-V04-08 — nit — ACCEPT-WITH-REASON (suppressed at the site) — `ColumnRef<T>`'s "unused" type parameter is a phantom
+
+Root `biome check` warns `noUnusedVariables` on
+`packages/db/src/schema.ts`: `interface ColumnRef<T>` never uses
+`T` in its body. `T` is a phantom type parameter by design: it
+carries the column's value type so the query builder infers it —
+`eq<T>(ref: ColumnRef<T>, value: T)` typechecks the value
+against the column (`table.c` is built as
+`ColumnRef<ColumnValue<...>>` per column). Removing `T` would
+silently degrade that inference across every condition helper.
+Disposition: keep the parameter; a `biome-ignore` comment at the
+declaration records why, so the warning does not train readers
+to ignore the check.
+
 ### Carried disposition — SOTA-05 (v0.2/v0.3 audit) — ACCEPT-WITH-REASON, reaffirmed
 
 `biome.json` still uses the deprecated `linter.rules.recommended`
@@ -242,7 +261,9 @@ Biome major upgrade, not an audit drive-by. Unchanged from the
   regression test or proof. Gate: all-green CI + the review loop
   worked genuinely; the PR is left open at its gate for Ove's
   merge ruling (no exception assumed).
-- SOTA-05 stands as ACCEPT-WITH-REASON; no code change.
+- SOTA-V04-08 is ACCEPT-WITH-REASON, discharged by a
+  `biome-ignore` comment at the site (rides the SOTA-V04-04
+  commit). SOTA-05 stands as ACCEPT-WITH-REASON; no code change.
 
 ## Unverified
 

@@ -126,7 +126,9 @@ test('marketing site: routes, pooled hero at 4,000 cubes, honest toggle, zero co
   // scroll-reveal element: wait for the reveal to complete (the
   // is-visible class plus the 750 ms transition) or the shot is a
   // blank frame mid-fade.
-  const numbersChapter = page.locator('section.mkt-chapter', { hasText: 'Pooled compute, measured' })
+  const numbersChapter = page.locator('section.mkt-chapter', {
+    hasText: 'Pooled compute, measured',
+  })
   await numbersChapter.scrollIntoViewIfNeeded()
   await expect(numbersChapter).toHaveClass(/is-visible/, { timeout: RESULT_TIMEOUT })
   await page.waitForTimeout(1_000)
