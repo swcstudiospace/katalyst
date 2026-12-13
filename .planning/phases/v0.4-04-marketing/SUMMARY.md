@@ -112,3 +112,36 @@ unblocked.
 - CI + review state: recorded in the addendum at the end of this
   summary once the runs settle. The PR is left unmerged for
   Ove's ruling; no owner exception is assumed for this phase.
+
+## Gate addendum (PR #32, recorded at head d3d178c)
+
+- **CI:** all checks green on the final heads (build 22 + 24,
+  docs-examples, scaffold-proof, motion-engine-guard,
+  no-js-guard). One CI failure en route was a biome format miss
+  in the numbers-record parser, fixed in 1d3aee4.
+- **Review loop (worked in-session; the bot's own fixer cannot
+  run — its runner reports the workspace untrusted):**
+  - Round 1 (head 0ef82b2): reviewer 3/5, driver 2/5 — 9 findings
+    (F-1 major + 8 minor), all fixed at root in de1ac3b.
+  - Round 2 (head 1d3aee4): reviewer 4/5, driver 2/5 — F-1..F-9
+    carried as outstanding verbatim (ledger headSha still the
+    round-1 head: the stale-anchoring behaviour recorded on
+    PR #31) + 5 new findings F-10..F-14, all fixed in a6bfb6a.
+  - Round 3 (head 84842d4): reviewer 4/5, driver 2/5 — 14 carried
+    + 3 new (F-15..F-17), all fixed in d3d178c.
+  - Final reported gate state: **reviewer self-assessment 4/5,
+    driver-computed 2/5 — below the 5/5 merge bar.** No exception
+    has been granted for this phase; the PR is NOT merged and
+    awaits the owner's ruling. A per-finding disposition with
+    evidence is posted on PR #32.
+- **Deploy (SPE-47639): BLOCKED at the platform, verbatim:**
+  `vercel link` → "Your account has been suspended. To reactivate
+  your subscription, add a valid payment method. (402)" for the
+  swcstudiospace team. The CLI is authenticated (account
+  govantarctica-7870) and reads work; no project was created and
+  nothing was deployed. The unblock is a billing action only the
+  owner can take; the remaining steps (link → build → deploy
+  --prebuilt --prod → live verification incl. the WAF rate-limit
+  rule for /api/subscribe) are mechanical and recorded in the
+  hosting runbook. The checkpoint screenshots in the goal
+  workspace are from the LOCAL build, labelled as such.
