@@ -3,7 +3,7 @@
 The v0.4 reference application (SPE-47633): every Phase 2
 full-stack capability composed in one app on the server template,
 proving they work together — not just in isolation. The recipes
-in `apps/docs` (Full-stack capabilities) are written around this
+in `docs/full-stack.md` (Full-Stack Capabilities) are written around this
 code.
 
 ## What it composes

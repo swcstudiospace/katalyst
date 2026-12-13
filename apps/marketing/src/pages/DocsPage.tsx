@@ -1,13 +1,12 @@
 /**
  * Docs entry points (SPE-47637). The documentation set as it
- * stands: eleven Rspress pages whose source lives in
- * `apps/docs/docs` in the repo. The links below point at that
- * source — the docs’ current home — rather than at a hosted site
- * this programme has not stood up: the GitBook migration
- * (self-hosted, v0.4 Phase 5) is what moves them, and this page
- * will point at it when it lands. Every code block in those pages
- * is typechecked against the built packages by `docs:check` in
- * CI, so the examples compile against the APIs they document.
+ * stands: eleven GitBook pages whose source lives in `docs/` in
+ * the repo, served by a self-hosted GitBook (HonKit) service on
+ * the project VPS (v0.4 Phase 5, SPE-47641/47642). The links
+ * below point at the source tree on GitHub — the same tree the
+ * service renders. Every code block in those pages is
+ * typechecked against the built packages by `docs:check` in CI,
+ * so the examples compile against the APIs they document.
  */
 
 import { useReveal } from '../lib/reveal'
@@ -95,11 +94,11 @@ export default function DocsPage() {
         <p className="mkt-eyebrow">Documentation</p>
         <h1 className="landing-title">Docs, as they stand</h1>
         <p className="landing-tagline">
-          The documentation set lives in the repo at <code className="mono">apps/docs/docs</code>{' '}
-          (Rspress today). A self-hosted GitBook migration is Phase 5 of this milestone; until it
-          lands, these links go to the source of truth. Every verifiable code block in these pages
-          is typechecked against the built packages in CI — an example that stops compiling is a
-          failing build, not a stale page.
+          The documentation set lives in the repo at <code className="mono">docs/</code> in
+          GitBook form, served by a self-hosted GitBook service on the project VPS. These links go
+          to that source tree. Every verifiable code block in these pages is typechecked against
+          the built packages in CI — an example that stops compiling is a failing build, not a
+          stale page.
         </p>
         <p className="landing-install">
           <code className="mono">{CREATE_COMMAND}</code>

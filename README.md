@@ -128,15 +128,17 @@ function Field({ state }: { state: Float64Array }) {
   ([src/pages](apps/example/src/pages)).
 - **Docs.** Decisions live in [docs/DECISIONS.md](docs/DECISIONS.md);
   measurement reports live in [.planning/research](.planning/research).
-  The docs site ships at `apps/docs`: Rspress v2 (`@rspress/core` 2.2.0,
-  `rspress dev` / `rspress build` / `rspress preview`), Anybody on charcoal,
-  dead-anchor-checked build.
+  The documentation lives in the [docs](docs) tree in GitBook form
+  (markdown + `SUMMARY.md`), built with HonKit — the open-source
+  GitBook toolchain — and self-hosted on the project VPS
+  (deployment: [infra/gitbook](infra/gitbook)); every code example
+  in it is compile-verified by `pnpm docs:check`.
 
 ## Runs where
 
 | Surface                             | Where it runs                | Multithreading backend                               |
 | ----------------------------------- | ---------------------------- | ---------------------------------------------------- |
-| Docs site (`apps/docs`, Rspress v2) | Static hosting, incl. Vercel | None — static output                                 |
+| Docs site (`docs/`, GitBook/HonKit) | Self-hosted on the project VPS | None — static output                                 |
 | Showcase (`apps/example` SPA)       | Static hosting, incl. Vercel | Browser WASM + Worker only — no `.node` in a browser |
 | Native pool (napi `.node` binding)  | Node / Deno servers only     | Never claimed for Vercel browser or edge contexts    |
 

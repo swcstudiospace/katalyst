@@ -23,7 +23,7 @@
  * Rate limiting is a platform concern: a per-instance in-memory
  * limiter in a stateless function would be theatre — it resets
  * on every cold start and is bypassed by fan-out — so it is not
- * faked here. The deploy runbook (apps/docs, hosting) carries
+ * faked here. The deploy runbook (docs/hosting.md) carries
  * the concrete step: enable a Vercel WAF rate-limit rule for
  * /api/subscribe on the project after deploy. Until that rule is
  * on, the checks above (method, content-type required, size,
