@@ -159,3 +159,38 @@ assumed or claimed, and no 5/5 driver score is claimed.
 - Real-GPU rendering (all browser evidence is SwiftShader),
   as in every prior phase.
 - The live Vercel URL (does not exist yet — SPE-47639).
+
+## Merge outcome (2026-12-14)
+
+PR #34 was merged under Ove's owner exception, ruled
+2026-12-14 10:47 AEDT ("Merge PR #34 on its receipts
+(owner exception)"). The ruling was recorded before the
+merge on PR #34 (comment 7682893694) and on SPE-47619.
+Squash merge commit: `b4752777fe71d569f25c430ecdb686cd94d22f43`,
+verified as main's tip. No driver 5/5 exists or is claimed
+(driver-computed 1/5, ledger round-restart defect - see the
+gate record above).
+
+Post-merge battery on merged main `b475277` (fresh temp
+clone, uncached, systemd transient unit, turbo as separate
+sequential invocations; clone cleaned up after): install
+--frozen-lockfile exit 0; turbo build --force exit 0
+(23/23); turbo lint --force exit 0 (22/22); turbo
+typecheck --force exit 0; turbo test --force exit 0
+(45/45); root `pnpm check` exit 0 (V04-04 verified on
+merged main); docs:check exit 0 (11 pages, 39 blocks,
+35/35 verifiable verified, 0 failed); scaffold proof
+exit 0. Browser proofs: marketing 2 passed (exit 0); docs
+1 passed against the live service (exit 0); scene - first
+run exit 1 on the known SwiftShader toggle-ratio assertion
+only (pool 32.9 ms vs fallback 33.9 ms medians, ratio 1.03
+vs the 1.25 bar; the other two scene tests passed), re-run
+3 passed, exit 0 (ratio 1.54). The threshold was not
+touched.
+
+Milestone posture: the v0.4.0 Full Stack milestone is NOT
+marked complete. Its sole outstanding items are SPE-47639
+(live Vercel deploy, blocked on the swcstudiospace Vercel
+team billing fix - Ove's action) and the GitHub
+social-preview upload (repo Settings UI, no API route -
+owner step).

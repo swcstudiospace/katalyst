@@ -718,6 +718,20 @@ Linear/Notion mirrors remain host gates — runbook:
   Vercel team's billing — Ove's action), the GitHub
   social-preview upload (owner step), and PR #34 itself.
   Phase summary: `.planning/phases/v0.4-06-closeout/SUMMARY.md`.
+  **PR #34 MERGED 2026-12-14** under Ove's owner exception
+  (ruled 2026-12-14 10:47 AEDT; recorded before merging on
+  PR #34, comment 7682893694, and on SPE-47619). Squash
+  merge `b475277`. Post-merge battery on merged main,
+  uncached (fresh temp clone, systemd transient unit,
+  sequential form): install, turbo build 23/23, lint 22/22,
+  typecheck, test 45/45, root `pnpm check`, docs:check
+  35/35, scaffold proof - all exit 0; browser proofs
+  marketing 2 passed, docs 1 passed (live service), scene
+  3 passed on re-run after the first run failed only the
+  known SwiftShader toggle-ratio assertion (1.03 vs the
+  1.25 bar; threshold untouched). Milestone posture
+  unchanged: NOT complete - sole outstanding items are
+  SPE-47639 and the social-preview upload.
 - Ship rule (v0.4): Muse Code Review 5/5 + all-green CI on
   every PR; Greptile skipped; phase exits verified on merged main
   with uncached CI.
