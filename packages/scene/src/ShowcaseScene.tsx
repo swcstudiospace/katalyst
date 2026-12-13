@@ -420,6 +420,16 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         active.resize()
         if (reducedMotion) {
           paintStill()
+        } else if (controlsRef.current.paused) {
+          // Paused + resize (SOTA-V04-05): resize() re-sizes the
+          // renderer, which clears the drawing buffer, and the
+          // paused frame loop renders nothing - the canvas would
+          // sit on the clear colour until resume. Repaint the
+          // frozen frame once; the field state does not advance
+          // while paused, so this is the same frame, re-rendered.
+          const timeSec = (performance.now() - clockStart) / 1000
+          active.setCubes(field.currentState, timeSec)
+          active.update(scrubState.v, timeSec)
         }
       }
       window.addEventListener('resize', onResize)
