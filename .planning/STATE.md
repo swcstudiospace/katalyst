@@ -654,6 +654,16 @@ Linear/Notion mirrors remain host gates — runbook:
   and nothing was deployed or simulated. The merge awaits Ove's
   ruling; no exception is assumed. Phase summary:
   `.planning/phases/v0.4-04-marketing/SUMMARY.md`.
+  **Phase 4 code MERGED 2026-12-13** — PR #32 squash-merged as
+  `5ead0b9` under Ove's owner exception (merge on receipts,
+  recorded on the PR + SPE-47617 before merging; reviewer 4/5,
+  driver 2/5, no 5/5 claimed). Post-merge battery on merged
+  main all exit 0 (build 23/23, test 45/45, docs:check 35/35,
+  scaffold proof, marketing browser proof 2 passed). SPE-47617
+  + SPE-47637 + SPE-47638 Done; **SPE-47639 (deploy) remains
+  open**, blocked on the swcstudiospace Vercel team billing fix
+  — the owner's action; the phase is fully complete only once
+  the deploy lands and the live URL is verified.
 - Ship rule (v0.4): Muse Code Review 5/5 + all-green CI on
   every PR; Greptile skipped; phase exits verified on merged main
   with uncached CI.

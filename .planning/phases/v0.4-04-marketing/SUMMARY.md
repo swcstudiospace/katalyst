@@ -1,9 +1,13 @@
 # v0.4 Phase 4 — Marketing Website & Vercel Deploy (SPE-47617)
 
-Status: **BUILT — PR #32 open, NOT merged.** The site, the claims
-sweep and the browser proof are complete; the live Vercel deploy
-is **blocked on the Vercel team account's billing state** (below)
-and the merge awaits Ove's ruling. No exception is assumed.
+Status: **MERGED — PR #32 squash-merged to main as `5ead0b9`
+(2026-12-13) under Ove's documented owner exception** (merge on
+receipts; reviewer 4/5, driver 2/5, no 5/5 claimed — see the
+merge close-out at the end of this summary). The site, the claims
+sweep and the browser proof are complete and verified on merged
+main. The live Vercel deploy (SPE-47639) remains **blocked on
+the Vercel team account's billing state** (below) — that step is
+the owner's alone and is still outstanding.
 
 ## What shipped
 
@@ -145,3 +149,34 @@ unblocked.
   rule for /api/subscribe) are mechanical and recorded in the
   hosting runbook. The checkpoint screenshots in the goal
   workspace are from the LOCAL build, labelled as such.
+
+## Merge close-out (2026-12-13)
+
+- **Ruling:** Ove, 2026-12-13 16:50 AEDT — "Merge PR #32 on its
+  receipts (owner exception)." Recorded before merging on the PR
+  (comment 7666991273) and on SPE-47617 (Linear comment
+  b63eb159-d780-4a4f-bd2f-8bb5ec50977f), following the PR
+  #22/#27/#31 pattern: receipts, gate state spelled out
+  (reviewer self-assessment 4/5, driver-computed 2/5, capped by
+  the known stale-anchoring behaviour), and explicitly no 5/5
+  claimed.
+- **Merge:** PR #32 squash-merged; merge commit
+  `5ead0b9c5d003c8d33d5b21b1f1285f8bc4c8203` verified as main's
+  tip.
+- **Post-merge verification on merged main** (temp clone,
+  uncached, per-step exit codes captured): `pnpm install
+  --frozen-lockfile` 0; `turbo run build --force` 0 (23/23
+  tasks); `turbo run lint --force` 0; `turbo run typecheck
+  --force` 0; `turbo run test --force` 0 (45/45 tasks);
+  `docs:check` 0 (11 pages, 39 blocks, 35/35 verifiable
+  verified, 0 failed); scaffold proof 0; browser-proof
+  marketing suite 0 (2 passed, zero console errors).
+  Method note: the battery runs as the repo's own sequential
+  turbo invocations — a single combined `turbo run build lint
+  typecheck test` invocation lets `packages/deploy`'s on-disk
+  template-output test race the `apps/start-rsbuild` build it
+  reads (turbo declares no edge for that filesystem dependency);
+  run combined, that one test fails on the missing `dist/`
+  outputs. Sequential, all green.
+- **Tracking:** SPE-47617, SPE-47637, SPE-47638 → Done.
+  SPE-47639 stays In Progress, blocked on the billing fix.
