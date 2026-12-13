@@ -12,7 +12,7 @@ Pages: **11** · code blocks: **39** · verifiable: **35** · verified: **35** �
 | /full-stack | full-stack.md | Full-Stack Capabilities | 728 | 7 | 6/6 |
 | /getting-started | getting-started.md | Getting Started | 610 | 6 | 5/5 |
 | /hooks | hooks.md | Hooks | 878 | 7 | 7/7 |
-| /hosting | hosting.md | Hosting | 604 | 2 | 1/1 |
+| /hosting | hosting.md | Hosting | 647 | 2 | 1/1 |
 | / | index.md | Katalyst | 471 | 1 | 1/1 |
 | /multithreading | multithreading.md | Multithreading | 871 | 4 | 4/4 |
 | /pools | pools.md | Pools | 578 | 4 | 4/4 |
