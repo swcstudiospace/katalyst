@@ -100,10 +100,19 @@ async function waitForPooledBeats(page: import('@playwright/test').Page) {
     const match = /completed (\d+)/.exec(text)
     return match ? Number(match[1]) : -1
   }
+  // Two successive increases (PR #34 F-6): one threshold derived
+  // from the first sample could in principle be satisfied by a
+  // beat that completed just before the wait began; requiring
+  // the counter to rise twice while we watch proves beats are
+  // completing during the wait itself.
   const firstCompleted = await readCompleted()
   await expect
     .poll(readCompleted, { timeout: RESULT_TIMEOUT })
     .toBeGreaterThan(Math.max(firstCompleted, 0))
+  const secondCompleted = await readCompleted()
+  await expect
+    .poll(readCompleted, { timeout: RESULT_TIMEOUT })
+    .toBeGreaterThan(Math.max(secondCompleted, 0))
 }
 
 test('default page: pooled cube field, honest toggle, zero console errors', async ({ page }) => {
