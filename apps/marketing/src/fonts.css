@@ -1,0 +1,15 @@
+@font-face {
+  font-family: "Anybody";
+  src: url("./assets/fonts/Anybody-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 50% 150%;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --font-anybody: "Anybody";
+  --font-display: var(--font-anybody), system-ui, sans-serif;
+  --font-sans: var(--font-anybody), system-ui, sans-serif;
+  --font-mono: var(--font-anybody), system-ui, sans-serif;
+}
