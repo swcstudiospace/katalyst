@@ -615,12 +615,20 @@ Linear/Notion mirrors remain host gates — runbook:
   code — `@swcstudio/auth`, `db`, `storage`, `email`, `jobs`,
   `cache`, `i18n`, `deploy` plus the `apps/reference` composition
   — each with its adapter + contract-test proof. Phase summary:
-  `.planning/phases/v0.4-02-capabilities/SUMMARY.md`. **Phase 3
-  (SPE-47616) BUILT — PR #31 open, CI green, review gate FAILED
-  TO RUN on all legs; NOT merged** (Muse leg 429 quota until
-  2026-12-14; both fallback legs E2BIG because this repo's
-  REVIEWER_REF pin predates the upstream fix — see the phase
-  summary's Gate section): the cube-field bench shipped 16,000
+  `.planning/phases/v0.4-02-capabilities/SUMMARY.md`. **Phase 3 (SPE-47616) COMPLETE** — merged to main as
+  `f65f5ef` (PR #31) under Ove's documented owner exception
+  (2026-12-13: fix F-20/F-21 first, then merge on receipts).
+  The reviewer pin was re-synced to the E2BIG-fixed driver
+  (`782a0c79`) and the gate ran nine rounds on the fallback
+  legs; F-1..F-29 were fixed at root with regression tests
+  (scene tests 25 → 33) and the reviewer self-assessed 4/5 on
+  the final head, but the driver-computed score stayed 0/5 in
+  every round — the round-disposition defect proven from the
+  driver's source (findings count as addressed only when
+  raised in an earlier round; every Actions run restarts at
+  round 1). No 5/5 is claimed. Post-merge battery on merged
+  main verified all-green (uncached, 86/86 turbo tasks). The
+  phase as built: the cube-field bench shipped 16,000
   cubes × 4
   steps through the named pool `showcase-field`
   (`.planning/research/CUBE-FIELD-BENCH.md`), `@swcstudio/scene`

@@ -1,9 +1,9 @@
 # v0.4 Phase 3 — Default Page & Scene Package (SPE-47616)
 
-Status: **BUILT — PR #31 open, CI green, review gate FAILED TO RUN
-on every leg; NOT merged** (2026-12-11). Branch
-`v0.4/phase-3-scene`. Linear stays In Progress; see the Gate
-section for the leg-by-leg evidence.
+Status: **COMPLETE — PR #31 squash-merged to main as `f65f5ef`
+(2026-12-13)** under Ove's documented owner exception (fix
+F-20/F-21 first, then merge on receipts). See the Close-out
+section at the end of this summary.
 
 ## What shipped
 
@@ -99,3 +99,43 @@ section for the leg-by-leg evidence.
   exception is assumed. Next step is the owner's call: re-sync
   the reviewer pin and re-run the gate, wait for the Muse leg's
   2026-12-14 quota reset, or grant a documented exception.
+
+## Close-out (2026-12-13)
+
+- Reviewer pin re-synced on the branch (`ded4563`): `REVIEWER_REF`
+  `bb56c786` → `782a0c79` (the E2BIG-fixed driver; the org template
+  still pins the pre-fix `290ceaff`, so the fallback path in the
+  ruling was used and the chosen ref's tree verified to contain
+  the stdin/@file spawn fix). The gate then ran nine rounds on the
+  fallback legs (Muse primary leg quota-429 throughout, resets
+  2026-12-14T00:00:00Z).
+- Findings: F-1..F-19 fixed in the first five rounds; under Ove's
+  2026-12-13 ruling, **F-20** (settle-before-paint —
+  `CubeField.settle()` + `paintStill()` settles first) and **F-21**
+  (HUD note split into standing/failure slots) were fixed, plus
+  F-22..F-25 in the same commit (`3f41328`); round 7's new major
+  **F-26** (settled snapshot aliased the live buffer) + F-27 fixed
+  in `2b1e6b9`; round 8 minors F-28/F-29 fixed in `e4bcb81`.
+  F-30/F-31/F-32 (all minor) are dispositioned in writing on the
+  PR. Scene tests: 25 → **33/33**.
+- Gate: driver-computed score **0/5 in all nine rounds** — the
+  round-disposition defect proven from the pinned driver's source
+  (a finding counts as addressed only when `roundRaised < round`;
+  every Actions run restarts at round 1 and the fix loop cannot
+  push to workflow-touching PRs). Reviewer self-assessment reached
+  **4/5** on the final head. The exception record (ruling,
+  receipts, gate failure spelled out, no 5/5 claimed) was posted
+  BEFORE merging: PR comment 7666144699 + Linear SPE-47616
+  comment `effd7365`.
+- Merge: squash, **`f65f5ef`** (2026-12-13T04:45:43Z). Final head
+  `e4bcb81`: repo CI all green; scaffold proof PASSED; scene
+  browser proof 2/2 (one earlier run failed the toggle-ratio
+  noise assertion at 1.229 vs 1.25 under SwiftShader; re-runs
+  passed at 1.33 / 2.15).
+- Post-merge verification on merged main (temp clone, uncached,
+  cleaned up): `pnpm install --frozen-lockfile` 0; turbo
+  build/lint/typecheck/test --force **86/86, exit 0**;
+  `docs:check` 35/35 exit 0; scaffold proof PASSED exit 0;
+  browser-proof scene suite exit 0.
+- Linear SPE-47616 + SPE-47634/47635/47636 → Done; Notion Phase 3
+  page → COMPLETE.
