@@ -664,26 +664,32 @@ Linear/Notion mirrors remain host gates — runbook:
   open**, blocked on the swcstudiospace Vercel team billing fix
   — the owner's action; the phase is fully complete only once
   the deploy lands and the live URL is verified.
-  **Phase 5 (SPE-47618) BUILT — PR open, NOT merged.**
-  Documentation migrated from Rspress to a GitBook content
-  tree at `docs/` with the parity checklist at 100%
+  **Phase 5 (SPE-47618) COMPLETE — MERGED 2026-12-13.** PR
+  #33 squash-merged to main as `0d78e28` under Ove's owner
+  exception (merge on receipts, recorded on the PR + SPE-47618
+  before merging; reviewer 5/5, driver 4/5 — F-1/F-2 verifiably
+  fixed but carried open by the findings ledger; no 5/5
+  claimed). Documentation migrated from Rspress to a GitBook
+  content tree at `docs/` with the parity checklist at 100%
   (`.planning/phases/v0.4-05-gitbook/PARITY-CHECKLIST.md`;
   docs:check still 35/35 against the new tree), `apps/docs` +
   Rspress deleted in the same change, and the docs package
   wired into turbo as `@swcstudio/docs` (HonKit build). The
-  self-hosted service is LIVE on the VPS: container
+  self-hosted service runs from merged main: container
   `katalyst-gitbook` (HonKit 8.1.0 + Caddy, `infra/gitbook/`)
-  healthy at http://127.0.0.1:4000, all 11 pages verified over
-  HTTP and by the browser-proof docs suite (zero console
-  errors). Engine honesty: the renderer is HonKit, the
-  maintained open-source GitBook toolchain fork — the modern
-  GitBook Open renderer only renders cloud-published sites and
-  cannot ingest an in-repo tree (record in `docs/DECISIONS.md`).
-  Brand kit derived (social preview 1280x640 committed; its
-  GitHub settings upload is an owner step, outstanding). The
-  merge awaits the review gate + Ove's ruling; no exception is
-  assumed. Phase summary:
-  `.planning/phases/v0.4-05-gitbook/SUMMARY.md`.
+  redeployed per OPS.md, healthy at http://127.0.0.1:4000, all
+  11 pages fetched 200 and the browser-proof docs suite green
+  against the live service (zero console errors). Engine
+  honesty: the renderer is HonKit, the maintained open-source
+  GitBook toolchain fork — the modern GitBook Open renderer
+  only renders cloud-published sites and cannot ingest an
+  in-repo tree (record in `docs/DECISIONS.md`). Post-merge
+  battery on merged main, uncached, all exit 0 (install;
+  build 23/23; lint; typecheck; test 45/45; docs:check 35/35;
+  scaffold proof). SPE-47618 + SPE-47640–47643 Done. Brand kit
+  derived (social preview 1280x640 committed; its GitHub
+  settings upload remains an owner step, outstanding). Phase
+  summary: `.planning/phases/v0.4-05-gitbook/SUMMARY.md`.
 - Ship rule (v0.4): Muse Code Review 5/5 + all-green CI on
   every PR; Greptile skipped; phase exits verified on merged main
   with uncached CI.

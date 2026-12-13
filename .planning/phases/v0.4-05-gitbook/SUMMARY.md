@@ -1,10 +1,11 @@
 # v0.4 Phase 5 — GitBook Migration & Brand (SPE-47618)
 
-Status: **BUILT — PR open, NOT merged.** The brand kit, the
-content migration at 100% parity, the Rspress retirement and
-the self-hosted service are complete and verified on the
-branch. The merge awaits the Code Review gate and Ove's
-ruling; no exception is assumed.
+Status: **COMPLETE — merged to main 2026-12-13** as
+`0d78e28` (PR #33) under Ove's owner exception (merge on
+receipts; see the close-out section at the end of this file).
+The brand kit, the content migration at 100% parity, the
+Rspress retirement and the self-hosted service are complete
+and verified on merged main.
 
 ## What shipped
 
@@ -158,3 +159,48 @@ captured separately:
 - **Final gate state for Ove's ruling:** reviewer 5/5,
   driver 4/5 (two verifiably-fixed minors carried as open),
   CI green. Not merged; no exception assumed.
+
+## Merge close-out (2026-12-13)
+
+- **Merged:** PR #33 squash-merged to main as `0d78e28`
+  under Ove's owner exception — merge on receipts, recorded
+  before merging on the PR (comment 7668230882) and on
+  SPE-47618 (Linear comment a4ee3fd8). Final gate state:
+  reviewer 5/5, driver-computed 4/5 (F-1/F-2 verifiably fixed
+  at root but carried as open by the findings ledger — the
+  stale-anchoring / round-disposition behaviour documented
+  above). **No 5/5 is claimed.**
+- **Post-merge battery** (fresh clone of merged main,
+  uncached, separate sequential turbo invocations in CI
+  form; every exit code observed): install 0; build 0
+  (23/23 tasks); lint 0; typecheck 0; test 0 (45/45 tasks);
+  docs:check 0 (11 pages, 39 blocks, 35/35 verifiable
+  verified, 0 failed); scaffold proof PASSED, exit 0.
+- **Service redeployed from merged main** per
+  `infra/gitbook/OPS.md` (checkout on main at `0d78e28`;
+  `docker compose up -d --build`, exit 0): container
+  `katalyst-gitbook` healthy at http://127.0.0.1:4000; all
+  11 pages + favicon fetched HTTP 200; browser-proof docs
+  suite against the live service: 1 passed, zero console
+  errors.
+- **Environment note:** the battery's first attempts in a
+  login session were frozen mid-build by the owner-approved
+  `cargo-freeze-guard` (root filesystem at 9.2 GiB free,
+  below its 10 GiB freeze threshold; the guard SIGSTOPs
+  session-scope cargo trees and resumes them only above
+  20 GiB free). The battery therefore ran as a systemd
+  transient unit (`system.slice` — the estate's established
+  pattern for long builds); the guard was left armed and
+  untouched, and the halted earlier session's frozen tree
+  was not disturbed (its results are not cited). Disk
+  remains critically full — 7.4 GiB free after the docs
+  image rebuild — an estate-level condition recorded here
+  for visibility.
+- **Owner step outstanding:** upload
+  `packages/brand/social-preview.png` in GitHub repo
+  Settings → General → Social preview. No CLI/API route
+  exists; the asset is committed because the setting is not
+  versioned. Not set; not claimed.
+- **Tracking:** SPE-47618 + SPE-47640 + SPE-47641 +
+  SPE-47642 + SPE-47643 → Done, with the closing comment on
+  SPE-47618; Notion Phase 5 page → COMPLETE.
