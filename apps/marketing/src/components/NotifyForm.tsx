@@ -57,10 +57,13 @@ export default function NotifyForm() {
         return
       }
       if (response.status === 422) {
-        const body = (await response.json()) as {
+        // A 422 with a non-JSON body is still a validation answer,
+        // not a network failure — parse defensively and fall back
+        // to the generic message below.
+        const body = (await response.json().catch(() => null)) as {
           issues?: Array<{ path: string; message: string }>
-        }
-        const first = body.issues?.[0]
+        } | null
+        const first = body?.issues?.[0]
         setState({
           kind: 'invalid',
           message: first
@@ -117,7 +120,8 @@ export default function NotifyForm() {
         </p>
       ) : (
         <p className="mkt-form-note">
-          Validated by @swcstudio/validation, recorded by this app’s own /api/subscribe endpoint.
+          Validated by @swcstudio/validation; recorded by this app’s own /api/subscribe endpoint as
+          one line in the deployment log — that log is the list.
         </p>
       )}
     </form>

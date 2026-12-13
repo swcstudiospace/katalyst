@@ -73,7 +73,15 @@ async function waitForPooledBeats(page: import('@playwright/test').Page) {
   const settled = await page.evaluate(
     () => document.querySelector('[data-testid="scene-backend"]')?.textContent ?? '',
   )
-  expect(settled).toBe('pool')
+  if (settled !== 'pool') {
+    // Name the actual failure: the stage settled on its static
+    // fallback (WebGL unavailable or the rig failed to start), so
+    // the pooled path was never exercised — a bare 'static' vs
+    // 'pool' mismatch would not say that.
+    throw new Error(
+      `scene settled on its static fallback instead of the pooled backend (backend readout: '${settled || 'none'}') — the pooled path is the one under test`,
+    )
+  }
 }
 
 test('marketing site: routes, pooled hero at 4,000 cubes, honest toggle, zero console errors', async ({

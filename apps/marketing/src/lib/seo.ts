@@ -36,9 +36,13 @@ function applyMeta(input: SeoInput): void {
     } else if ('property' in descriptor) {
       element.setAttribute('property', descriptor.property)
       element.setAttribute('content', descriptor.content)
-    } else {
+    } else if ('httpEquiv' in descriptor) {
       element.setAttribute('http-equiv', descriptor.httpEquiv)
       element.setAttribute('content', descriptor.content)
+    } else {
+      // A future descriptor shape this hook does not know: skip it
+      // rather than write an undefined attribute into the head.
+      continue
     }
     element.setAttribute(MARKER, '')
     document.head.appendChild(element)

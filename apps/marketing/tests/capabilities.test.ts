@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from '@rstest/core'
@@ -44,5 +44,35 @@ describe('capability matrix (claims guard)', () => {
       expect(capability.evidence.length, capability.name).toBeGreaterThan(10)
       expect(capability.blurb.length, capability.name).toBeGreaterThan(20)
     }
+  })
+
+  it('every claimed version is the version the workspace actually pins', () => {
+    const manifests = new Map<string, Record<string, string>>()
+    const readManifest = (path: string): Record<string, string> => {
+      const cached = manifests.get(path)
+      if (cached) {
+        return cached
+      }
+      const parsed = JSON.parse(readFileSync(join(repoRoot, path), 'utf8')) as {
+        dependencies?: Record<string, string>
+        devDependencies?: Record<string, string>
+      }
+      const merged = { ...parsed.dependencies, ...parsed.devDependencies }
+      manifests.set(path, merged)
+      return merged
+    }
+    let pinCount = 0
+    for (const capability of all) {
+      for (const pin of capability.versionPins ?? []) {
+        pinCount += 1
+        expect(
+          readManifest(pin.manifest)[pin.dependency],
+          `${capability.name}: ${pin.dependency} in ${pin.manifest}`,
+        ).toBe(pin.version)
+      }
+    }
+    // The versioned entries are the ecosystem claims; if the pins
+    // silently disappear, the guard must fail, not pass vacuously.
+    expect(pinCount).toBeGreaterThanOrEqual(8)
   })
 })
