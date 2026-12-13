@@ -82,6 +82,14 @@ describe('smtp transport against the in-process double', () => {
     await expect(transport.send({ ...base, to: ['ada@ example.com'] })).rejects.toBeInstanceOf(
       SmtpError,
     )
+    // The EHLO greeting line gets the same bare-token rule.
+    // (PR #34 F-4)
+    const badEhlo = createSmtpTransport({
+      host: '127.0.0.1',
+      port: double.port,
+      name: 'host extra',
+    })
+    await expect(badEhlo.send(base)).rejects.toBeInstanceOf(SmtpError)
     // Nothing was ever written to the peer.
     expect(double.received).toHaveLength(0)
   })

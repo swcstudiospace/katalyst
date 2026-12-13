@@ -102,6 +102,16 @@ function assertNoLineBreaks(value: string, field: string): void {
   }
 }
 
+function assertNoBreakoutChars(value: string, field: string, shape: string): void {
+  const hasBreakoutChar = [...value].some((ch) => {
+    const code = ch.codePointAt(0) as number
+    return code <= 0x20 || code === 0x7f || ch === '<' || ch === '>'
+  })
+  if (hasBreakoutChar) {
+    throw new SmtpError('VALIDATE', `${field} must be ${shape}`)
+  }
+}
+
 function assertEnvelopeAddress(value: string, field: string): void {
   assertNoLineBreaks(value, field)
   // The address is interpolated into the angle-bracket literal of
@@ -112,20 +122,23 @@ function assertEnvelopeAddress(value: string, field: string): void {
   // framework's address contract is a bare addr-spec - the service
   // layer's schema rejects display-name forms too - so the
   // breakout characters are rejected outright. (PR #34 F-1)
-  const hasBreakoutChar = [...value].some((ch) => {
-    const code = ch.codePointAt(0) as number
-    return code <= 0x20 || code === 0x7f || ch === '<' || ch === '>'
-  })
-  if (hasBreakoutChar) {
-    throw new SmtpError(
-      'VALIDATE',
-      `${field} must be a bare address (no whitespace, angle brackets or control characters)`,
-    )
-  }
+  assertNoBreakoutChars(
+    value,
+    field,
+    'a bare address (no whitespace, angle brackets or control characters)',
+  )
 }
 
 function validateMessageFields(message: ResolvedEmailMessage, ehloName: string): void {
+  // The EHLO name is interpolated into the greeting line the
+  // same way (PR #34 F-4): it gets the same bare-token rule, so
+  // `EHLO a b` cannot smuggle extra greeting parameters either.
   assertNoLineBreaks(ehloName, 'EHLO name')
+  assertNoBreakoutChars(
+    ehloName,
+    'EHLO name',
+    'a bare host token (no whitespace, angle brackets or control characters)',
+  )
   assertEnvelopeAddress(message.from, 'from address')
   for (const recipient of message.to) {
     assertEnvelopeAddress(recipient, 'recipient address')
