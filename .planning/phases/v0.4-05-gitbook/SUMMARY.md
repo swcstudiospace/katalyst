@@ -130,3 +130,31 @@ captured separately:
   docs-receipt.json`.
 - Parity script: exit 0 (table in PARITY-CHECKLIST.md).
 - `derive.py` re-run: all pre-existing assets byte-identical.
+
+## Gate addendum — PR #33 review rounds
+
+- **Round 1** (head `26fdba1`): reviewer **4/5**, driver
+  **4/5** — two minors, both genuine, both fixed at root in
+  `ee0398e`: **F-1** book.json set no logo and no brand logo
+  asset was referenced (fix: `logo: assets/gitbook-logo.png`
+  configured, the brand-derived asset placed in the book, the
+  byte-duplicate `assets/logo.png` removed; verified in the
+  built output and on the live service) and **F-2** the
+  Dockerfile installed HonKit by global npm, bypassing the
+  committed lockfile (fix: the image now installs the
+  `@swcstudio/docs` filter with `--frozen-lockfile` and runs
+  its build; service rebuilt + redeployed, browser proof
+  re-run green).
+- **Round 2** (head `ee0398e`): reviewer self-assessed
+  **5/5** and raised **no new findings** ("listed no finding
+  the fix loop could apply"). Driver-computed score stayed
+  **4/5**: the findings ledger still carries F-1/F-2 as open
+  at the round-1 head (`26fdba1`) — the stale-anchoring /
+  round-disposition behaviour documented on PRs #31 and #32,
+  so fixed findings are never marked addressed and the
+  computed score cannot reach 5/5 on this PR. CI on
+  `ee0398e`: **all green** (build 22 + 24, docs-examples,
+  scaffold-proof, both guards).
+- **Final gate state for Ove's ruling:** reviewer 5/5,
+  driver 4/5 (two verifiably-fixed minors carried as open),
+  CI green. Not merged; no exception assumed.
