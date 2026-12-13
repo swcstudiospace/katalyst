@@ -38,6 +38,7 @@
     "@swcstudio/core": "workspace:*",
     "@swcstudio/multithreading": "workspace:*",
     "@swcstudio/react": "workspace:*",
+    "@swcstudio/scene": "workspace:*",
     "@swcstudio/ui": "workspace:*",
     "@tanstack/react-form": "1.33.6",
     "@tanstack/react-query": "5.108.6",

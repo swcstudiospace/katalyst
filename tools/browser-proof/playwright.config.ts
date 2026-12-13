@@ -14,7 +14,12 @@ import { defineConfig } from '@playwright/test'
  */
 export default defineConfig({
   testDir: '.',
-  testMatch: process.env.PROOF_SUITE === 'v03' ? 'v03.spec.ts' : 'proof.spec.ts',
+  testMatch:
+    process.env.PROOF_SUITE === 'v03'
+      ? 'v03.spec.ts'
+      : process.env.PROOF_SUITE === 'scene'
+        ? 'scene.spec.ts'
+        : 'proof.spec.ts',
   timeout: 180_000,
   workers: 1,
   reporter: 'list',
@@ -30,7 +35,7 @@ export default defineConfig({
     // The default headless shell has no GL at all; the full Chromium
     // build (channel chromium, new headless mode) is what can take
     // the SwiftShader flags below.
-    channel: "chromium",
+    channel: 'chromium',
     launchOptions: {
       args: [
         '--use-gl=angle',

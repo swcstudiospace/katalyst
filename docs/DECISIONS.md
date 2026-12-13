@@ -153,3 +153,40 @@ Full inventory: `docs/FULL-STACK-INVENTORY.md` (SPE-47620).
 | i18n instance shape (SPE-47631)        | `@swcstudio/i18n`: typed catalogues (plural bases admitted by type), exact → language-only → fallback negotiation, Intl formatting; the instance is a **closure object, not a class**                                                                                                                                                                                                                                                             | React consumers destructure hooks (`const { t } = useI18n()`); a class with private fields breaks under destructuring — the binding test caught exactly that, so the core is closures. Missing keys: throw in development, render the key in production (9 tests)                                                                                                                                                                                                                   |
 | Deploy proof shape (SPE-47632)         | `@swcstudio/deploy`: target registry (node/deno/vercel/static), per-target generated files + build-output contracts, `verifyBuildOutput`; generated `vercel.json` committed for the template and asserted byte-equal in tests                                                                                                                                                                                                                     | Proof = output verification per the v0.2/v0.4 precedent; a live deploy is a separate authorised step (Phase 4 marketing). 7 tests incl. the on-disk contract against the template build                                                                                                                                                                                                                                                                                             |
 | db `InsertOf` fix (found by SPE-47633) | `ColumnBuilder`'s `Nullable`/`HasDefault` params were phantom (method return types only), so `IsRequiredColumn` could not discriminate and `InsertOf` demanded every column on insert                                                                                                                                                                                                                                                             | The reference app's typed insert was the first insert typechecked against an omitted column (the db package's tsconfig excludes its tests). Fixed at the root with a never-assigned phantom `__flags` carrier; db suites (12 + Deno leg) stayed green                                                                                                                                                                                                                               |
+
+## v0.4 Phase 3 — Scene package execution record (2026-12-11)
+
+| Decision                         | Verdict                                                                                                                                               | Evidence                                                                                                                                                                                                                                                                                                                       |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Cube count (SPE-47634)           | **16,000 cubes × 4 steps** through the named pool `showcase-field`; low-power tier 4,000; supported maximum 32,000                                    | `.planning/research/CUBE-FIELD-BENCH.md`: pooled (WASM kernel layer) beats the main-thread fallback at every measured count ≥512; at 16,000 the fallback beat (≈2.7–4.0 ms) is frame-relevant while the pooled beat (≈1.1–1.7 ms) is not — the smallest count where the page's backend toggle is a provable difference         |
+| Scene physics record (SPE-47635) | Ships **gravity 0 / attractor 2.0**, differing from the bench record (9.8 / 5.0) in those two values only                                             | A formation cannot hold against a 9.8 pull with any stable steering gain (equilibrium sag ≈13 units at gain 0.05). Per-body kernel cost is value-independent; the bench's shipped-record series corroborates at the decision counts (16,000: fallback 3.31 ms vs wasm 1.11 ms). Recorded as an addendum in CUBE-FIELD-BENCH.md |
+| Formation model (SPE-47635)      | Formations are **steering targets** (damped-spring velocity steering + morph blending), never teleports                                               | Cubes fly between shapes under the field's own forces; steering is O(N) main-thread arithmetic identical on both backends and is excluded from the pooled claim — the integration step is the claim                                                                                                                            |
+| Scene package shape (SPE-47635)  | `@swcstudio/scene` with three entries: core (field/formations/telemetry, renderer-free), `./scene` (three.js rig), `./react` (mount + HUD + controls) | The v0.2 engine rig moved into the package as the central object; the point cloud + static swarm were replaced by the instanced physics cube field (one draw call). Phase 4's marketing hero consumes the same package at a reduced count                                                                                      |
+| DPR rule                         | Fixed min(devicePixelRatio, 2) for the whole visit, re-applied on density change — **not** frame-timing-adaptive                                      | The shipped v0.2 site rule (owner, 2026-10-12, recorded in the scene source) explicitly rejected lowering resolution from frame timing; it wins over the v0.4 plan's generic "adaptive DPR" wording. The ≤2 cap the plan requires holds                                                                                        |
+
+## Phase 3 scene: cube count, shipped parameters, fixed DPR (2026-12-11)
+
+- **Cube count: 16,000 × 4 steps** through the named pool
+  `showcase-field`, chosen by `.planning/research/CUBE-FIELD-BENCH.md`:
+  at that count the pooled (WASM) beat costs ≈1.1–1.7 ms against the
+  fallback's ≈2.7–4.0 ms on the shared host, and the toggle delta is
+  large enough for the HUD to prove in a browser. Low-power tier
+  4,000 (coarse devices), supported maximum 32,000.
+- **Shipped steering parameters differ from the bench record.** The
+  bench steps the ENGINE-BENCH record (gravity 9.8, attractor 5.0);
+  the shipped field runs gravity 0 / attractor 2.0 because formations
+  are steering targets held by a damped spring — against gravity the
+  formations would sag ≈13 units and never form. Per-body cost is
+  parameter-independent (same FMA chain); a shipped-parameter bench
+  series corroborates the decision at the shipped counts.
+- **DPR is the shipped owner rule, not the plan's wording.** The
+  v0.4 plan said "adaptive DPR ≤2"; the v0.2 engine source carries
+  the owner's site rule (2026-10-12) rejecting frame-timing-adaptive
+  DPR in favour of a fixed `min(devicePixelRatio, 2)` re-applied on
+  density change. The shipped rule wins; the scene package implements
+  it unchanged.
+- **Marsaglia sampling corrected.** The sphere generator used for
+  the orbit formation (and the bench's initial field) produced a
+  fuzzy ball reaching ≈1.41× the intended radius, not a shell; the
+  corrected mapping is recorded in `formations.ts`. Per-body cost
+  was unaffected, so bench conclusions stand.

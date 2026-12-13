@@ -118,7 +118,7 @@ function frameworkSpec(mode: ScaffoldMode, frameworkRoot: string, pkg: Framework
   // package (its "files" whitelist), so its dependencies and
   // peers resolve inside the consumer's graph — one React, and
   // exactly the shape registry consumption will have later. The
-  // generated README tells the owner to update the four paths if
+  // generated README tells the owner to update the paths if
   // either checkout moves.
   return `file:${frameworkPackageDir(frameworkRoot, pkg)}`
 }
@@ -189,7 +189,7 @@ peers resolve inside this project's graph — only ever one copy
 of React — exactly the shape registry consumption will have once
 the framework is published. No registry is involved while the
 framework is unpublished. The generated \`pnpm-workspace.yaml\`
-also carries overrides pinning the same four \`file:\` paths, so
+also carries overrides pinning the same \`file:\` paths, so
 the framework packages' own cross-dependencies resolve to the
 same packed copies rather than the registry. If you move this
 project or the framework, update those paths (or re-scaffold

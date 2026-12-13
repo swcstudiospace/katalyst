@@ -37,6 +37,7 @@
     "@swcstudio/core": "workspace:*",
     "@swcstudio/multithreading": "workspace:*",
     "@swcstudio/react": "workspace:*",
+    "@swcstudio/scene": "workspace:*",
     "@swcstudio/ui": "workspace:*",
     "@swcstudio/validation": "workspace:*",
     "@tanstack/react-form": "1.33.6",
