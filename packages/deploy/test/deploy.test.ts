@@ -17,8 +17,10 @@ describe('template integration (apps/start-rsbuild)', () => {
   })
 
   it('the template build output satisfies the node and vercel contracts on disk', () => {
-    // dist/ is produced by the template build, which turbo runs
-    // before this package's tests in the repo battery.
+    // dist/ is produced by the template build; turbo.json declares
+    // @swcstudio/start-rsbuild#build as a dependency of this
+    // package's test task, so the ordering holds for filtered and
+    // scheduled runs alike, not just the full battery. (SOTA-V04-03)
     const appDir = join(repoRoot, 'apps/start-rsbuild')
     expect(verifyBuildOutputOnDisk('node', appDir)).toMatchObject({ ok: true, missing: [] })
     expect(verifyBuildOutputOnDisk('vercel', appDir)).toMatchObject({ ok: true, missing: [] })

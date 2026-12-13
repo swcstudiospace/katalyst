@@ -16,6 +16,10 @@
       "dependsOn": ["build"],
       "outputs": []
     },
+    "@swcstudio/deploy#test": {
+      "dependsOn": ["build", "@swcstudio/start-rsbuild#build"],
+      "outputs": []
+    },
     "typecheck": {
       "dependsOn": ["^build", "build"],
       "outputs": []
