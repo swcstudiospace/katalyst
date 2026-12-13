@@ -475,9 +475,14 @@ export class CubeField {
     }
     steerTowardTargets(this.state, this.effectiveTargets())
 
-    const pool = ensureShowcasePool()
-    const started = performance.now()
     try {
+      // Pool acquisition is inside the rollback scope
+      // (SOTA-V04-06): a factory failure on first use must roll
+      // the beat back like an integration failure - snapshot
+      // restored, morph rewound, impulses re-queued - instead of
+      // consuming the beat's inputs and leaving the field steered.
+      const pool = ensureShowcasePool()
+      const started = performance.now()
       const advanced = await physicsIntegrate(pool, this.state, CUBE_PARAMS, { backend })
       const durationMs = performance.now() - started
       this.state = advanced

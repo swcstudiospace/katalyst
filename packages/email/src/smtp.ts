@@ -88,6 +88,76 @@ function toCrlf(text: string): string {
   return text.replace(/\r\n|\r|\n/g, '\r\n')
 }
 
+/**
+ * Envelope and header fields are interpolated into CRLF-delimited
+ * protocol lines: a line break in any of them is SMTP command /
+ * header injection. The service layer validates addresses, but
+ * this transport is exported for direct use and does not rely on
+ * its caller - every interpolated field is checked here before
+ * anything reaches the socket. (SOTA-V04-02)
+ */
+function assertNoLineBreaks(value: string, field: string): void {
+  if (value.includes('\r') || value.includes('\n')) {
+    throw new SmtpError('VALIDATE', `${field} must not contain a line break`)
+  }
+}
+
+function assertNoBreakoutChars(value: string, field: string, shape: string): void {
+  const hasBreakoutChar = [...value].some((ch) => {
+    const code = ch.codePointAt(0) as number
+    return code <= 0x20 || code === 0x7f || ch === '<' || ch === '>'
+  })
+  if (hasBreakoutChar) {
+    throw new SmtpError('VALIDATE', `${field} must be ${shape}`)
+  }
+}
+
+function assertEnvelopeAddress(value: string, field: string): void {
+  assertNoLineBreaks(value, field)
+  // The address is interpolated into the angle-bracket literal of
+  // MAIL FROM / RCPT TO (and the From / To / Reply-To headers):
+  // whitespace, angle brackets or control characters would break
+  // out of the literal and alter the command's parameters (e.g.
+  // `a@b.dev> BODY=8BITMIME`) without any line break. The
+  // framework's address contract is a bare addr-spec - the service
+  // layer's schema rejects display-name forms too - so the
+  // breakout characters are rejected outright. (PR #34 F-1)
+  assertNoBreakoutChars(
+    value,
+    field,
+    'a bare address (no whitespace, angle brackets or control characters)',
+  )
+}
+
+function validateMessageFields(message: ResolvedEmailMessage, ehloName: string): void {
+  // The EHLO name is interpolated into the greeting line the
+  // same way (PR #34 F-4): it gets the same bare-token rule, so
+  // `EHLO a b` cannot smuggle extra greeting parameters either.
+  assertNoLineBreaks(ehloName, 'EHLO name')
+  assertNoBreakoutChars(
+    ehloName,
+    'EHLO name',
+    'a bare host token (no whitespace, angle brackets or control characters)',
+  )
+  assertEnvelopeAddress(message.from, 'from address')
+  for (const recipient of message.to) {
+    assertEnvelopeAddress(recipient, 'recipient address')
+  }
+  if (message.replyTo) {
+    assertEnvelopeAddress(message.replyTo, 'reply-to address')
+  }
+  for (const [name, value] of Object.entries(message.headers)) {
+    // RFC 7230 token characters: everything printable that is
+    // not a separator - so `X_Custom_Header` and friends stay
+    // valid, while space / colon / CR / LF (the injection
+    // characters) stay rejected. (PR #34 F-8)
+    if (!/^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$/.test(name)) {
+      throw new SmtpError('VALIDATE', `header name ${JSON.stringify(name)} is not a valid token`)
+    }
+    assertNoLineBreaks(value, `header ${name} value`)
+  }
+}
+
 function buildPayload(message: ResolvedEmailMessage): string {
   const headers: Array<string> = [
     `From: ${message.from}`,
@@ -149,6 +219,7 @@ export function createSmtpTransport(options: SmtpTransportOptions): MailTranspor
 
   return {
     async send(message: ResolvedEmailMessage): Promise<{ id: string }> {
+      validateMessageFields(message, name)
       const socket: Socket = createConnection({ host: options.host, port: options.port })
       socket.setTimeout(timeoutMs)
       const reader = new ResponseReader()

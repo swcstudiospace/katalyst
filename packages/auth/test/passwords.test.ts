@@ -20,4 +20,14 @@ describe('password hashing', () => {
     expect(await verifyPassword('x', 'scrypt$1099511627776$8$1$c2FsdA$aGFzaA')).toBe(false)
     expect(await verifyPassword('x', 'scrypt$16384$8$1$$')).toBe(false)
   })
+
+  it('returns false - never throws - for in-bounds parameters the runtime refuses (SOTA-V04-01)', async () => {
+    // N=2^20, r=32 passes the sanity bounds in verifyPassword but
+    // exceeds Node's default scrypt maxmem, so derivation itself
+    // fails. The documented contract is a plain false.
+    const salt = Buffer.alloc(16).toString('base64url')
+    const hash = Buffer.alloc(32).toString('base64url')
+    const crafted = `scrypt$1048576$32$1$${salt}$${hash}`
+    expect(await verifyPassword('x', crafted)).toBe(false)
+  })
 })

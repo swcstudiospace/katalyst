@@ -10,12 +10,13 @@ import { expect, test } from '@playwright/test'
  * asserts the three lies directly against the production build:
  *
  * 1. **The worker backend actually engages** on the default page:
- *    the HUD's last-beat backend reads `pool` and the named pool's
- *    own counters show submitted/completed beats. There is no
- *    honest-fallback branch in this spec — the harness runs with
- *    SwiftShader WebGL flags precisely so the pooled path is the
- *    one under test; if the stage settles on its static hero, the
- *    test fails.
+ *    the named pool's own submitted/completed counters must move
+ *    between two reads (SOTA-V04-07 — attribution rests on the
+ *    pool's counters, with the HUD's last-beat backend text as
+ *    corroboration). There is no honest-fallback branch in this
+ *    spec — the harness runs with SwiftShader WebGL flags
+ *    precisely so the pooled path is the one under test; if the
+ *    stage settles on its static hero, the test fails.
  * 2. **The pool-vs-fallback toggle measurably changes step time**:
  *    median HUD step times are sampled on both routes and must
  *    differ by a real margin (≥1.25× in either direction). The
@@ -90,6 +91,28 @@ async function waitForPooledBeats(page: import('@playwright/test').Page) {
     () => document.querySelector('[data-testid="scene-backend"]')?.textContent ?? '',
   )
   expect(settled).toBe('pool')
+  // The pool's own counters are the attribution evidence: the
+  // completed count must increase between two reads, proving the
+  // named pool - not merely the field's self-reported lastBackend -
+  // is running the beats.
+  const readCompleted = async (): Promise<number> => {
+    const text = await page.getByTestId('scene-pool-stats').innerText()
+    const match = /completed (\d+)/.exec(text)
+    return match ? Number(match[1]) : -1
+  }
+  // Two successive increases (PR #34 F-6): one threshold derived
+  // from the first sample could in principle be satisfied by a
+  // beat that completed just before the wait began; requiring
+  // the counter to rise twice while we watch proves beats are
+  // completing during the wait itself.
+  const firstCompleted = await readCompleted()
+  await expect
+    .poll(readCompleted, { timeout: RESULT_TIMEOUT })
+    .toBeGreaterThan(Math.max(firstCompleted, 0))
+  const secondCompleted = await readCompleted()
+  await expect
+    .poll(readCompleted, { timeout: RESULT_TIMEOUT })
+    .toBeGreaterThan(Math.max(secondCompleted, 0))
 }
 
 test('default page: pooled cube field, honest toggle, zero console errors', async ({ page }) => {
@@ -189,6 +212,63 @@ test('default page: pooled cube field, honest toggle, zero console errors', asyn
   mkdirSync('artifacts', { recursive: true })
   writeFileSync('artifacts/scene-receipt.json', `${JSON.stringify(receipt, null, 2)}\n`)
   console.log(`scene-proof receipt: ${JSON.stringify(receipt)}`)
+  expect(consoleErrors).toEqual([])
+})
+
+test('paused scene keeps its frame across a window resize', async ({ page }) => {
+  const consoleErrors: string[] = []
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text())
+  })
+  page.on('pageerror', (err) => {
+    consoleErrors.push(`pageerror: ${err.message}`)
+  })
+
+  await page.goto('/')
+  await waitForPooledBeats(page)
+  await page.getByRole('button', { name: 'Pause' }).click()
+
+  // Count emerald pixels in a canvas screenshot: the rendered
+  // frame carries the green cube field and machine; the cleared
+  // buffer is uniform charcoal. Decoding runs in-page so the
+  // harness needs no image library.
+  const countGreenPixels = async (): Promise<number> => {
+    const shot = await page.locator('.showcase-canvas').screenshot()
+    return page.evaluate(async (b64) => {
+      const img = new Image()
+      await new Promise((resolve, reject) => {
+        img.onload = resolve
+        img.onerror = reject
+        img.src = `data:image/png;base64,${b64}`
+      })
+      const c = document.createElement('canvas')
+      c.width = img.naturalWidth
+      c.height = img.naturalHeight
+      const ctx = c.getContext('2d')
+      if (!ctx) return -1
+      ctx.drawImage(img, 0, 0)
+      const data = ctx.getImageData(0, 0, c.width, c.height).data
+      let green = 0
+      for (let i = 0; i < data.length; i += 16) {
+        const r = data[i] as number
+        const g = data[i + 1] as number
+        const b = data[i + 2] as number
+        if (g > 90 && g > r + 30 && g > b + 20) green += 1
+      }
+      return green
+    }, shot.toString('base64'))
+  }
+
+  const before = await countGreenPixels()
+  expect(before).toBeGreaterThan(50)
+
+  // SOTA-V04-05: resizing a paused scene must not leave the
+  // canvas on the clear colour until resume.
+  await page.setViewportSize({ width: 900, height: 700 })
+  await page.waitForTimeout(600)
+  const after = await countGreenPixels()
+  expect(after).toBeGreaterThan(50)
+  expect(after).toBeGreaterThan(before * 0.25)
   expect(consoleErrors).toEqual([])
 })
 

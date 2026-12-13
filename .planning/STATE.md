@@ -690,6 +690,34 @@ Linear/Notion mirrors remain host gates — runbook:
   derived (social preview 1280x640 committed; its GitHub
   settings upload remains an owner step, outstanding). Phase
   summary: `.planning/phases/v0.4-05-gitbook/SUMMARY.md`.
+  **Phase 6 (SPE-47619) BUILT 2026-12-14 — PR #34 OPEN AT
+  ITS GATE.** SOTA closeout: audit register
+  `.planning/research/SOTA-AUDIT-V04.md` over the whole v0.4
+  diff (314 files) — dimension verdicts clean with evidence;
+  8 findings, all low severity: 7 FIXED in PR #34 (auth
+  scrypt never-throw contract, SMTP envelope validation, the
+  deploy-test turbo dependency, root `pnpm check` green,
+  PR #31 follow-ups F-30/F-31/F-32 closed) and 1
+  ACCEPT-WITH-REASON (db phantom type parameter; SOTA-05
+  reaffirmed). Uncached battery: main at `76fa2e0` all exit 0
+  except the root check (= SOTA-V04-04); remediation branch
+  all 20 steps exit 0. Review loop, four rounds: every finding
+  fixed at root with regression coverage, refuted on evidence
+  with the invariant test-pinned, or dispositioned in writing;
+  round 4 reviewer self-assessed 5/5 with no new findings,
+  driver-computed 1/5 solely from the findings ledger's
+  cross-run round-restart defect (0 addressed can never
+  register) — no 5/5 claimed, no exception assumed; the PR
+  awaits Ove's merge ruling. Records reconciliation
+  (SPE-47645): all 32 Linear issues + Notion pages checked
+  against merge evidence; drift found — most Done sub-issues
+  carried no evidence comment — fixed with reconciliation
+  receipts posted to the 19 affected subs. The v0.4.0 Full
+  Stack milestone is NOT marked complete: sole outstanding
+  items are SPE-47639 (live Vercel deploy, blocked on the
+  Vercel team's billing — Ove's action), the GitHub
+  social-preview upload (owner step), and PR #34 itself.
+  Phase summary: `.planning/phases/v0.4-06-closeout/SUMMARY.md`.
 - Ship rule (v0.4): Muse Code Review 5/5 + all-green CI on
   every PR; Greptile skipped; phase exits verified on merged main
   with uncached CI.
