@@ -102,14 +102,36 @@ function assertNoLineBreaks(value: string, field: string): void {
   }
 }
 
+function assertEnvelopeAddress(value: string, field: string): void {
+  assertNoLineBreaks(value, field)
+  // The address is interpolated into the angle-bracket literal of
+  // MAIL FROM / RCPT TO (and the From / To / Reply-To headers):
+  // whitespace, angle brackets or control characters would break
+  // out of the literal and alter the command's parameters (e.g.
+  // `a@b.dev> BODY=8BITMIME`) without any line break. The
+  // framework's address contract is a bare addr-spec - the service
+  // layer's schema rejects display-name forms too - so the
+  // breakout characters are rejected outright. (PR #34 F-1)
+  const hasBreakoutChar = [...value].some((ch) => {
+    const code = ch.codePointAt(0) as number
+    return code <= 0x20 || code === 0x7f || ch === '<' || ch === '>'
+  })
+  if (hasBreakoutChar) {
+    throw new SmtpError(
+      'VALIDATE',
+      `${field} must be a bare address (no whitespace, angle brackets or control characters)`,
+    )
+  }
+}
+
 function validateMessageFields(message: ResolvedEmailMessage, ehloName: string): void {
   assertNoLineBreaks(ehloName, 'EHLO name')
-  assertNoLineBreaks(message.from, 'from address')
+  assertEnvelopeAddress(message.from, 'from address')
   for (const recipient of message.to) {
-    assertNoLineBreaks(recipient, 'recipient address')
+    assertEnvelopeAddress(recipient, 'recipient address')
   }
   if (message.replyTo) {
-    assertNoLineBreaks(message.replyTo, 'reply-to address')
+    assertEnvelopeAddress(message.replyTo, 'reply-to address')
   }
   for (const [name, value] of Object.entries(message.headers)) {
     if (!/^[A-Za-z0-9-]+$/.test(name)) {

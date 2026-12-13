@@ -73,6 +73,15 @@ describe('smtp transport against the in-process double', () => {
     await expect(transport.send({ ...base, headers: { 'Bad Name': 'v' } })).rejects.toBeInstanceOf(
       SmtpError,
     )
+    // Angle-bracket breakout needs no line break: the address is
+    // interpolated into MAIL FROM:<...> / RCPT TO:<...>, so
+    // whitespace and brackets are rejected as well. (PR #34 F-1)
+    await expect(
+      transport.send({ ...base, from: 'a@b.dev> BODY=8BITMIME' }),
+    ).rejects.toBeInstanceOf(SmtpError)
+    await expect(transport.send({ ...base, to: ['ada@ example.com'] })).rejects.toBeInstanceOf(
+      SmtpError,
+    )
     // Nothing was ever written to the peer.
     expect(double.received).toHaveLength(0)
   })
