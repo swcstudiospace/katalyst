@@ -1,5 +1,10 @@
 import { describe, expect, it } from '@rstest/core'
-import { CUBE_FIELD, ENGINE_BENCH, PARITY_CONTRACT_TESTS, VALIDATOR_BUNDLE } from '../src/data/numbers'
+import {
+  CUBE_FIELD,
+  ENGINE_BENCH,
+  PARITY_CONTRACT_TESTS,
+  VALIDATOR_BUNDLE,
+} from '../src/data/numbers'
 
 /**
  * Measured-numbers pin (SPE-47638): the figures in

@@ -64,7 +64,8 @@ const DOC_ENTRIES: ReadonlyArray<DocEntry> = [
   {
     file: 'hosting.md',
     title: 'Hosting',
-    description: 'Where each backend runs — static docs, browser WASM workers, and native server runtimes.',
+    description:
+      'Where each backend runs — static docs, browser WASM workers, and native server runtimes.',
   },
   {
     file: 'ecosystem.md',
@@ -74,7 +75,8 @@ const DOC_ENTRIES: ReadonlyArray<DocEntry> = [
   {
     file: 'react-19.md',
     title: 'React 19 Migration',
-    description: 'What changed when the framework moved from React 18.2 to React 19.3, and what did not.',
+    description:
+      'What changed when the framework moved from React 18.2 to React 19.3, and what did not.',
   },
 ]
 
@@ -95,9 +97,9 @@ export default function DocsPage() {
         <p className="landing-tagline">
           The documentation set lives in the repo at <code className="mono">apps/docs/docs</code>{' '}
           (Rspress today). A self-hosted GitBook migration is Phase 5 of this milestone; until it
-          lands, these links go to the source of truth. Every verifiable code block in these
-          pages is typechecked against the built packages in CI — an example that stops
-          compiling is a failing build, not a stale page.
+          lands, these links go to the source of truth. Every verifiable code block in these pages
+          is typechecked against the built packages in CI — an example that stops compiling is a
+          failing build, not a stale page.
         </p>
         <p className="landing-install">
           <code className="mono">{CREATE_COMMAND}</code>
