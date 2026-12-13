@@ -520,7 +520,16 @@ export class CubeField {
       if (isQueueFull(error)) {
         this.telemetry.queueFull += 1
         this.telemetry.lastBackend = 'dropped'
-        return { state: this.state, backend: 'dropped', durationMs: 0, queueFull: true }
+        // Same rule as the coalesced-dropped result (F-29): a copy
+        // of the last settled state — the live buffer (the rollback
+        // snapshot) is what the next beat steers, so handing it out
+        // would let that beat rewrite a result already delivered.
+        return {
+          state: this.lastSettledState.slice(),
+          backend: 'dropped',
+          durationMs: 0,
+          queueFull: true,
+        }
       }
       throw error
     }

@@ -564,6 +564,11 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
     if (!scene || !field || !canvas) {
       return
     }
+    if (!controlsLive(hud.status, hud.reducedMotion)) {
+      // F-28: no beat loop runs in degraded states, so a queued
+      // impulse could never apply — do not queue it.
+      return
+    }
     const rect = canvas.getBoundingClientRect()
     if (rect.width === 0) {
       return
