@@ -47,13 +47,15 @@ function tableRow(text: string, label: string): Array<number> {
     .split('\n')
     .find((candidate) => candidate.trimStart().startsWith('|') && candidate.includes(label))
   expect(line, `table row not found: ${label}`).toBeDefined()
-  return (line as string)
-    .split('|')
-    // Strip thousands separators and markdown emphasis (the bench
-    // bolds its chosen design-point figures, e.g. **4.88**).
-    .map((cell) => cell.trim().replaceAll(',', '').replaceAll('*', ''))
-    .filter((cell) => cell !== '' && !Number.isNaN(Number(cell)))
-    .map(Number)
+  return (
+    (line as string)
+      .split('|')
+      // Strip thousands separators and markdown emphasis (the bench
+      // bolds its chosen design-point figures, e.g. **4.88**).
+      .map((cell) => cell.trim().replaceAll(',', '').replaceAll('*', ''))
+      .filter((cell) => cell !== '' && !Number.isNaN(Number(cell)))
+      .map(Number)
+  )
 }
 
 describe('measured numbers match their bench records', () => {
