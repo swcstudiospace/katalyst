@@ -125,8 +125,10 @@ describe('csrf session binding', () => {
 describe('rate limit identity', () => {
   it('keys by authenticated session only; forged/spoofed prefixes fall back', async () => {
     const auth = await getAuthService()
-    expect(auth).not.toBeNull()
-    const signedIn = await auth?.signIn({
+    if (auth === null) {
+      throw new Error('demo auth service not configured')
+    }
+    const signedIn = await auth.signIn({
       email: 'rate-limit@example.com',
       password: 'correct-horse-battery',
     })
