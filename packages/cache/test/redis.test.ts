@@ -44,9 +44,11 @@ function createFakeRedis(): RedisExecutor {
       switch (command) {
         case 'GET':
           return Promise.resolve(strings.get(key) ?? null)
-        case 'SET':
+        case 'SET': {
+          if (rest.includes('NX') && strings.has(key)) return Promise.resolve(null)
           strings.set(key, rest[0] ?? '')
           return Promise.resolve('OK')
+        }
         case 'DEL': {
           let removed = 0
           for (const k of [key, ...rest]) {
@@ -129,6 +131,32 @@ describe('redis per-instance eviction (review F-9)', () => {
     expect(await a.get('a2')).toBe(2)
     expect(await b.get('b1')).toBeUndefined()
     expect(await b.get('b3')).toBe(5)
+  })
+})
+
+describe('redis getOrSet cross-instance (F-6)', () => {
+  it('runs factory once across instances and caches undefined', async () => {
+    const executor = createFakeRedis()
+    const a = createRedisCache({ executor })
+    const b = createRedisCache({ executor })
+    let calls = 0
+    const factory = async () => {
+      calls += 1
+      await new Promise((r) => setTimeout(r, 20))
+      return 'computed'
+    }
+    const [x, y] = await Promise.all([a.getOrSet('k', factory), b.getOrSet('k', factory)])
+    expect(x).toBe('computed')
+    expect(y).toBe('computed')
+    expect(calls).toBe(1)
+    let uCalls = 0
+    const uFactory = () => {
+      uCalls += 1
+      return undefined as unknown as string
+    }
+    await a.getOrSet('u', uFactory)
+    await b.getOrSet('u', uFactory)
+    expect(uCalls).toBe(1)
   })
 })
 

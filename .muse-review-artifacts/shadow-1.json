@@ -1,16 +1,16 @@
 {
-  "briefHash": "e896455dbab103051de18c119a6482c70bd32f54b7eec761cc1aeafabd088745",
+  "briefHash": "f4b94b97c01a9771830e917709dee472de07b8986425ed2b83300a883bdb3c99",
   "verdict": {
-    "briefHash": "e896455dbab103051de18c119a6482c70bd32f54b7eec761cc1aeafabd088745",
+    "briefHash": "f4b94b97c01a9771830e917709dee472de07b8986425ed2b83300a883bdb3c99",
     "repo": "swcstudiospace/katalyst",
     "pr": 35,
-    "headSha": "aa9fc3164f999f8ca814ec62c5477b89d1b93efd",
+    "headSha": "e50c75da60b0c5143202797efdf9df3e38453c24",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 3,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 5,
+      "openMajors": 2,
       "openMinors": 0,
       "openNits": 0,
       "minorDeduction": 0,
@@ -25,64 +25,13 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "aa9fc3164f999f8ca814ec62c5477b89d1b93efd",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "packages/db/src/postgres.ts PostgresDatabase.transaction(): distinct savepoint names do not make concurrent sibling nested transactions safe on the single session. The branches still bypass #txTail an",
-        "body": "packages/db/src/postgres.ts PostgresDatabase.transaction(): distinct savepoint names do not make concurrent sibling nested transactions safe on the single session. The branches still bypass #txTail and interleave SAVEPOINT, writes, ROLLBACK TO and RELEASE statements; PostgreSQL savepoints are stack-scoped, so one interleaved branch rollback/release can undo or merge another branch's writes. Detached async work retaining ALS depth after the outer transaction can also enter this nested path during a later transaction. Nested transaction bodies need serialization on the client or concurrent use must be rejected.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/katalyst",
-        "pr": 35,
-        "headSha": "aa9fc3164f999f8ca814ec62c5477b89d1b93efd",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "packages/db/src/postgres.ts toPostgresPlaceholders(): the bare JSONB existence operator ? is preserved only when a space or tab precedes a quoted operand, so valid compact SQL such as data?'key' or a ",
-        "body": "packages/db/src/postgres.ts toPostgresPlaceholders(): the bare JSONB existence operator ? is preserved only when a space or tab precedes a quoted operand, so valid compact SQL such as data?'key' or a newline before the quote is rewriten to $1. Dollar-quote recognition also lacks a preceding-identifier boundary, so an identifier segment such as a$b$c can be mistaken for a $b$ quoted string and swallow following placeholders.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/katalyst",
-        "pr": 35,
-        "headSha": "aa9fc3164f999f8ca814ec62c5477b89d1b93efd",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "packages/db/src/postgres.ts AsyncSelectBuilder.paginate/orderBy and packages/db/src/query.ts JoinedSelectBuilder/SelectBuilder paginate/orderBy interpolate direction.toUpperCase() into ORDER BY withou",
-        "body": "packages/db/src/postgres.ts AsyncSelectBuilder.paginate/orderBy and packages/db/src/query.ts JoinedSelectBuilder/SelectBuilder paginate/orderBy interpolate direction.toUpperCase() into ORDER BY without a runtime asc/desc whitelist. A runtime or cast value outside the TypeScript union can inject additional ORDER BY expressions; in paginate the gt/lt choice also diverges from the emitted ordering for any value other than exactly asc.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/katalyst",
-        "pr": 35,
-        "headSha": "aa9fc3164f999f8ca814ec62c5477b89d1b93efd",
+        "headSha": "e50c75da60b0c5143202797efdf9df3e38453c24",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "packages/db/src/postgres.ts",
-          "lineStart": 257,
+          "lineStart": 312,
           "side": "RIGHT"
         },
         "title": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become",
@@ -96,20 +45,18 @@
         "rubricVersion": "v2"
       },
       {
-        "id": "F-5",
+        "id": "F-2",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "aa9fc3164f999f8ca814ec62c5477b89d1b93efd",
+        "headSha": "e50c75da60b0c5143202797efdf9df3e38453c24",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
-          "path": "packages/db/src/postgres.ts",
-          "lineStart": 222,
-          "side": "RIGHT"
+          "path": "packages/db/src/postgres.ts"
         },
-        "title": "Nested Postgres transactions issue SAVEPOINT/RELEASE/ROLLBACK TO directly on the shared single-session client and bypass the #txTail lock that serializes only top-level transactions. The per-invocatio",
-        "body": "Nested Postgres transactions issue SAVEPOINT/RELEASE/ROLLBACK TO directly on the shared single-session client and bypass the #txTail lock that serializes only top-level transactions. The per-invocation counter gives concurrent siblings distinct names, but Postgres savepoints are a stack on one session: RELEASE or ROLLBACK TO an earlier savepoint destroys later savepoints and undoes/merges work across branches. Async work detached inside a transaction also retains AsyncLocalStorage depth>0 after the outer COMMIT/ROLLBACK, so its later nested call is treated as nested and bypasses #txTail during a subsequent victim transaction on the same client.\n\nChain: 1. App starts a top-level transaction on the dedicated client (BEGIN, ALS depth=1) and attacker-influenced work inside the callback launches concurrent nested transactions via Promise.all, or spawns detached async work that later calls transaction(). 2. Nested path skips #txTail and issues SAVEPOINT katalyst_tx_N on the shared session (D1); concurrent siblings interleave writes on the one session/transaction. 3. Attacker branch created first throws and its catch issues ROLLBACK TO its savepoint + RELEASE (D3/D2), undoing the victim sibling branch's writes since that savepoint and destroying the victim's later savepoint, even though the victim branch reports success; alternatively the attacker RELEASEs its earlier savepoint, destroying the victim's later savepoint so the victim's RELEASE/ROLLBACK TO fails or cannot undo its own writes. 4. For detached work, after the outer transaction ends the retained depth makes a later attacker's nested call issue SAVEPOINT inside a different victim request's top-level transaction on the same client: its writes can be committed by the victim's COMMIT (persisting a supposedly rolled-back sub-operation) or its ROLLBACK TO can discard victim writes. Reaching this needs only ordinary concurrent/detached async application code inside a transaction callback, no malformed SQL, yielding cross-branch/cross-request data loss, premature release, or failed-operation residue that no single D1-D4 template-injection finding (validated integer counter) shows alone.",
+        "title": "Nested-transaction savepoint statements (D1-D4) remain template-literal SQL on the single shared session, and the new sibling serialization does not make attacker-influenced concurrency safe when appl",
+        "body": "Nested-transaction savepoint statements (D1-D4) remain template-literal SQL on the single shared session, and the new sibling serialization does not make attacker-influenced concurrency safe when application code (or a library callback) runs nested work on detached/timed-out async branches sharing one PostgresDatabase/client: SAVEPOINT/RELEASE/ROLLBACK TO are stack operations on that one session, so an attacker branch can destroy a victim branch's savepoint and have its writes merged/committed by the victim's RELEASE/COMMIT, or vice versa lose victim writes, even though savepointName() itself is a validated counter and no classic SQL injection exists in D1-D4 alone.\n\nChain: 1. Victim top-level transaction begins on the dedicated single-session client (BEGIN, ALS frame live). 2. Attacker-influenced/object-controlled code inside the callback — e.g. user-supplied async hook, webhook fan-out, Promise.all over attacker rows, or detached work spawned in the transaction — calls db.transaction() for a nested branch; D1 issues SAVEPOINT katalyst_tx_N on the same session (no bound parameter possible for identifiers, name itself safe). 3. Concurrent victim sibling branch interleaves writes after its own later savepoint, or detached branch retains a frame/queue slot beyond the frame's fn settlement window. 4. Attacker branch succeeds/releases its earlier savepoint first (D2/D4) or throws and issues ROLLBACK TO + RELEASE (D3/D2): PostgreSQL destroys all savepoints created after that savepoint and undoes/merges work since it, discarding the victim's ability to RELEASE/ROLLBACK TO its own savepoint, reporting success to the victim while its writes are undone, or persisting attacker writes that should have been rolled back when the outer COMMIT commits the merged transaction. 5. Impact is cross-branch/cross-request integrity loss on the shared session (silent data loss, failed-operation residue, premature release) requiring no malformed SQL and not shown by any single D1-D4 finding in isolation.",
         "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; corroborated by deterministic finding D1",
         "disposition": {
           "status": "open",
@@ -127,8 +74,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 3 confidence 0.74"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/katalyst/katalyst (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nrun ended with Failed: model did not reach a terminal state within 1 step(s))"
       },
       {
         "stage": "claude",
@@ -257,14 +204,14 @@
         }
       ]
     },
-    "synthesisAt": 1797404224318,
-    "signature": "7f5257f9fa759ed3e71b361f030cef70e5c35cc46621a129c4db4b1740374040"
+    "synthesisAt": 1797405320685,
+    "signature": "bab53a75d9e1abd3ce46a2cbb33e3641752bfdf271b0c8f9aed5aac6dd6c7498"
   },
   "panelScore": {
-    "score": 0,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
+    "openMajors": 2,
     "openMinors": 0,
     "openNits": 0,
     "minorDeduction": 0,
@@ -278,10 +225,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 3,
+    "openMajors": 6,
+    "openMinors": 7,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -304,7 +251,7 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
@@ -312,18 +259,21 @@
       "packages/db/src/postgres.ts|security|A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpol"
     ],
     "panelOnly": [
-      "packages/db/src/postgres.ts|security|Nested Postgres transactions issue SAVEPOINT/RELEASE/ROLLBACK TO directly on the shared single-session client and bypass",
-      "|correctness|packages/db/src/postgres.ts AsyncSelectBuilder.paginate/orderBy and packages/db/src/query.ts JoinedSelectBuilder/SelectB",
-      "|correctness|packages/db/src/postgres.ts PostgresDatabase.transaction(): distinct savepoint names do not make concurrent sibling nest",
-      "|correctness|packages/db/src/postgres.ts toPostgresPlaceholders(): the bare JSONB existence operator ? is preserved only when a space"
+      "packages/db/src/postgres.ts|security|Nested-transaction savepoint statements (D1-D4) remain template-literal SQL on the single shared session, and the new si"
     ],
     "incumbentOnly": [
-      "packages/cache/src/redis.ts|runtime|TcpRedisExecutor.#ensure's connect promise settles only on connect/error, not on close, and the publish path does not re",
-      "packages/db/src/postgres.ts|correctness|Nested transactions are not serialized on the single-session client. Concurrent siblings get distinct savepoint names, b",
-      "packages/db/src/postgres.ts|correctness|Transaction nesting is decided only by AsyncLocalStorage depth. Async work spawned inside a transaction retains that dep",
-      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders mishandles valid bare JSONB existence forms: `data ? ?` with a bound key becomes `data $1 $2`, `?",
-      "packages/db/src/postgres.ts|security|In packages/db/src/postgres.ts, savepointName() validates a safe integer so D1-D4 are not classic SQL injection, but the",
-      "packages/db/src/query.ts|correctness|SelectBuilder.innerJoin/leftJoin carry over only the WHERE condition and drop any orderBy/limit/offset set before the jo"
+      "packages/cache/src/redis.ts|correctness|RedisCacheImpl.getOrSet dedupes only via this instance #inflight; concurrent instances/processes sharing Redis both run ",
+      "packages/cache/src/redis.ts|correctness|TcpRedisExecutor encodeCommand builds the RESP payload as a JS string and parseResp decodes bulk strings with buffer.toS",
+      "packages/cache/src/redis.ts|runtime|TcpRedisExecutor.#ensure sets socket.unref() immediately, so a standalone cache operation whose only pending handle is t",
+      "packages/db/src/postgres.ts|correctness|PostgresDatabase.transaction nested serialization uses #activeFrame global mutable frame: concurrent top-level transacti",
+      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders dollar-quote handling lacks preceding identifier boundary check: identifier like a$b$c will be mi",
+      "packages/db/src/postgres.ts|security|AsyncSelectBuilder.orderBy, JoinedSelectBuilder.orderBy and paginate in both postgres.ts and query.ts interpolate direct",
+      "packages/db/src/postgres.ts|security|Residual detached-nested-transaction race on the shared single-session Postgres client: sibling serialization via childT",
+      "packages/db/src/postgres.ts|security|Runtime ORDER BY injection via the direction parameter: orderBy/paginate accept the TypeScript 'asc'|'desc' union but on",
+      "packages/db/src/query.ts|correctness|JoinedSelectBuilder mutates the shared #joins array passed from SelectBuilder.innerJoin/leftJoin: the constructor stores",
+      "packages/db/src/query.ts|security|selectStatement interpolates spec.order verbatim into ORDER BY and spec.limit/offset are asserted, but order is public v",
+      "packages/storage/src/s3.ts|correctness|S3 canonical request does not encode bucket name in canonicalUri/URL path segments, endpoint path prefixes, or handle bu",
+      "packages/storage/src/s3.ts|correctness|S3Storage.#checked treats any 404 with key !== undefined as non-error, including PUT on a missing bucket/key prefix whic"
     ]
   },
   "perLens": [
@@ -336,9 +286,9 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -353,7 +303,7 @@
       "raised": 2,
       "matched": 1,
       "precision": 0.5,
-      "recall": 0.14285714285714285
+      "recall": 0.07692307692307693
     },
     {
       "lens": "adversary",
@@ -364,7 +314,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-35-aa9fc3164f99",
+    "runId": "ci-swcstudiospace/katalyst-35-e50c75da60b0",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

@@ -351,25 +351,79 @@ class RedisCacheImpl implements RedisCache {
     return (await this.#live(key)) !== undefined
   }
 
+  async #peek<T>(key: string): Promise<{ found: true; value: T } | { found: false }> {
+    const env = await this.#live(key)
+    if (env === undefined) return { found: false }
+    this.#hits += 1
+    await this.#touch(key)
+    if (env.u === 1) return { found: true, value: undefined as T }
+    try {
+      return { found: true, value: JSON.parse(env.v as string) as T }
+    } catch {
+      await this.#remove(key, env)
+      this.#misses += 1
+      return { found: false }
+    }
+  }
+
   async getOrSet<T>(key: string, factory: () => Promise<T> | T, options?: SetOptions): Promise<T> {
-    const cached = await this.get<T>(key)
-    if (cached !== undefined) {
-      return cached
-    }
+    const cached = await this.#peek<T>(key)
+    if (cached.found) return cached.value
     const existing = this.#inflight.get(key)
-    if (existing) {
-      return existing as Promise<T>
-    }
-    const pending = (async () => {
-      const value = await factory()
-      await this.set(key, value, options)
-      return value
+    if (existing) return existing as Promise<T>
+    const pending = (async (): Promise<T> => {
+      // Cross-instance leader election: SET NX PX lock in Redis.
+      // Non-leaders poll the entry instead of running factory.
+      const lockKey = `${this.#prefix}lock:${key}`
+      const token =
+        (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.() ??
+        `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+      const lockMs = 10_000
+      const deadline = Date.now() + 30_000
+      let acquired = false
+      for (;;) {
+        const peeked = await this.#peek<T>(key)
+        if (peeked.found) return peeked.value
+        try {
+          const r = await this.#cmd('SET', lockKey, token, 'NX', 'PX', String(lockMs))
+          if (asString(r) === 'OK') {
+            acquired = true
+            break
+          }
+        } catch {
+          acquired = false
+          break
+        }
+        if (Date.now() > deadline) break
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        const after = await this.#peek<T>(key)
+        if (after.found) return after.value
+        const lockAlive = asString(await this.#cmd('GET', lockKey).catch(() => null))
+        if (lockAlive === null) continue
+      }
+      try {
+        const peeked = await this.#peek<T>(key)
+        if (peeked.found) return peeked.value
+        const value = await factory()
+        await this.set(key, value, options)
+        return value
+      } finally {
+        if (acquired) {
+          try {
+            if (asString(await this.#cmd('GET', lockKey)) === token) {
+              await this.#cmd('DEL', lockKey)
+            }
+          } catch {
+            // best-effort lock release; PX expiry is the backstop
+          }
+        }
+      }
     })()
     this.#inflight.set(key, pending)
     try {
       return await pending
     } finally {
-      this.#inflight.delete(key)
+      if (this.#inflight.get(key) === pending) this.#inflight.delete(key)
     }
   }
 
@@ -432,19 +486,20 @@ export function createRedisCache(options: RedisCacheOptions = {}): RedisCache {
 /* Minimal RESP2 TCP executor (lazy node:net / node:tls import).       */
 /* ------------------------------------------------------------------ */
 
-type RespValue = string | number | null | Array<RespValue>
+type RespValue = string | number | Buffer | null | Array<RespValue>
 
 interface Waiter {
   resolve(value: unknown): void
   reject(error: Error): void
 }
 
-function encodeCommand(args: ReadonlyArray<string>): string {
-  let out = `*${args.length}\r\n`
+function encodeCommand(args: ReadonlyArray<string>): Buffer {
+  const parts: Array<Buffer> = [Buffer.from(`*${args.length}\r\n`, 'utf8')]
   for (const arg of args) {
-    out += `$${Buffer.byteLength(arg, 'utf8')}\r\n${arg}\r\n`
+    const body = Buffer.from(arg, 'utf8')
+    parts.push(Buffer.from(`$${body.length}\r\n`, 'utf8'), body, Buffer.from('\r\n', 'utf8'))
   }
-  return out
+  return Buffer.concat(parts)
 }
 
 function parseResp(
@@ -479,7 +534,10 @@ function parseResp(
       return null
     }
     return {
-      value: buffer.toString('utf8', afterLine, afterLine + length),
+      // Bulk strings are bytes: copy them out as a Buffer so
+      // non-UTF8 payloads survive and multi-byte characters split
+      // across chunks are only decoded by callers once complete.
+      value: Buffer.from(buffer.subarray(afterLine, afterLine + length)),
       next: afterLine + length + 2,
     }
   }
@@ -545,7 +603,26 @@ class TcpRedisExecutor implements RedisExecutor {
   #connecting: Promise<Socket> | undefined
   #buffer: Buffer = Buffer.alloc(0)
   readonly #waiters: Array<Waiter> = []
+  #pending = 0
   #closed = false
+
+  #refSocket(socket: Socket): void {
+    try {
+      socket.ref()
+    } catch {
+      // already destroyed
+    }
+  }
+
+  #maybeUnref(socket: Socket): void {
+    if (this.#pending === 0 && !this.#closed) {
+      try {
+        socket.unref()
+      } catch {
+        // already destroyed
+      }
+    }
+  }
 
   constructor(options: RedisConnectionOptions) {
     this.#connection = resolveConnection(options)
@@ -570,7 +647,10 @@ class TcpRedisExecutor implements RedisExecutor {
         socket.destroy()
         throw new Error('Redis executor is closed')
       }
-      socket.unref()
+      // Stay ref'd while connecting/handshaking so a standalone
+      // operation cannot let the process exit mid-connect; unref
+      // only once idle (see #maybeUnref / waiter settle below).
+      this.#refSocket(socket)
       this.#connectingSocket = socket
       socket.on('data', (chunk: Buffer) => this.#onData(chunk))
       socket.on('error', (error: Error) => this.#onSocketDown(socket, error))
@@ -611,6 +691,7 @@ class TcpRedisExecutor implements RedisExecutor {
       this.#connectingSocket = undefined
       this.#socket = socket
       this.#connecting = undefined
+      this.#maybeUnref(socket)
       return socket
     })()
     try {
@@ -674,8 +755,21 @@ class TcpRedisExecutor implements RedisExecutor {
     if (this.#socket !== socket && this.#connectingSocket !== socket) {
       return Promise.reject(new Error('Redis socket is not connected'))
     }
-    return new Promise<unknown>((resolve, reject) => {
-      const waiter: Waiter = { resolve, reject }
+    this.#pending += 1
+    this.#refSocket(socket)
+    return new Promise<unknown>((resolvePromise, rejectPromise) => {
+      let settled = false
+      const settle = (fn: (v: never) => void, v: never) => {
+        if (settled) return
+        settled = true
+        this.#pending -= 1
+        fn(v)
+        this.#maybeUnref(socket)
+      }
+      const waiter: Waiter = {
+        resolve: (value) => settle(resolvePromise as (v: never) => void, value as never),
+        reject: (error) => settle(rejectPromise as (v: never) => void, error as never),
+      }
       this.#waiters.push(waiter)
       try {
         socket.write(encodeCommand(args))
@@ -684,7 +778,7 @@ class TcpRedisExecutor implements RedisExecutor {
         if (index !== -1) {
           this.#waiters.splice(index, 1)
         }
-        reject(error instanceof Error ? error : new Error(String(error)))
+        waiter.reject(error instanceof Error ? error : new Error(String(error)))
       }
     })
   }

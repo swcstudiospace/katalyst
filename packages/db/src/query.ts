@@ -112,9 +112,65 @@ export interface JoinSpec {
   readonly on: Condition
 }
 
+export type SortDirection = 'asc' | 'desc'
+
+/** Runtime whitelist for a sort direction interpolated into SQL. */
+export function assertSortDirection(direction: unknown): SortDirection {
+  if (direction !== 'asc' && direction !== 'desc') {
+    throw new Error(
+      `Invalid sort direction ${JSON.stringify(direction)}: expected 'asc' or 'desc'`,
+    )
+  }
+  return direction
+}
+
+/**
+ * Structured ordering: a validated column reference plus a
+ * whitelisted direction. Raw ORDER BY strings are never accepted
+ * by the `*Statement` functions, so a cast/runtime value cannot
+ * inject SQL through ordering. The qualified name is rebuilt
+ * from the (quoted) table/column names rather than trusting a
+ * caller-supplied `qualified` string.
+ */
+export interface SelectOrder {
+  readonly column: ColumnRef<unknown>
+  readonly direction: SortDirection
+}
+
+export function sortOrder<V>(
+  ref: ColumnRef<V>,
+  direction: SortDirection = 'asc',
+): SelectOrder {
+  const dir = assertSortDirection(direction)
+  if (
+    typeof ref?.table !== 'string' ||
+    ref.table.length === 0 ||
+    typeof ref?.name !== 'string' ||
+    ref.name.length === 0
+  ) {
+    throw new Error('Invalid column reference for ordering')
+  }
+  return {
+    column: {
+      table: ref.table,
+      name: ref.name,
+      qualified: `${quoteIdentifier(ref.table)}.${quoteIdentifier(ref.name)}`,
+    },
+    direction: dir,
+  }
+}
+
+function orderClause(order: SelectOrder): string {
+  if (typeof order !== 'object' || order === null || !('column' in order)) {
+    throw new Error('Order must be a structured { column, direction } spec, not a raw string')
+  }
+  const validated = sortOrder(order.column as ColumnRef<unknown>, order.direction)
+  return `${validated.column.qualified} ${validated.direction.toUpperCase()}`
+}
+
 export interface SelectSpec {
   readonly condition?: Condition
-  readonly order?: string
+  readonly order?: SelectOrder
   readonly limit?: number
   readonly offset?: number
   readonly joins?: ReadonlyArray<JoinSpec>
@@ -192,7 +248,7 @@ export function selectStatement(table: TableDef, spec: SelectSpec = {}): Stateme
   sql += where.sql
   params.push(...where.params)
   if (spec.order !== undefined) {
-    sql += ` ORDER BY ${spec.order}`
+    sql += ` ORDER BY ${orderClause(spec.order)}`
   }
   if (spec.limit !== undefined) {
     sql += ` LIMIT ${assertCount(spec.limit, 'limit')}`
@@ -350,7 +406,7 @@ export class JoinedSelectBuilder<A extends TableDef, B extends TableDef> {
   readonly #base: A
   readonly #joins: Array<JoinSpec>
   #condition: Condition | undefined
-  #order: string | undefined
+  #order: SelectOrder | undefined
   #limit: number | undefined
   #offset: number | undefined
 
@@ -359,15 +415,18 @@ export class JoinedSelectBuilder<A extends TableDef, B extends TableDef> {
     base: A,
     joins: Array<JoinSpec>,
     condition?: Condition,
-    order?: string,
+    order?: SelectOrder,
     limit?: number,
     offset?: number,
   ) {
     this.#db = db
     this.#base = base
-    this.#joins = joins
+    // Copy: join() pushes into this array, and the caller (e.g.
+    // SelectBuilder.innerJoin/leftJoin or a direct constructor
+    // caller reusing one array) must not see those mutations.
+    this.#joins = [...joins]
     this.#condition = condition
-    this.#order = order
+    this.#order = order === undefined ? undefined : sortOrder(order.column, order.direction)
     this.#limit = limit
     this.#offset = offset
   }
@@ -377,8 +436,8 @@ export class JoinedSelectBuilder<A extends TableDef, B extends TableDef> {
     return this
   }
 
-  orderBy<V>(ref: ColumnRef<V>, direction: 'asc' | 'desc' = 'asc'): this {
-    this.#order = `${ref.qualified} ${direction.toUpperCase()}`
+  orderBy<V>(ref: ColumnRef<V>, direction: SortDirection = 'asc'): this {
+    this.#order = sortOrder(ref, direction)
     return this
   }
 
@@ -438,7 +497,7 @@ export class SelectBuilder<T extends TableDef> {
   readonly #db: Database
   readonly #table: T
   #condition: Condition | undefined
-  #order: string | undefined
+  #order: SelectOrder | undefined
   #limit: number | undefined
   #offset: number | undefined
 
@@ -452,8 +511,8 @@ export class SelectBuilder<T extends TableDef> {
     return this
   }
 
-  orderBy<V>(ref: ColumnRef<V>, direction: 'asc' | 'desc' = 'asc'): this {
-    this.#order = `${ref.qualified} ${direction.toUpperCase()}`
+  orderBy<V>(ref: ColumnRef<V>, direction: SortDirection = 'asc'): this {
+    this.#order = sortOrder(ref, direction)
     return this
   }
 
@@ -531,7 +590,7 @@ export class SelectBuilder<T extends TableDef> {
     options: { limit: number; after?: string; direction?: 'asc' | 'desc' },
   ): Page<RowOf<T>> {
     const limit = assertCount(options.limit, 'limit')
-    const direction = options.direction ?? 'asc'
+    const direction = assertSortDirection(options.direction ?? 'asc')
     let condition = isNotNull(key)
     if (options.after !== undefined) {
       const last = decodeCursor(options.after) as K
@@ -542,7 +601,7 @@ export class SelectBuilder<T extends TableDef> {
     }
     const statement = selectStatement(this.#table, {
       condition,
-      order: `${key.qualified} ${direction.toUpperCase()}`,
+      order: sortOrder(key, direction),
       limit: limit + 1,
     })
     const fetched = this.#db.all<RowOf<T>>(statement.sql, [...statement.params])

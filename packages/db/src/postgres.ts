@@ -3,6 +3,7 @@ import type { RunResult, SqlValue } from './index'
 import {
   and,
   assertCount,
+  assertSortDirection,
   type Condition,
   countStatement,
   decodeCursor,
@@ -13,7 +14,10 @@ import {
   isNotNull,
   lt,
   type Page,
+  type SelectOrder,
   selectStatement,
+  sortOrder,
+  type SortDirection,
   unjoinRow,
   updateStatement,
 } from './query'
@@ -138,7 +142,12 @@ export function toPostgresPlaceholders(sql: string): string {
       continue
     }
     if (ch === '$') {
-      const m = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i))
+      // A `$tag$` opening only counts at an identifier boundary:
+      // in `a$b$c` the `$b$` is part of an identifier, not a
+      // dollar-quote opener swallowing following placeholders.
+      const prev = i > 0 ? (sql[i - 1] as string) : ''
+      const m =
+        /[A-Za-z0-9_$]/.test(prev) ? null : /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i))
       if (m) {
         const tag = m[0] as string
         const end = sql.indexOf(tag, i + tag.length)
@@ -222,6 +231,24 @@ class PostgresDatabase implements AsyncDatabase {
   #txTail: Promise<void> = Promise.resolve()
   #activeFrame: TxFrame | undefined
   #savepointSeq = 0
+  #broken: Error | undefined
+
+  #assertUsable(): void {
+    if (this.#broken !== undefined) {
+      throw this.#broken
+    }
+  }
+
+  #markBroken(error: unknown): Error {
+    if (this.#broken === undefined) {
+      const root = error instanceof Error ? error : new Error(String(error))
+      this.#broken = new Error(
+        `Postgres session is broken after a failed transaction cleanup: ${root.message}`,
+        { cause: root },
+      )
+    }
+    return this.#broken
+  }
 
   constructor(client: PostgresClient, onClose?: () => Promise<void>) {
     this.#client = client
@@ -229,10 +256,12 @@ class PostgresDatabase implements AsyncDatabase {
   }
 
   async #query(sql: string, params: ReadonlyArray<SqlValue> = []) {
+    this.#assertUsable()
     return this.#client.query(toPostgresPlaceholders(sql), [...params])
   }
 
   async exec(sql: string): Promise<void> {
+    this.#assertUsable()
     await this.#client.query(sql)
   }
 
@@ -293,6 +322,7 @@ class PostgresDatabase implements AsyncDatabase {
   }
 
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
+    this.#assertUsable()
     for (;;) {
       const ctx = this.#als.getStore()
       if (ctx !== undefined && this.#isLive(ctx)) {
@@ -318,19 +348,54 @@ class PostgresDatabase implements AsyncDatabase {
           }
           const prevActive = this.#activeFrame
           this.#activeFrame = frame
+          let result: T | undefined
+          let primary: unknown
+          let hasPrimary = false
           try {
-            const result = await this.#als.run(frame, fn)
-            frame.active = false
-            this.#activeFrame = prevActive
-            await this.#client.query(`RELEASE ${name}`)
-            return result
+            result = await this.#als.run(frame, fn)
           } catch (error) {
-            frame.active = false
-            this.#activeFrame = prevActive
-            await this.#client.query(`ROLLBACK TO ${name}`)
-            await this.#client.query(`RELEASE ${name}`)
-            throw error
+            hasPrimary = true
+            primary = error
           }
+          frame.active = false
+          let cleanup: unknown
+          let hasCleanup = false
+          try {
+            if (!hasPrimary) {
+              await this.#client.query(`RELEASE ${name}`)
+            } else {
+              try {
+                await this.#client.query(`ROLLBACK TO ${name}`)
+              } catch (e) {
+                hasCleanup = true
+                cleanup = e
+              }
+              try {
+                await this.#client.query(`RELEASE ${name}`)
+              } catch (e) {
+                if (!hasCleanup) {
+                  hasCleanup = true
+                  cleanup = e
+                }
+              }
+            }
+          } catch (e) {
+            hasCleanup = true
+            cleanup = e
+          } finally {
+            this.#activeFrame = prevActive
+          }
+          if (hasCleanup) {
+            const broken = this.#markBroken(cleanup)
+            if (hasPrimary) {
+              throw primary
+            }
+            throw broken
+          }
+          if (hasPrimary) {
+            throw primary
+          }
+          return result as T
         } finally {
           slot.release()
         }
@@ -358,18 +423,46 @@ class PostgresDatabase implements AsyncDatabase {
         }
         const prevActive = this.#activeFrame
         this.#activeFrame = frame
+        let result: T | undefined
+        let primary: unknown
+        let hasPrimary = false
         try {
-          const result = await this.#als.run(frame, fn)
-          frame.active = false
-          this.#activeFrame = prevActive
-          await this.#client.query('COMMIT')
-          return result
+          result = await this.#als.run(frame, fn)
         } catch (error) {
-          frame.active = false
-          this.#activeFrame = prevActive
-          await this.#client.query('ROLLBACK')
-          throw error
+          hasPrimary = true
+          primary = error
         }
+        frame.active = false
+        let cleanup: unknown
+        let hasCleanup = false
+        try {
+          if (!hasPrimary) {
+            await this.#client.query('COMMIT')
+          } else {
+            try {
+              await this.#client.query('ROLLBACK')
+            } catch (e) {
+              hasCleanup = true
+              cleanup = e
+            }
+          }
+        } catch (e) {
+          hasCleanup = true
+          cleanup = e
+        } finally {
+          this.#activeFrame = prevActive
+        }
+        if (hasCleanup) {
+          const broken = this.#markBroken(cleanup)
+          if (hasPrimary) {
+            throw primary
+          }
+          throw broken
+        }
+        if (hasPrimary) {
+          throw primary
+        }
+        return result as T
       } finally {
         slot.release()
       }
@@ -444,7 +537,7 @@ export class AsyncSelectBuilder<T extends TableDef> {
   readonly #db: AsyncDatabase
   readonly #table: T
   #condition: Condition | undefined
-  #order: string | undefined
+  #order: SelectOrder | undefined
   #limit: number | undefined
   #offset: number | undefined
 
@@ -458,8 +551,8 @@ export class AsyncSelectBuilder<T extends TableDef> {
     return this
   }
 
-  orderBy<V>(ref: ColumnRef<V>, direction: 'asc' | 'desc' = 'asc'): this {
-    this.#order = `${ref.qualified} ${direction.toUpperCase()}`
+  orderBy<V>(ref: ColumnRef<V>, direction: SortDirection = 'asc'): this {
+    this.#order = sortOrder(ref, direction)
     return this
   }
 
@@ -516,7 +609,7 @@ export class AsyncSelectBuilder<T extends TableDef> {
     options: { limit: number; after?: string; direction?: 'asc' | 'desc' },
   ): Promise<Page<RowOf<T>>> {
     const limit = assertCount(options.limit, 'limit')
-    const direction = options.direction ?? 'asc'
+    const direction = assertSortDirection(options.direction ?? 'asc')
     let condition: Condition = isNotNull(key)
     if (options.after !== undefined) {
       const last = decodeCursor(options.after) as K
@@ -527,7 +620,7 @@ export class AsyncSelectBuilder<T extends TableDef> {
     }
     const statement = selectStatement(this.#table, {
       condition,
-      order: `${key.qualified} ${direction.toUpperCase()}`,
+      order: sortOrder(key, direction),
       limit: limit + 1,
     })
     const fetched = await this.#db.all<RowOf<T>>(statement.sql, statement.params)

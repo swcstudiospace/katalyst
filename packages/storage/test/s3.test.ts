@@ -135,6 +135,49 @@ describe('s3 adapter signing', () => {
     expect(seen[2]).not.toBe(seen[0])
   })
 
+  it('PUT 404 throws and delete does not depend on HEAD (F-7)', async () => {
+    const notFound: S3Fetch = () => Promise.resolve(response(404, 'NoSuchBucket'))
+    const s1 = createS3Storage({
+      bucket: 'b',
+      region: 'us-east-1',
+      accessKeyId: 'k',
+      secretAccessKey: 's',
+      fetch: notFound,
+    })
+    await expect(s1.put('x.txt', 'hi')).rejects.toMatchObject({ code: 's3_error' })
+    const headFails: S3Fetch = (_url, init) => {
+      if (init.method === 'HEAD') return Promise.resolve(response(500, 'boom'))
+      if (init.method === 'DELETE') return Promise.resolve(response(204))
+      return Promise.resolve(response(200))
+    }
+    const s2 = createS3Storage({
+      bucket: 'b',
+      region: 'us-east-1',
+      accessKeyId: 'k',
+      secretAccessKey: 's',
+      fetch: headFails,
+    })
+    await expect(s2.delete('x.txt')).resolves.toBe(true)
+  })
+
+  it('encodes bucket and includes endpoint prefix in signed path (F-8)', async () => {
+    const seen: Array<string> = []
+    const capture: S3Fetch = (url) => {
+      seen.push(url)
+      return Promise.resolve(response(200))
+    }
+    const storage = createS3Storage({
+      bucket: 'my bucket',
+      region: 'us-east-1',
+      accessKeyId: 'k',
+      secretAccessKey: 's',
+      endpoint: 'https://example.test:9000/prefix',
+      fetch: capture,
+    })
+    await storage.put('a b.txt', 'hi')
+    expect(seen[0]).toBe('https://example.test:9000/prefix/my%20bucket/a%20b.txt')
+  })
+
   it('surfaces non-404 HTTP failures as StorageError', async () => {
     const failing: S3Fetch = () => Promise.resolve(response(500, 'boom'))
     const storage = createS3Storage({

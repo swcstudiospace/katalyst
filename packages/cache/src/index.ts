@@ -172,9 +172,14 @@ class MemoryCache implements Cache {
   }
 
   async getOrSet<T>(key: string, factory: () => Promise<T> | T, options?: SetOptions): Promise<T> {
-    const cached = await this.get<T>(key)
-    if (cached !== undefined) {
-      return cached
+    // Peek at the live entry (not get()'s value) so a cached
+    // `undefined` is a hit, not a recompute.
+    const live = this.#live(key)
+    if (live !== undefined) {
+      this.#hits += 1
+      this.#entries.delete(key)
+      this.#entries.set(key, live)
+      return live.value as T
     }
     const existing = this.#inflight.get(key)
     if (existing) {
@@ -189,7 +194,9 @@ class MemoryCache implements Cache {
     try {
       return await pending
     } finally {
-      this.#inflight.delete(key)
+      if (this.#inflight.get(key) === pending) {
+        this.#inflight.delete(key)
+      }
     }
   }
 

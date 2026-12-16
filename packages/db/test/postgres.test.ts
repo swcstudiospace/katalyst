@@ -281,6 +281,62 @@ describe('review regressions (Round 1)', () => {
     }
   })
 
+  it('validates sort direction and rejects raw order strings (F-1/F-3)', async () => {
+    const { client } = scriptedClient([{ rows: [], rowCount: 0 }])
+    const typed = createAsyncDb(createPostgresDatabase(client))
+    expect(() =>
+      typed.select(users).orderBy(users.c.id, 'asc; DROP TABLE users' as never),
+    ).toThrow('Invalid sort direction')
+    await expect(
+      typed.select(users).paginate(users.c.id, { limit: 1, direction: 'DESC; x' as never }),
+    ).rejects.toThrow('Invalid sort direction')
+    const { selectStatement } = await import('../src/query')
+    expect(() => selectStatement(users, { order: '"users"."id" ASC' as never })).toThrow(
+      'structured',
+    )
+  })
+
+  it('does not mistake $ inside an identifier for a dollar quote (F-9)', () => {
+    expect(toPostgresPlaceholders('SELECT a$b$c, ?')).toBe('SELECT a$b$c, $1')
+    expect(toPostgresPlaceholders('SELECT $tag$?$tag$, ?')).toBe('SELECT $tag$?$tag$, $1')
+  })
+
+  it('copies joins in JoinedSelectBuilder (F-2)', async () => {
+    const { createDb, createSqliteDatabase, onEq: oe } = await import('../src/index')
+    const { JoinedSelectBuilder } = await import('../src/query')
+    const raw = createSqliteDatabase(':memory:')
+    raw.exec(users.createSql())
+    raw.exec(notes.createSql())
+    const typed = createDb(raw)
+    const joins = [{ table: notes, kind: 'inner' as const, on: oe(notes.c.userId, users.c.id) }]
+    const joined = new JoinedSelectBuilder(raw, users, joins)
+    joined.join(notes, oe(notes.c.userId, users.c.id))
+    expect(joins).toHaveLength(1)
+    expect(typed.select(users).all()).toEqual([])
+    raw.close()
+  })
+
+  it('cleanup failure does not mask primary and breaks the session (F-10)', async () => {
+    const calls: Array<string> = []
+    const client: PostgresClient = {
+      query: (text) => {
+        calls.push(text)
+        if (text.startsWith('ROLLBACK TO')) return Promise.reject(new Error('cleanup boom'))
+        return Promise.resolve({ rows: [], rowCount: 0 })
+      },
+    }
+    const db = createPostgresDatabase(client)
+    await expect(
+      db.transaction(async () => {
+        await db.transaction(async () => {
+          throw new Error('primary boom')
+        })
+      }),
+    ).rejects.toThrow('primary boom')
+    await expect(db.transaction(async () => undefined)).rejects.toThrow('broken')
+    expect(calls.filter((t) => t === 'BEGIN')).toHaveLength(1)
+  })
+
   it('insertStatement returns DEFAULT VALUES rows and validates columns', () => {
     expect(insertStatement(users, {}, true).sql).toContain('DEFAULT VALUES RETURNING *')
     expect(() => insertStatement(users, { 'x"y': 1 })).toThrow('Unknown column')

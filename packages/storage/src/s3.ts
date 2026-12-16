@@ -130,14 +130,18 @@ class S3Storage implements StorageAdapter {
     options: S3RequestOptions = {},
   ): Promise<S3Response> {
     const { bucket, region, endpoint } = this.#options
-    const canonicalUri = `/${bucket}${key === undefined ? '' : `/${encodeKey(key)}`}`
+    const endpointUrl = new URL(endpoint)
+    const prefix = endpointUrl.pathname.replace(/\/$/, '')
+    const pathPrefix = prefix === '/' ? '' : prefix
+    const urlPath = `/${encodeRfc3986(bucket)}${key === undefined ? '' : `/${encodeKey(key)}`}`
+    const canonicalUri = `${pathPrefix}${urlPath}`
     const query = options.query ?? {}
     const canonicalQuery = Object.keys(query)
       .sort()
       .map((name) => `${encodeRfc3986(name)}=${encodeRfc3986(query[name] ?? '')}`)
       .join('&')
-    const url = `${endpoint}${canonicalUri}${canonicalQuery ? `?${canonicalQuery}` : ''}`
-    const host = new URL(endpoint).host
+    const url = `${endpoint}${urlPath}${canonicalQuery ? `?${canonicalQuery}` : ''}`
+    const host = endpointUrl.host
     const body = options.body ?? new Uint8Array(0)
     const payloadHash = sha256Hex(body)
     const { datetime, datestamp } = amzDateTime(this.#now())
@@ -185,9 +189,12 @@ class S3Storage implements StorageAdapter {
     options?: S3RequestOptions,
   ): Promise<S3Response> {
     const response = await this.#request(method, key, options)
-    // 404 is a per-object outcome (get/stat/delete handle it); a
-    //])), bucket-level request (list, key undefined) must surface it.
-    if (!response.ok && !(response.status === 404 && key !== undefined)) {
+    // 404 is a per-object outcome only for GET/HEAD/DELETE on a
+    // key; PUT (e.g. missing bucket) and bucket-level requests
+    // (list, key undefined) must surface it as an error.
+    const allow404 =
+      key !== undefined && (method === 'GET' || method === 'HEAD' || method === 'DELETE')
+    if (!response.ok && !(response.status === 404 && allow404)) {
       const body = await response.text().catch(() => '')
       throw new StorageError(
         's3_error',
@@ -226,9 +233,10 @@ class S3Storage implements StorageAdapter {
 
   async delete(key: string): Promise<boolean> {
     assertValidKey(key)
-    if ((await this.stat(key)) === null) {
-      return false
-    }
+    // Direct DELETE (idempotent in S3 terms): no HEAD pre-check,
+    // so no stat/delete race and no HEAD error masking a delete.
+    // Stores returning 404 for a missing key map to false; a
+    // 204/200 means an object was there to remove.
     const response = await this.#checked('DELETE', key)
     return response.status !== 404
   }
