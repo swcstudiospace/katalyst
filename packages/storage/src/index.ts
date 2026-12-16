@@ -4,8 +4,9 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
  * Object storage (SPE-47627). One adapter interface —
  * put/get/delete/list/stat plus HMAC capability URLs — with two
  * embedded adapters: in-memory (`./memory`) and local disk
- * (`./disk`, sandboxed under a root directory). An S3-compatible
- * adapter implements the same interface and must pass the same
+ * (`./disk`, sandboxed under a root directory), and an
+ * S3-compatible adapter (`./s3`, SigV4-signed, SDK-free) for
+ * hosted object stores. Every adapter must pass the same
  * contract suite (`test/contract.ts`).
  *
  * Keys are the security boundary: a key is a relative,
@@ -18,6 +19,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 
 export { createDiskStorage, type DiskStorageOptions } from './disk'
 export { createMemoryStorage } from './memory'
+export { createS3Storage, type S3Fetch, type S3Response, type S3StorageOptions } from './s3'
 
 export interface PutOptions {
   contentType?: string
@@ -84,7 +86,7 @@ const CAPABILITY_SCHEME = 'katalyst-cap://v1/'
 const DEFAULT_CAPABILITY_TTL_MS = 5 * 60 * 1000
 
 /**
- * The capability-URL machinery shared by the embedded adapters:
+ * The capability-URL machinery shared by the adapters:
  * `katalyst-cap://v1/<base64url(key)>?exp=<epochMs>&sig=<hmac>`,
  * where the HMAC-SHA256 covers `<key>.<exp>` under the adapter's
  * secret. Verification is constant-time and expiry-aware.

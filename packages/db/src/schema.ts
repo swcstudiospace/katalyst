@@ -31,6 +31,21 @@ export class ColumnBuilder<T, Nullable extends boolean = true, HasDefault extend
   #unique = false
   #default: { value: SqlValue } | undefined
 
+  /** True for PRIMARY KEY / UNIQUE columns (paginate uniqueness gate, F-5). */
+  get isUniqueKey(): boolean {
+    return this.#primaryKey || this.#unique
+  }
+
+  /** True for PRIMARY KEY columns (paginate NOT-NULL gate, F-22). */
+  get isPrimaryKey(): boolean {
+    return this.#primaryKey
+  }
+
+  /** True when the column was not declared `.notNull()` (paginate NOT-NULL gate, F-22). */
+  get isNullable(): boolean {
+    return this.#nullable
+  }
+
   constructor(sqlType: ColumnType) {
     this.sqlType = sqlType
   }

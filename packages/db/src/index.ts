@@ -1,21 +1,22 @@
 /**
- * Database access (SPE-47626). The framework's data layer, in
- * three parts:
+ * Database access (SPE-47626, extended in v0.5.0). The
+ * framework's data layer, in four parts:
  *
- * - `Database` — the adapter interface: parameterised statements,
- *   transactions, nothing else. The embedded adapter is SQLite via
- *   `node:sqlite` (`createSqliteDatabase`), chosen on evidence
- *   recorded in docs/DECISIONS.md: it is built into both runtimes
- *   of record (Node and Deno), needs no native build step and no
- *   registry dependency, and runs identically in CI, in the server
- *   template and in the reference app. A hosted-database adapter
- *   implements the same interface and must pass the same contract
- *   suite (`test/contract.ts`).
+ * - `Database` — the synchronous adapter interface:
+ *   parameterised statements, transactions, nothing else. The
+ *   embedded adapter is SQLite via `node:sqlite`
+ *   (`createSqliteDatabase`), chosen on evidence recorded in
+ *   docs/DECISIONS.md. Hosted databases are network-async, so
+ *   they implement the sibling `AsyncDatabase` (`./postgres`,
+ *   driver-free over a `pg`-shaped client) with identical
+ *   statement semantics and the same typed layer via
+ *   `createAsyncDb`.
  * - The typed layer (`./schema`, `./query`) — `defineTable`
- *   schemas with typed rows, and a small query builder over any
- *   `Database`, in the framework's TypeScript idiom.
- * - Migrations (`./migrate`) — ordered, checksummed, idempotent,
- *   with rollback of applied steps.
+ *   schemas with typed rows, and a query builder (conditions,
+ *   joins, keyset pagination) over any adapter. Statement
+ *   generation is shared verbatim between sync and async.
+ * - Migrations (`./migrate`) — ordered, checksummed,
+ *   idempotent, with rollback of applied steps.
  */
 
 export type SqlValue = string | number | bigint | null | Uint8Array
@@ -54,20 +55,46 @@ export {
   rollback,
 } from './migrate'
 export {
+  type AsyncDatabase,
+  AsyncTypedDb,
+  createAsyncDb,
+  createPostgresDatabase,
+  type PostgresClient,
+  toPostgresPlaceholders,
+} from './postgres'
+export {
   and,
+  assertSortDirection,
   type Condition,
+  condition,
+  countStatement,
   createDb,
+  decodeCursor,
+  deleteStatement,
+  encodeCursor,
   eq,
   gt,
   gte,
+  inList,
+  insertStatement,
   isNotNull,
   isNull,
+  type JoinedRow,
+  JoinedSelectBuilder,
   like,
   lt,
   lte,
   ne,
+  onEq,
   or,
+  type Page,
+  type SelectOrder,
+  type SortDirection,
+  type Statement,
+  selectStatement,
+  sortOrder,
   type TypedDb,
+  updateStatement,
 } from './query'
 export {
   type ColumnBuilder,
