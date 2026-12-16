@@ -90,7 +90,11 @@ class MemoryStore implements RateLimitStore {
   readonly #failClosedOnFull: boolean
   #lastSweepAt = 0
 
-  constructor(now: () => Date, maxKeys: number = DEFAULT_MAX_TRACKED_KEYS, failClosedOnFull = false) {
+  constructor(
+    now: () => Date,
+    maxKeys: number = DEFAULT_MAX_TRACKED_KEYS,
+    failClosedOnFull = false,
+  ) {
     this.#now = now
     this.#maxKeys = Math.max(1, Math.floor(maxKeys))
     this.#failClosedOnFull = failClosedOnFull
@@ -216,7 +220,11 @@ class Limiter implements RateLimiter {
     this.#now = options.now ?? (() => new Date())
     this.#store =
       options.store ??
-      new MemoryStore(this.#now, options.maxTrackedKeys ?? DEFAULT_MAX_TRACKED_KEYS, options.failClosedOnFull ?? false)
+      new MemoryStore(
+        this.#now,
+        options.maxTrackedKeys ?? DEFAULT_MAX_TRACKED_KEYS,
+        options.failClosedOnFull ?? false,
+      )
     this.#prefix = options.keyPrefix ?? 'katalyst:rate-limit:'
   }
 

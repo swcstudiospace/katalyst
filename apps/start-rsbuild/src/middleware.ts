@@ -56,8 +56,9 @@ export const csrfMiddleware = createMiddleware({ type: 'request' }).server(
     const isBearer = /^Bearer\s+\S+/i.test(request.headers.get('authorization') ?? '')
     const alreadySet = new Set(
       (
-        (result.response.headers as Headers & { getSetCookie?: () => Array<string> })
-          .getSetCookie?.() ?? []
+        (
+          result.response.headers as Headers & { getSetCookie?: () => Array<string> }
+        ).getSetCookie?.() ?? []
       ).map((cookie) => cookie.split('=', 1)[0]!.trim()),
     )
     if (

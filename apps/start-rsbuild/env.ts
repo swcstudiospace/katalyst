@@ -24,7 +24,10 @@ export const serverEnvSchema = v.object({
     v.pipe(v.string(), v.minLength(1, 'CSRF_SECRET must be non-empty when set')),
   ),
   RATE_LIMIT_PER_MINUTE: v.optional(
-    v.pipe(v.string(), v.regex(/^\d*[1-9]\d*$/, 'RATE_LIMIT_PER_MINUTE must be a positive integer')),
+    v.pipe(
+      v.string(),
+      v.regex(/^\d*[1-9]\d*$/, 'RATE_LIMIT_PER_MINUTE must be a positive integer'),
+    ),
     '120',
   ),
   // Trusted proxies appending X-Forwarded-For. 0 (default) ignores the header.

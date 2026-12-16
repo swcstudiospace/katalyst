@@ -311,7 +311,10 @@ class Verifier implements OidcVerifier {
     }
     if (key === undefined) {
       if (kid === '') {
-        throw new OidcError('oidc_missing_kid', 'ID token header has no kid and no single kid-less JWKS key exists')
+        throw new OidcError(
+          'oidc_missing_kid',
+          'ID token header has no kid and no single kid-less JWKS key exists',
+        )
       }
       throw new OidcError('oidc_unknown_kid', `No JWKS key with kid "${kid}"`)
     }

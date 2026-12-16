@@ -162,9 +162,9 @@ describe('rate limit identity', () => {
     expect(await rateLimitKey(request({ cookie: VISITOR }))).toBe(VISITOR_KEY)
     // An unsigned/self-chosen visitor id is never trusted: it earns
     // no per-visitor bucket (and no CSRF key), only the global one.
-    expect(
-      await rateLimitKey(request({ cookie: 'katalyst-anon=visitor-1234567890abcdef' })),
-    ).toBe('anonymous')
+    expect(await rateLimitKey(request({ cookie: 'katalyst-anon=visitor-1234567890abcdef' }))).toBe(
+      'anonymous',
+    )
     expect(await rateLimitKey(request())).toBe('anonymous')
     const previous = process.env.TRUSTED_PROXY_HOPS
     process.env.TRUSTED_PROXY_HOPS = '1'
