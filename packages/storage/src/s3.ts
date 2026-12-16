@@ -164,7 +164,9 @@ function xmlValues(xmlIn: string, tag: string): Array<string> {
       let content = ''
       while (xmlIn.startsWith('<![CDATA[', i)) {
         const end = xmlIn.indexOf(']]>', i + 9)
-        if (end === -1) break
+        if (end === -1) {
+          throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
+        }
         content += xmlIn.slice(i + 9, end)
         i = end + 3
       }
@@ -172,12 +174,87 @@ function xmlValues(xmlIn: string, tag: string): Array<string> {
     } else {
       const rest = xmlIn.slice(i)
       const close = closeRe.exec(rest)
-      if (!close) break
+      if (!close) {
+        throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
+      }
       values.push(xmlUnescape(rest.slice(0, close.index)))
       i += close.index
     }
     const close = closeRe.exec(xmlIn.slice(i))
-    openRe.lastIndex = close ? i + close.index + close[0].length : xmlIn.length
+    if (!close) {
+      throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
+    }
+    openRe.lastIndex = i + close.index + close[0].length
+  }
+  return values
+}
+
+/**
+ * Values of `tag` found outside CDATA sections only: a key carried
+ * as CDATA may legitimately contain literal element text such as
+ * `<NextContinuationToken>fake</NextContinuationToken>`, which the
+ * raw scan in xmlValues would match before the real element (F-8).
+ * CDATA sections are skipped while searching; a value may itself
+ * be CDATA. A missing close tag (or unterminated CDATA) is a
+ * malformed response, never a silently dropped value (F-9).
+ */
+function xmlValuesOutsideCdata(xmlIn: string, tag: string): Array<string> {
+  const ns = `(?:[A-Za-z_][\\w.-]*:)?`
+  const values: Array<string> = []
+  const openRe = new RegExp(
+    `<${ns}${tag}(?:\\s+[A-Za-z_:][\\w:.-]*(?:\\s*=\\s*(?:"[^"]*"|'[^']*'))?)*\\s*(/?)>`,
+    'y',
+  )
+  const closeRe = new RegExp(`</${ns}${tag}>`)
+  let i = 0
+  while (i < xmlIn.length) {
+    if (xmlIn.startsWith('<![CDATA[', i)) {
+      const end = xmlIn.indexOf(']]>', i + 9)
+      if (end === -1) {
+        throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
+      }
+      i = end + 3
+      continue
+    }
+    openRe.lastIndex = i
+    const match = openRe.exec(xmlIn)
+    if (!match) {
+      const next = xmlIn.indexOf('<', i + 1)
+      if (next === -1) break
+      i = next
+      continue
+    }
+    if (match[1] === '/') {
+      values.push('')
+      i = openRe.lastIndex
+      continue
+    }
+    let j = openRe.lastIndex
+    if (xmlIn.startsWith('<![CDATA[', j)) {
+      let content = ''
+      while (xmlIn.startsWith('<![CDATA[', j)) {
+        const end = xmlIn.indexOf(']]>', j + 9)
+        if (end === -1) {
+          throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
+        }
+        content += xmlIn.slice(j + 9, end)
+        j = end + 3
+      }
+      values.push(content)
+    } else {
+      const rest = xmlIn.slice(j)
+      const close = closeRe.exec(rest)
+      if (!close) {
+        throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
+      }
+      values.push(xmlUnescape(rest.slice(0, close.index)))
+      j += close.index
+    }
+    const close = closeRe.exec(xmlIn.slice(j))
+    if (!close) {
+      throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
+    }
+    i = j + close.index + close[0].length
   }
   return values
 }
@@ -214,7 +291,9 @@ function xmlContentsKeys(xmlIn: string): Array<string> {
       }
       j += 1
     }
-    if (innerEnd === -1) break
+    if (innerEnd === -1) {
+      throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
+    }
     keys.push(...xmlValues(xmlIn.slice(innerStart, innerEnd), 'Key'))
     openRe.lastIndex = innerEnd + closeLen
   }
@@ -487,7 +566,7 @@ class S3Storage implements StorageAdapter {
       ) {
         throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
       }
-      const isTruncatedValues = xmlValues(xml, 'IsTruncated')
+      const isTruncatedValues = xmlValuesOutsideCdata(xml, 'IsTruncated')
       if (isTruncatedValues.length === 0) {
         throw new StorageError(
           's3_error',
@@ -496,7 +575,7 @@ class S3Storage implements StorageAdapter {
       }
       keys.push(...xmlContentsKeys(xml))
       const truncated = isTruncatedValues[0]?.trim() === 'true'
-      continuation = xmlValues(xml, 'NextContinuationToken')[0]?.trim()
+      continuation = xmlValuesOutsideCdata(xml, 'NextContinuationToken')[0]?.trim()
       if (!truncated) {
         break
       }
@@ -533,8 +612,9 @@ class S3Storage implements StorageAdapter {
         `S3 stat ${key} returned an invalid content-length: (missing)`,
       )
     }
-    const size = Number(sizeHeader.trim())
-    if (!Number.isFinite(size) || size < 0) {
+    const trimmedSize = sizeHeader.trim()
+    const size = Number(trimmedSize)
+    if (!/^\d+$/.test(trimmedSize) || !Number.isSafeInteger(size) || size < 0) {
       throw new StorageError(
         's3_error',
         `S3 stat ${key} returned an invalid content-length: ${sizeHeader ?? '(missing)'}`,

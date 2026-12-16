@@ -719,17 +719,25 @@ class RedisCacheImpl implements RedisCache {
     let removed = 0
     for (const key of keys) {
       // Corrupt entry (F-7): DEL it and drop this tag's membership
-      // instead of aborting invalidateTag on the first bad key.
-      const env = await this.#readRaw(key).catch(async () => {
+      // instead of aborting invalidateTag on the first bad key. Only
+      // CorruptEntryError takes this path (F-6): a transient transport
+      // failure on this read must propagate, never delete a live entry
+      // whose re-read inside #remove happens to succeed.
+      let env: Envelope | undefined
+      try {
+        env = await this.#readRaw(key)
+      } catch (error) {
+        if (!isCorruptEntryError(error)) {
+          throw error
+        }
         if (await this.#remove(key)) {
           removed += 1
         } else {
-          await this.#cmd('SREM', this.#tagKey(tag), key)
           await this.#purgeStaleMembership(key)
         }
-        return null
-      })
-      if (env === null) {
+        // The corrupt envelope's tags are unknown, so #remove could
+        // not SREM this tag (F-7): drop its membership explicitly.
+        await this.#cmd('SREM', this.#tagKey(tag), key)
         continue
       }
       if (env?.t.includes(tag)) {
