@@ -455,6 +455,9 @@ class RedisCacheImpl implements RedisCache {
     // non-finite) is already dead and must never be sent as
     // PX 0/Infinity, which Redis rejects.
     const px = ttlMs === undefined ? undefined : Math.ceil(ttlMs)
+    if (px !== undefined && Number.isFinite(px) && px > 9_223_372_036_854_775_807) {
+      throw new RangeError(`ttlMs is too large: ${ttlMs}`)
+    }
     if (px !== undefined && (!Number.isFinite(px) || px <= 0)) {
       // Already dead: checked before serialising, and never store a
       // persistent string (PX 0 is also rejected by Redis) or count
@@ -517,6 +520,7 @@ class RedisCacheImpl implements RedisCache {
       setArgs.push('PX', String(px))
     }
     await this.#cmd(...setArgs)
+    try {
     await this.#touch(key)
     if (expiresAt === null) {
       await this.#cmd('ZREM', this.#expKey, key)
@@ -540,6 +544,17 @@ class RedisCacheImpl implements RedisCache {
       if (await this.#remove(oldest)) {
         this.#evictions += 1
       }
+    }
+    } catch (error) {
+      // F-18: roll back the just-stored envelope (CAS on its exact
+      // envelope) so a failed set() never leaves a readable value
+      // with partially updated indexes.
+      try {
+        await this.#remove(key, envelope)
+      } catch {
+        // best-effort rollback; original error still propagates
+      }
+      throw error
     }
   }
 
@@ -668,11 +683,11 @@ class RedisCacheImpl implements RedisCache {
         // on every sighting of the same leader renewing its lock.
         // A stuck leader renewing forever therefore hits the 30s
         // deadline instead of extending it indefinitely.
-        let deadline = Date.now() + 30_000
+        let deadline = this.#clock.now() + 30_000
         let seenLockToken: string | null = null
         // Absolute cap independent of lock liveness, checked before
         // sleeping: token churn must not keep waiters polling forever.
-        const absoluteDeadline = Date.now() + 300_000
+        const absoluteDeadline = this.#clock.now() + 300_000
         let acquired = false
         // F-6: set once a SET NX finds the lock held. A waiter that has seen a
         // live leader must fail closed rather than run factory after its release.
@@ -692,7 +707,7 @@ class RedisCacheImpl implements RedisCache {
             // instead of running factory unlocked alongside a leader.
             throw error
           }
-          if (Date.now() > deadline || Date.now() > absoluteDeadline) break
+          if (this.#clock.now() > deadline || this.#clock.now() > absoluteDeadline) break
           await new Promise((resolve) => setTimeout(resolve, 5))
           const after = await this.#peek<T>(key, { touch: false })
           if (after.found) return hit(after.value)
@@ -722,9 +737,9 @@ class RedisCacheImpl implements RedisCache {
           // own lock forever must hit the deadline, not extend it.
           if (lockAlive !== seenLockToken) {
             seenLockToken = lockAlive
-            deadline = Date.now() + 30_000
+            deadline = this.#clock.now() + 30_000
           }
-          if (Date.now() > deadline || Date.now() > absoluteDeadline) break
+          if (this.#clock.now() > deadline || this.#clock.now() > absoluteDeadline) break
         }
         if (!acquired) {
           const peeked = await this.#peek<T>(key, { touch: false })
@@ -761,7 +776,8 @@ class RedisCacheImpl implements RedisCache {
                     lockLost = true
                   }
                 } catch {
-                  lockLost = true
+                  // F-23: a transient renewal error does not prove
+                  // loss — the pre-store GET token check decides.
                 }
               })()
             }, lockMs / 3)
@@ -1603,7 +1619,13 @@ class TcpRedisExecutor implements RedisExecutor {
               error.message.includes('Socket is closed') ||
               error.message.includes('write after destroy'))
           const generationGone = this.#socket !== socket || socket.destroyed
-          if (error instanceof Error && socketError && generationGone && !this.#closed) {
+          // F-27: a lost reply may mean the command already executed;
+          // retry only idempotent commands, never INCR/EVAL/LPUSH etc.
+          const idempotent = new Set([
+            'GET', 'SET', 'DEL', 'ZRANGE', 'ZRANGEBYSCORE', 'ZCARD',
+            'SMEMBERS', 'ZADD', 'SADD', 'ZREM', 'SREM', 'PEXPIRE',
+          ]).has((args[0] ?? '').toUpperCase())
+          if (error instanceof Error && socketError && generationGone && idempotent && !this.#closed) {
             // Back off: #ensure() may hand back a fresh socket that
             // dies before #rawOn every time; retrying is attempt-
             // counted above, but must not tight-loop reconnects.

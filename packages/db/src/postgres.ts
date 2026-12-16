@@ -184,10 +184,11 @@ function skipDollarQuotedEnd(sql: string, i: number): number {
   if (!m) return -1
   const tag = m[0] as string
   const end = sql.indexOf(tag, i + tag.length)
-  // Unterminated: consume to EOF for placeholder translation (the
-  // server will reject it); countDollarParams separately fails
-  // closed on unterminated openers so exec() cannot mask a `$n`.
-  return end === -1 ? sql.length : end + tag.length
+  // Unterminated dollar-quotes fail closed everywhere (F-15):
+  // swallowing to EOF would hide ';'/'?' in the body from the
+  // multi-statement and placeholder guards.
+  if (end === -1) throw new Error('Unterminated dollar-quoted string')
+  return end + tag.length
 }
 
 export function toPostgresPlaceholders(sql: string): string {
@@ -221,9 +222,12 @@ export function toPostgresPlaceholders(sql: string): string {
         // JDBC-style escape: `??` is a literal `?` (JSONB operator).
         out += '?'
         i += 2
+      } else if (isJsonbOperatorPosition(out)) {
+        // F-17: a single `?` after an operand is Postgres' JSONB
+        // existence operator (`data ? 'k'`, `data ?| ?`), not a bind.
+        out += '?'
+        i += 1
       } else {
-        // A bare `?` is always a positional bind. The JSONB existence
-        // operator is written `??` (`data ?? 'k'`), which emits `?`.
         out += `$${++index}`
         i += 1
       }
@@ -238,6 +242,21 @@ export function toPostgresPlaceholders(sql: string): string {
     i += 1
   }
   return out
+}
+
+/** F-17: true when emitted SQL ends with an operand (identifier, literal, `)`, `]`), so a bare `?` is the JSONB operator. After operators/clause keywords a value is expected, so `?` is a bind. */
+function isJsonbOperatorPosition(emitted: string): boolean {
+  let pw = emitted.length - 1
+  while (pw >= 0 && /\s/.test(emitted[pw] as string)) pw -= 1
+  if (pw < 0) return false
+  const c = emitted[pw] as string
+  if (c === '"' || c === "'" || c === ')' || c === ']') return true
+  if (/[A-Za-z0-9_]/.test(c)) {
+    let ws = pw
+    while (ws >= 0 && /[A-Za-z0-9_]/.test(emitted[ws] as string)) ws -= 1
+    return !CLAUSE_KEYWORDS.has(emitted.slice(ws + 1, pw + 1).toUpperCase())
+  }
+  return false
 }
 
 /** True when the next token would be a value (after `=`, `(`, `,`, a clause keyword, or at the start), so `@name` is a SQLite named parameter rather than an operator. */
@@ -636,15 +655,14 @@ class PostgresDatabase implements AsyncDatabase {
           continue
         }
         if (this.#runningTop !== undefined) {
-          // Wait for the running top-level tx while holding this
-          // slot (F-18): re-enqueuing at the tail starves/livelocks
-          // under a leaked-context caller hammering transaction().
-          await this.#runningTop.done
-          const afterCtx = this.#als.getStore()
-          if (afterCtx !== undefined && this.#isLive(afterCtx)) {
-            continue
-          }
-          this.#assertUsable()
+          // F-24: never await the running top while holding the
+          // #txTail slot — a spawned branch awaited by that top
+          // would self-deadlock every queued transaction behind
+          // the held slot. Release (via finally) and re-enqueue.
+          const running = this.#runningTop
+          slot.release()
+          await running.done
+          continue
         }
         try {
           await this.#client.query('BEGIN')

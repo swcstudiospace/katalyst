@@ -330,7 +330,7 @@ function xmlContentsKeys(xmlIn: string): Array<string> {
     if (innerEnd === -1) {
       throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
     }
-    keys.push(...xmlValues(xmlIn.slice(innerStart, innerEnd), 'Key'))
+    keys.push(...xmlValuesOutsideCdata(xmlIn.slice(innerStart, innerEnd), 'Key'))
     openRe.lastIndex = innerEnd + closeLen
   }
   return keys
@@ -464,10 +464,15 @@ class S3Storage implements StorageAdapter {
     const canonicalHeaders = signedNames
       .map((name) => `${name}:${(headers[name] ?? '').trim().replace(/\s+/g, ' ')}\n`)
       .join('')
+    // F-21: sign the exact query transmitted in parsedUrl.href,
+    // not the pre-normalization canonicalQuery string.
+    const transmittedQuery = parsedUrl.search.startsWith('?')
+      ? parsedUrl.search.slice(1)
+      : parsedUrl.search
     const canonicalRequest = [
       method,
       canonicalUri,
-      canonicalQuery,
+      transmittedQuery,
       canonicalHeaders,
       signedNames.join(';'),
       payloadHash,
@@ -537,12 +542,11 @@ class S3Storage implements StorageAdapter {
       putContentType === null ||
       putContentType.trim() === '' ||
       putContentType.toLowerCase().includes('xml')
-    const lengthHeader = response.headers.get('content-length')
-    const declaredLength =
-      lengthHeader === null || lengthHeader.trim() === '' ? Number.NaN : Number(lengthHeader)
     const probeLimit = 64 * 1024
-    const declaredTooLarge = Number.isFinite(declaredLength) && declaredLength > probeLimit
-    if (looksXml && !declaredTooLarge) {
+    // F-20: always probe (bounded to the first 64KiB, where an
+    // <Error> document starts) regardless of declared length — a
+    // padded/oversized error body must not skip detection.
+    if (looksXml) {
       let putBody: string | undefined
       try {
         putBody = await response.textUpTo(probeLimit)

@@ -166,6 +166,10 @@ class MemoryCache implements Cache {
     // prior entry was itself expired — and no second purge can
     // touch membership a concurrent re-set may have installed.
     const deadPx = ttlMs === undefined ? undefined : Math.ceil(ttlMs)
+    // F-26: reject TTLs beyond Redis' PX int64 range in both adapters instead of silently accepting/exp overflow.
+    if (deadPx !== undefined && Number.isFinite(deadPx) && deadPx > 9_223_372_036_854_775_807) {
+      throw new RangeError(`ttlMs is too large: ${ttlMs}`)
+    }
     if (
       (deadPx !== undefined && (!Number.isFinite(deadPx) || deadPx <= 0)) ||
       this.#maxEntries <= 0

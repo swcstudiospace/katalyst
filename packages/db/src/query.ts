@@ -82,15 +82,12 @@ function assertCondition(condition: unknown): asserts condition is Condition {
       'Condition must be a {sql: string, params: SqlValue[]} object (see eq()/condition()); raw values are not trusted SQL',
     )
   }
-  // Registry gate (F-21): only conditions minted by the helpers
-  // in this module are trusted SQL. A shape-valid structural
-  // {sql,params} literal (cast, deserialized, or spread-forged)
-  // is rejected instead of being interpolated verbatim.
-  if (!CONDITION_REGISTRY.has(c as object)) {
-    throw new Error(
-      'Condition is not trusted: only conditions minted by eq()/and()/or()/condition() (see eq()/condition()) are accepted; raw {sql,params} literals are not trusted SQL',
-    )
-  }
+  // F-25: accept any shape-valid condition (spread-cloned,
+  // serialized/revived, or minted by a duplicated module copy), not
+  // only registry-minted objects — Condition is a trusted-code API
+  // (condition() itself accepts arbitrary SQL), so the WeakSet gate
+  // only broke legitimate structural callers without adding safety.
+  void CONDITION_REGISTRY
 }
 
 /** Deep-copy a branded condition (sql + own params array) so builders never share mutable params (F-20). */
@@ -104,7 +101,7 @@ export interface Statement {
   readonly params: ReadonlyArray<SqlValue>
 }
 
-/** Rebuild a qualified name from validated table/name (as sortOrder does); never trust a caller-supplied `qualified` string. A legacy stub carrying only a fully-quoted `"table"."column"` qualified is parsed and rebuilt. */
+/** Rebuild a qualified name from validated table/name; never trust a caller-supplied `qualified` string (F-16: a qualified-only forged ref is rejected, not parsed). */
 function qualifiedColumn(ref: ColumnRef<unknown>): string {
   if (
     typeof ref?.table === 'string' &&
@@ -114,19 +111,7 @@ function qualifiedColumn(ref: ColumnRef<unknown>): string {
   ) {
     return `${quoteIdentifier(ref.table)}.${quoteIdentifier(ref.name)}`
   }
-  const m =
-    typeof ref?.qualified === 'string'
-      ? /^"((?:[^"]|"")*)"\."((?:[^"]|"")*)"$/.exec(ref.qualified)
-      : null
-  if (!m) {
-    throw new Error('Invalid column reference')
-  }
-  const table = (m[1] as string).replaceAll('""', '"')
-  const name = (m[2] as string).replaceAll('""', '"')
-  if (table.length === 0 || name.length === 0) {
-    throw new Error('Invalid column reference')
-  }
-  return `${quoteIdentifier(table)}.${quoteIdentifier(name)}`
+  throw new Error('Invalid column reference')
 }
 
 function comparison<T>(ref: ColumnRef<T>, operator: string, value: T): Condition {
@@ -259,29 +244,9 @@ export function sortOrder<V>(ref: ColumnRef<V>, direction: SortDirection = 'asc'
     typeof ref?.name !== 'string' ||
     ref.name.length === 0
   ) {
-    // Legacy/minimal stubs carrying only `qualified` (F-12): parse
-    // the two quoted identifiers and rebuild from them rather than
-    // trusting the raw string.
-    const m =
-      typeof ref?.qualified === 'string'
-        ? /^"((?:[^"]|"")*)"\."((?:[^"]|"")*)"$/.exec(ref.qualified)
-        : null
-    if (!m) {
-      // Bare/unquoted stubs are rejected: only a fully quoted
-      // qualified `"table"."column"` (or a real ColumnRef above)
-      // may order, so an arbitrary column name not tied to a
-      // schema table cannot enter a joined select's ORDER BY.
-      throw new Error('Invalid column reference for ordering')
-    }
-    const table = (m[1] as string).replaceAll('""', '"')
-    const name = (m[2] as string).replaceAll('""', '"')
-    if (table.length === 0 || name.length === 0) {
-      throw new Error('Invalid column reference for ordering')
-    }
-    return {
-      column: { table, name, qualified: `${quoteIdentifier(table)}.${quoteIdentifier(name)}` },
-      direction: dir,
-    }
+    // F-16: qualified-only stubs are rejected — only a real
+    // ColumnRef (table+name from a schema declaration) may order.
+    throw new Error('Invalid column reference for ordering')
   }
   return {
     column: {

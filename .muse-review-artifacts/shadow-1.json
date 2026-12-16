@@ -1,10 +1,10 @@
 {
-  "briefHash": "eb71465b2678e75f1cf89df666228ee6718e3fd5863ae8635929b7e5eea0c5b0",
+  "briefHash": "e47ae2a1e6ac4123edf2bcf0c3adc73bea3774d1776d182a508a68e59c7548e8",
   "verdict": {
-    "briefHash": "eb71465b2678e75f1cf89df666228ee6718e3fd5863ae8635929b7e5eea0c5b0",
+    "briefHash": "e47ae2a1e6ac4123edf2bcf0c3adc73bea3774d1776d182a508a68e59c7548e8",
     "repo": "swcstudiospace/katalyst",
     "pr": 35,
-    "headSha": "09945b069fbc4eae55e95d045f11d6d454e67b48",
+    "headSha": "dd288b41659c633dd56dc66cf12b9e09a1a8687e",
     "round": 1,
     "score": {
       "score": 4,
@@ -25,7 +25,7 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "09945b069fbc4eae55e95d045f11d6d454e67b48",
+        "headSha": "dd288b41659c633dd56dc66cf12b9e09a1a8687e",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
@@ -183,8 +183,8 @@
         }
       ]
     },
-    "synthesisAt": 1797443149025,
-    "signature": "72f821d36b5fdc53dd81c60809fc0dfe063af6e96c396231ca0eb2852ae99c9f"
+    "synthesisAt": 1797443514175,
+    "signature": "ada319e4fcb27ea7655f4d69c58b79483b79f3a919a4f31ec782ac6bf4bd75ba"
   },
   "panelScore": {
     "score": 4,
@@ -201,13 +201,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 3.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
-    "openMinors": 1,
-    "openNits": 0,
-    "minorDeduction": 0.5,
+    "openMajors": 9,
+    "openMinors": 4,
+    "openNits": 2,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -239,7 +239,20 @@
     ],
     "panelOnly": [],
     "incumbentOnly": [
-      "packages/cache/src/index.ts|correctness|MemoryCache.set() normal path counts expiration for an already-expired prior entry (F-15) but the shadow diff notes this"
+      "packages/cache/src/index.ts|correctness|MemoryCache getOrSet waiter path: after leader rejection it deletes #inflight only if promise matches, then throws — but",
+      "packages/cache/src/redis.ts|correctness|In #setImpl after SET, if the envelope write succeeds but a later step (#touch/#dropStaleTagMembership/#sweepExpired/evi",
+      "packages/cache/src/redis.ts|correctness|MemoryCache.set dead-store path counts eviction when discarding a live prior entry via ttl<=0 or maxEntries<=0, and norm",
+      "packages/cache/src/redis.ts|correctness|Redis getOrSet cross-instance leader: lock renewal timer is setInterval(lockMs/3) but factory/store path checks lockLost",
+      "packages/cache/src/redis.ts|optimisation|parseResp bulk terminator: payloadEnd = afterLine+length; if buffer.length <= payloadEnd return null (incomplete) — but ",
+      "packages/cache/src/redis.ts|runtime|TcpRedisExecutor.execute retry loop: on socketError+generationGone it retries any command including non-idempotent INCR/",
+      "packages/db/src/postgres.ts|correctness|exec() translates '?' placeholders and checks countDollarParams(translated)>0, but '??' JSONB escape is rewritten to a s",
+      "packages/db/src/postgres.ts|runtime|Postgres transaction nested path: after slot.prior resolves, if !#isLive(ctx) it 'continue's the outer for(;;) loop WITH",
+      "packages/db/src/postgres.ts|security|countDollarParams fails closed on unterminated dollar-quote openers but skipDollarQuotedEnd returns sql.length for unter",
+      "packages/db/src/query.ts|correctness|condition() minting is exported and accepts any non-empty SQL string with SqlValue params, and assertCondition accepts a",
+      "packages/db/src/query.ts|security|qualifiedColumn falls back to caller-supplied qualified parsing when table/name absent, without verifying the column bel",
+      "packages/storage/src/s3.ts|correctness|S3 #request signs headers including 'host' from endpointUrl.host but transmits URL via parsedUrl.href where endpoint str",
+      "packages/storage/src/s3.ts|correctness|S3 put() probes the 200 body via textUpTo only when looksXml and not declaredTooLarge, but bindPlatformResponse.textUpTo",
+      "packages/storage/src/s3.ts|correctness|assertValidPrefix rejects backslash/NUL/leading slash and dot segments, but list() then filters results with key.startsW"
     ]
   },
   "perLens": [
@@ -269,7 +282,7 @@
       "raised": 1,
       "matched": 1,
       "precision": 1,
-      "recall": 0.5
+      "recall": 0.06666666666666667
     },
     {
       "lens": "adversary",
@@ -280,7 +293,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-35-09945b069fbc",
+    "runId": "ci-swcstudiospace/katalyst-35-dd288b41659c",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
