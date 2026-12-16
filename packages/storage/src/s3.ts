@@ -175,7 +175,25 @@ async function readBodyPrefix(response: S3Response, maxBytes: number): Promise<s
     }
     return new TextDecoder().decode(all.slice(0, maxBytes))
   }
-  return (await response.text()).slice(0, maxBytes)
+  // Non-streaming fallback (F-16): an honestly declared oversize
+  // body fails closed before text() materialises it; otherwise the
+  // byte-length check below bounds what is returned (a lying
+  // content-length is still caught after the read, never before a
+  // caller scans unbounded text).
+  const declaredPrefix = declaredContentLength(response)
+  if (declaredPrefix !== null && declaredPrefix > maxBytes) {
+    throw new StorageError('s3_error', 'S3 response exceeds maximum size')
+  }
+  const prefixBytes = new TextEncoder().encode(await response.text())
+  return new TextDecoder().decode(prefixBytes.slice(0, maxBytes))
+}
+
+/** Parsed content-length, or null when absent/invalid (invalid is handled by callers that must fail closed on it). */
+function declaredContentLength(response: S3Response): number | null {
+  const header = response.headers.get('content-length')
+  if (header === null || header.trim() === '') return null
+  const n = Number(header)
+  return Number.isFinite(n) && n >= 0 ? n : null
 }
 
 /** Read a whole body bounded by `maxBytes` (F-17): throws past the bound without materialising it when streaming; text() fallback is length-checked by the caller. */
@@ -208,7 +226,18 @@ async function readBodyBounded(response: S3Response, maxBytes: number): Promise<
     }
     return new TextDecoder().decode(all)
   }
-  return response.text()
+  // Non-streaming fallback (F-16): reject an honestly declared
+  // oversize body before text() materialises it, and byte-check the
+  // result inside this function (not only in the list() caller).
+  const declaredBounded = declaredContentLength(response)
+  if (declaredBounded !== null && declaredBounded > maxBytes) {
+    throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
+  }
+  const boundedBytes = new TextEncoder().encode(await response.text())
+  if (boundedBytes.byteLength > maxBytes) {
+    throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
+  }
+  return new TextDecoder().decode(boundedBytes)
 }
 
 /** Element content at `start` up to the matching close tag, resolving mixed text/CDATA (F-19): text runs are XML-unescaped, CDATA runs are literal, in order — `a<![CDATA[<b>]]>c` and `<![CDATA[x]]>tail` keep every segment. */
@@ -567,6 +596,9 @@ class S3Storage implements StorageAdapter {
       putContentType === null ||
       putContentType.trim() === '' ||
       putContentType.toLowerCase().includes('xml')
+    // F-22: some stores return a text/html error page (or an XML
+    // error document mislabelled text/html) with 200 on PUT.
+    const looksHtml = putContentType?.toLowerCase().includes('html') ?? false
     const lengthHeader = response.headers.get('content-length')
     const declaredLength =
       lengthHeader === null || lengthHeader.trim() === '' ? Number.NaN : Number(lengthHeader)
@@ -580,14 +612,24 @@ class S3Storage implements StorageAdapter {
     // 200 <Error> document may declare a chunked/oversize length.
     // readBodyPrefix bounds the read to 64KiB (streaming when
     // available), so a large legitimate body is never fully read.
-    if (looksXml) {
+    if (looksXml || looksHtml) {
       let putBody: string | undefined
       try {
         putBody = await readBodyPrefix(response, 64 * 1024)
       } catch {
         putBody = undefined
       }
-      if (putBody !== undefined && isS3ErrorDocument(putBody, putContentType)) {
+      // For text/html, ignore the (mis)label for the anchored XML
+      // check (F-22) and also treat an anchored HTML document as an
+      // error page: a real PUT 200 body is empty, never an HTML page.
+      const htmlError =
+        looksHtml &&
+        putBody !== undefined &&
+        /^(<!doctype\s+html|<html[\s>])/i.test(putBody.replace(/^﻿/, '').trimStart())
+      if (
+        putBody !== undefined &&
+        (htmlError || isS3ErrorDocument(putBody, looksHtml ? null : putContentType))
+      ) {
         throw new StorageError('s3_error', `S3 PUT ${key} failed`)
       }
     }

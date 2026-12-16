@@ -1,16 +1,16 @@
 {
-  "briefHash": "418492eb009631adf1c7c78a1390033eb823a2be8e028478660de95df0d16be1",
+  "briefHash": "0c84419cd7c2983227abfd933725167aadce1eff1d16df9c3360f606b6d5b8fe",
   "verdict": {
-    "briefHash": "418492eb009631adf1c7c78a1390033eb823a2be8e028478660de95df0d16be1",
+    "briefHash": "0c84419cd7c2983227abfd933725167aadce1eff1d16df9c3360f606b6d5b8fe",
     "repo": "swcstudiospace/katalyst",
     "pr": 35,
-    "headSha": "95ffe3f979e7c08025004e72c19be86b31245628",
+    "headSha": "3469a79e31766fa2437b615add372733307db4b1",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 1,
+      "openMajors": 6,
       "openMinors": 0,
       "openNits": 0,
       "minorDeduction": 0,
@@ -25,13 +25,98 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "95ffe3f979e7c08025004e72c19be86b31245628",
+        "headSha": "3469a79e31766fa2437b615add372733307db4b1",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/db/src/postgres.ts: toPostgresPlaceholders/isOperandPosition lacks ILIKE (also TO/ESCAPE/BY) in CLAUSE_KEYWORDS, so valid raw SQL such as `WHERE name ILIKE ?` and `... LIKE ? ESCAPE ?` emits ",
+        "body": "packages/db/src/postgres.ts: toPostgresPlaceholders/isOperandPosition lacks ILIKE (also TO/ESCAPE/BY) in CLAUSE_KEYWORDS, so valid raw SQL such as `WHERE name ILIKE ?` and `... LIKE ? ESCAPE ?` emits a literal JSONB ? instead of $1, producing wrong/invalid SQL instead of binding the parameter.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "3469a79e31766fa2437b615add372733307db4b1",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/cache/src/redis.ts: #setImpl dead-TTL and maxEntries<=0 branches ignore the boolean result of #remove(key, old) and count expirations/evictions from the stale snapshot; when #remove returns f",
+        "body": "packages/cache/src/redis.ts: #setImpl dead-TTL and maxEntries<=0 branches ignore the boolean result of #remove(key, old) and count expirations/evictions from the stale snapshot; when #remove returns false (CAS mismatch, vanished entry, or EVAL failure) the counted removal did not happen or was already counted, corrupting stats() despite #remove's documented count-only-on-true contract.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "3469a79e31766fa2437b615add372733307db4b1",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/cache/src/redis.ts: #setImpl eviction loop while ZCARD > maxEntries only breaks when no oldest key exists; on #remove's EVAL-error path (returns false without purging LRU membership) it retri",
+        "body": "packages/cache/src/redis.ts: #setImpl eviction loop while ZCARD > maxEntries only breaks when no oldest key exists; on #remove's EVAL-error path (returns false without purging LRU membership) it retries the same oldest key forever, so set() never settles and blocks the queued #setTail write path.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "3469a79e31766fa2437b615add372733307db4b1",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/cache/src/redis.ts: expectedReplyBytesAt for * replies returns null when an incomplete element is not the last element, so #onData Buffer.concat/reparses the buffered prefix on every chunk fo",
+        "body": "packages/cache/src/redis.ts: expectedReplyBytesAt for * replies returns null when an incomplete element is not the last element, so #onData Buffer.concat/reparses the buffered prefix on every chunk for multi-element/nested array replies split across chunks (quadratic CPU/copying under a slow or compromised server, despite the F-4/F-7 bounded-streaming caps).",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "3469a79e31766fa2437b615add372733307db4b1",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/storage/src/s3.ts: readBodyBounded/readBodyPrefix fall back to response.text() (the only path for S3Response implementations without body.getReader) and list() checks size only after the full",
+        "body": "packages/storage/src/s3.ts: readBodyBounded/readBodyPrefix fall back to response.text() (the only path for S3Response implementations without body.getReader) and list() checks size only after the full string is materialised (with .length in chars, not bytes), so a chunked/undeclared oversize 200 body can exhaust memory before MAX_LIST_RESPONSE_BYTES is enforced.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "3469a79e31766fa2437b615add372733307db4b1",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "packages/db/src/postgres.ts",
-          "lineStart": 605,
+          "lineStart": 641,
           "side": "RIGHT"
         },
         "title": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become",
@@ -53,8 +138,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/katalyst/katalyst (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nrun ended with Failed: model did not reach a terminal state within 1 step(s))"
+        "status": "ran",
+        "detail": "score 3 confidence 0.72"
       },
       {
         "stage": "claude",
@@ -183,14 +268,14 @@
         }
       ]
     },
-    "synthesisAt": 1797427482258,
-    "signature": "6234efe8b2116cd396edccecde94f86a58f170ae2011279ee0762c598c370c64"
+    "synthesisAt": 1797428005917,
+    "signature": "f7f629365c189d03d50de04489c08affc08eb1c538460023cd3af2df154de367"
   },
   "panelScore": {
-    "score": 4,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
+    "openMajors": 6,
     "openMinors": 0,
     "openNits": 0,
     "minorDeduction": 0,
@@ -201,12 +286,12 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 5,
-    "openNits": 1,
+    "openMajors": 2,
+    "openMinors": 4,
+    "openNits": 4,
     "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
@@ -237,17 +322,23 @@
     "agreed": [
       "packages/db/src/postgres.ts|security|A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpol"
     ],
-    "panelOnly": [],
+    "panelOnly": [
+      "|correctness|packages/cache/src/redis.ts: #setImpl dead-TTL and maxEntries<=0 branches ignore the boolean result of #remove(key, old)",
+      "|correctness|packages/cache/src/redis.ts: #setImpl eviction loop while ZCARD > maxEntries only breaks when no oldest key exists; on #",
+      "|correctness|packages/cache/src/redis.ts: expectedReplyBytesAt for * replies returns null when an incomplete element is not the last ",
+      "|correctness|packages/db/src/postgres.ts: toPostgresPlaceholders/isOperandPosition lacks ILIKE (also TO/ESCAPE/BY) in CLAUSE_KEYWORDS",
+      "|correctness|packages/storage/src/s3.ts: readBodyBounded/readBodyPrefix fall back to response.text() (the only path for S3Response im"
+    ],
     "incumbentOnly": [
-      "packages/cache/src/index.ts|correctness|MemoryCache getOrSet waiter path deletes inflight and rethrows on leader rejection, but the leader's finally only delete",
-      "packages/cache/src/redis.ts|correctness|Redis delete() counts an expiration whenever #remove returns true for an expired envelope, but #remove's CAS fallback (G",
-      "packages/cache/src/redis.ts|correctness|Redis getOrSet cross-instance waiter throws 'leader failed' / breaks to timeout when it observes its seen lock vanish wi",
-      "packages/cache/src/redis.ts|runtime|TcpRedisExecutor #onData for array replies ('*') returns null from expectedReplyBytes when any element is not a simple b",
-      "packages/db/src/postgres.ts|correctness|Postgres exec() counts $n in the original SQL but toPostgresPlaceholders has already translated bare ? to $n, so a legit",
-      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders treats '<@ ?' reverse-containment as operand position via isOperandPosition returning true for '<",
-      "packages/db/test/postgres.test.ts|test-quality|Several new postgres.test.ts cases claim placeholder/dollar-quote/JSONB coverage but assert only call counts or that the",
-      "packages/storage/src/s3.ts|correctness|S3 put() error-document probe is skipped when declared content-length is finite and >64KiB, so a server returning 200 wi",
-      "packages/storage/src/s3.ts|security|S3 list() calls response.text() unconditionally before enforcing MAX_LIST_RESPONSE_BYTES on the decoded string; a compro"
+      "packages/cache/src/index.ts|correctness|MemoryCache getOrSet waiter catch rethrows leader rejection without deleting inflight (correct, leader finally deletes g",
+      "packages/cache/src/redis.ts|correctness|Redis get() counts a stored undefined as a hit and touches LRU, but returns undefined indistinguishable from miss; contr",
+      "packages/cache/src/redis.ts|runtime|Redis #remove CAS fallback: on EVAL error returns false fail-closed, but callers like delete() expired branch do `if (aw",
+      "packages/cache/src/redis.ts|runtime|TcpRedisExecutor expectedReplyBytesAt for '$' returns afterLine+length+1 (minimum terminator 1). For CRLF servers, when ",
+      "packages/db/src/postgres.ts|correctness|Postgres exec() hasMultipleStatements checked on translated SQL, not original. Translation replaces ? with $n (no semico",
+      "packages/db/src/postgres.ts|correctness|Postgres toPostgresPlaceholders: isOperandPosition checks emitted output, which for '<@ ?' — emitted ends with '<'?? Wai",
+      "packages/db/src/postgres.ts|security|savepointName interpolates validated integer `katalyst_tx_${id}` into SAVEPOINT/RELEASE/ROLLBACK TO SQL via template lit",
+      "packages/storage/src/s3.ts|correctness|S3 put() probes only when looksXml; if server returns 200 Error document with content-type text/html or missing? missing",
+      "packages/storage/src/s3.ts|security|S3 readBodyPrefix/readBodyBounded fallback when body.getReader unavailable calls response.text() unbounded (readBodyBoun"
     ]
   },
   "perLens": [
@@ -260,9 +351,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 5,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -288,7 +379,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-35-95ffe3f979e7",
+    "runId": "ci-swcstudiospace/katalyst-35-3469a79e3176",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

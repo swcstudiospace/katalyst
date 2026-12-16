@@ -556,7 +556,9 @@ class PostgresDatabase implements AsyncDatabase {
       throw new Error('exec() takes no parameters; use run()/get()/all() for ? placeholders')
     }
     const translated = toPostgresPlaceholders(sql)
-    if (hasMultipleStatements(translated)) {
+    // Check the original (F-23): translation adds/removes no semicolons
+    // (?->$n, ??->?), so both scans agree; original avoids double-counting.
+    if (hasMultipleStatements(sql)) {
       throw new Error(
         'exec() takes a single statement; use run()/get()/all() or separate exec() calls for multiple statements',
       )

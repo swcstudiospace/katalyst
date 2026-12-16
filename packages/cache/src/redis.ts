@@ -703,7 +703,9 @@ class RedisCacheImpl implements RedisCache {
               // re-read the raw envelope before declaring failure.
               const stored = await this.#readRawTolerant(key)
               if (stored !== undefined && (stored.e === null || stored.e > this.#clock.now())) {
-                if (stored.u === 1) return hit(undefined as T)
+                // Leader stored undefined: return it stat-neutrally like
+                // the same-instance waiter (no hit/touch for undefined, F-15/F-17).
+                if (stored.u === 1) return undefined as T
                 try {
                   return hit(JSON.parse(stored.v as string) as T)
                 } catch {

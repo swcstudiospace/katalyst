@@ -247,15 +247,11 @@ class MemoryCache implements Cache {
             this.#entries.set(key, liveNow)
             return liveNow.value as T
           }
-          // Concurrent delete: return the leader's produced value
-          // rather than recomputing (factory must run once).
-          if (liveNow === undefined) return waited
-          // Concurrent set(key, undefined) replaced the leader's
-          // store: the factory already ran once for this cohort
-          // (F-2), so restore and return its value instead of
-          // recomputing. A leader-produced undefined is the result.
-          if (waited === undefined) return liveNow.value as T
-          await this.set(key, waited, existing.options)
+          // Concurrent delete or set(key, undefined) after the
+          // leader's store: return the leader's produced value
+          // without re-storing (factory must run once, F-2/F-19) —
+          // the post-store invalidation is intentional and respected,
+          // exactly as the delete case and the Redis waiter path do.
           return waited
         } catch (error) {
           // Share the leader's rejection (F-15): concurrent callers
@@ -288,14 +284,9 @@ class MemoryCache implements Cache {
           this.#entries.set(key, liveNow)
           return liveNow.value as T
         }
-        // Concurrent delete during the store: return the produced
-        // value instead of running factory a second time.
-        if (liveNow === undefined) return produced
-        if (produced === undefined) return liveNow.value as T
-        // A concurrent set(key, undefined) replaced our store:
-        // restore the produced value (factory ran once, F-2)
-        // instead of recomputing.
-        await this.set(key, produced, options)
+        // Concurrent delete/set(undefined) after our store: return
+        // the produced value without re-storing (factory ran once,
+        // F-2/F-19); the post-store invalidation is respected.
         return produced
       } finally {
         if (this.#inflight.get(key)?.promise === pending) {
