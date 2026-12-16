@@ -535,4 +535,12 @@ describe('S3 PUT error-document probe with unknown length (F-14)', () => {
       createS3Storage({ ...base, fetch: partial }).put('x.txt', 'hi'),
     ).rejects.toMatchObject({ code: 's3_error' })
   })
+  it('does not treat a fully-read invalid-UTF8 body as truncated by re-encoded length (F-16)', async () => {
+    const binaryBody: S3Fetch = () =>
+      Promise.resolve(
+        response(200, Buffer.concat([Buffer.from('<'), Buffer.alloc(30_000, 0xff)])),
+      )
+    const s3 = createS3Storage({ ...base, fetch: binaryBody })
+    await expect(s3.put('x.txt', 'hi')).resolves.toMatchObject({ key: 'x.txt' })
+  })
 })

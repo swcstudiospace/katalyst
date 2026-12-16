@@ -36,6 +36,15 @@ export interface S3Response {
    * document at the start of a padded 200 body) still see it.
    */
   textUpTo(maxBytes: number): Promise<string | undefined>
+  /**
+   * Detailed bounded read: `bytesRead`/`truncated` from the actual
+   * bytes consumed, never a re-encoded string length (lossy UTF-8
+   * decoding can inflate/deflate it). Optional for injected doubles,
+   * which fall back to a wider second `textUpTo` probe in `put()`.
+   */
+  textUpToDetailed?(
+    maxBytes: number,
+  ): Promise<{ text: string; bytesRead: number; truncated: boolean } | undefined>
 }
 
 export type S3Fetch = (
@@ -51,34 +60,38 @@ export type S3Fetch = (
  * error document starting within the bound is still detected.
  */
 function bindPlatformResponse(response: Response): S3Response {
+  const readDetailed = async (
+    maxBytes: number,
+  ): Promise<{ text: string; bytesRead: number; truncated: boolean } | undefined> => {
+    if (response.body === null) return { text: '', bytesRead: 0, truncated: false }
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let total = 0
+    let text = ''
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (total + value.byteLength > maxBytes) {
+        const remaining = maxBytes - total
+        if (remaining > 0) {
+          text += decoder.decode(value.subarray(0, remaining), { stream: true })
+        }
+        await reader.cancel()
+        return { text, bytesRead: maxBytes, truncated: true }
+      }
+      total += value.byteLength
+      text += decoder.decode(value, { stream: true })
+    }
+    return { text: text + decoder.decode(), bytesRead: total, truncated: false }
+  }
   return {
     ok: response.ok,
     status: response.status,
     headers: response.headers,
     arrayBuffer: () => response.arrayBuffer(),
     text: () => response.text(),
-    textUpTo: async (maxBytes) => {
-      if (response.body === null) return ''
-      const reader = response.body.getReader()
-      const decoder = new TextDecoder()
-      let total = 0
-      let text = ''
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (total + value.byteLength > maxBytes) {
-          const remaining = maxBytes - total
-          if (remaining > 0) {
-            text += decoder.decode(value.subarray(0, remaining), { stream: true })
-          }
-          await reader.cancel()
-          return text
-        }
-        total += value.byteLength
-        text += decoder.decode(value, { stream: true })
-      }
-      return text + decoder.decode()
-    },
+    textUpTo: async (maxBytes) => (await readDetailed(maxBytes))?.text,
+    textUpToDetailed: readDetailed,
   }
 }
 
@@ -510,8 +523,34 @@ class S3Storage implements StorageAdapter {
     // <Error> document starts); a failed read does not fail a committed PUT.
     const probeLimit = 64 * 1024
     let putBody: string | undefined
+    let probeTruncated = false
+    let probeTruncationKnown = false
     try {
-      putBody = await response.textUpTo(probeLimit)
+      if (response.textUpToDetailed) {
+        const detailed = await response.textUpToDetailed(probeLimit)
+        if (detailed !== undefined) {
+          putBody = detailed.text
+          probeTruncated = detailed.truncated
+          probeTruncationKnown = true
+        }
+      } else {
+        putBody = await response.textUpTo(probeLimit)
+        if (putBody !== undefined) {
+          // Bytes-read comparison for injected doubles (F-16): a wider
+          // probe (+4, the max UTF-8 sequence width) returning more text
+          // proves truncation at probeLimit; identical text proves the
+          // whole body fit, regardless of its lossy re-encoded length.
+          try {
+            const wider = await response.textUpTo(probeLimit + 4)
+            if (wider !== undefined) {
+              probeTruncated = wider !== putBody
+              probeTruncationKnown = true
+            }
+          } catch {
+            // Fall through to the re-encoded-length heuristic below.
+          }
+        }
+      }
     } catch {
       putBody = undefined
     }
@@ -522,7 +561,13 @@ class S3Storage implements StorageAdapter {
     // start of an error document (whitespace/BOM padding, an xml decl,
     // or an `<Error>` open whose `<Code>` lies past the bound) is
     // inconclusive — fail closed instead of passing it as success.
-    if (putBody !== undefined && Buffer.byteLength(putBody, 'utf8') >= probeLimit) {
+    // Truncation is bytes-read based (F-16), not re-encoded length.
+    if (
+      putBody !== undefined &&
+      (probeTruncationKnown
+        ? probeTruncated
+        : Buffer.byteLength(putBody, 'utf8') >= probeLimit)
+    ) {
       const trimmed = putBody.replace(/^﻿/, '').trimStart()
       const inconclusive =
         trimmed === '' ||

@@ -223,6 +223,36 @@ describe('redis getOrSet cross-instance (F-6)', () => {
     // Cached undefined recomputes (legacy semantics, F-14).
     expect(uCalls).toBe(2)
   })
+
+  it('waiter serves tokenless stored undefined when leader lock vanishes (F-15)', async () => {
+    const executor = createFakeRedis()
+    const a = createRedisCache({ executor })
+    const b = createRedisCache({ executor })
+    let releaseFactory!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseFactory = resolve
+    })
+    const leader = a.getOrSet('tu', async () => {
+      await gate
+      return 'leader-value'
+    })
+    leader.catch(() => undefined)
+    let waiterFactoryCalls = 0
+    const waiter = b.getOrSet('tu', () => {
+      waiterFactoryCalls += 1
+      return undefined as unknown as string
+    })
+    // Let b observe a's lock, then a plain (tokenless) set stores
+    // undefined and the lock vanishes under the waiter.
+    await new Promise((r) => setTimeout(r, 30))
+    await a.set('tu', undefined)
+    const lockKey = `katalyst:cache:lock:${Buffer.from('tu', 'utf8').toString('base64url')}`
+    await executor.execute(['DEL', lockKey])
+    await expect(waiter).resolves.toBeUndefined()
+    expect(waiterFactoryCalls).toBe(0)
+    releaseFactory()
+    await expect(leader).rejects.toThrow()
+  })
 })
 
 describe('redis review regressions (Round 2)', () => {

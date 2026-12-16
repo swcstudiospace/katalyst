@@ -965,6 +965,9 @@ export class SelectBuilder<T extends TableDef> {
       cursorSecret?: string
     },
   ): Page<RowOf<T>> {
+    if (options.cursorSecret === '') {
+      throw new Error('Invalid pagination cursor: cursorSecret must not be empty')
+    }
     const limit = assertCount(options.limit, 'limit')
     if (limit === 0) {
       throw new Error('paginate() limit must be a positive integer, got 0')

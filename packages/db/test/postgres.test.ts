@@ -333,6 +333,15 @@ describe('review regressions (Round 1)', () => {
     ])
   })
 
+  it('rejects empty cursorSecret at paginate entry before fetching (F-17)', async () => {
+    const { client, calls } = scriptedClient([])
+    const typed = createAsyncDb(createPostgresDatabase(client))
+    await expect(
+      typed.select(users).paginate(users.c.id, { limit: 1, cursorSecret: '' }),
+    ).rejects.toThrow('cursorSecret must not be empty')
+    expect(calls).toEqual([])
+  })
+
   it('validates async paginate limits before fetching', async () => {
     const { client } = scriptedClient([])
     const typed = createAsyncDb(createPostgresDatabase(client))

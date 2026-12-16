@@ -1,10 +1,10 @@
 {
-  "briefHash": "88cbf6b0d644875e358317ac2f27aab7dad158ecbb33a364d335ed83c0c9348a",
+  "briefHash": "edf67af482d17a0b0fe2387c3d975486dda9a1d033852c7e26c8dd294898b9f9",
   "verdict": {
-    "briefHash": "88cbf6b0d644875e358317ac2f27aab7dad158ecbb33a364d335ed83c0c9348a",
+    "briefHash": "edf67af482d17a0b0fe2387c3d975486dda9a1d033852c7e26c8dd294898b9f9",
     "repo": "swcstudiospace/katalyst",
     "pr": 35,
-    "headSha": "3230cbc3fa72704107202d67078d562ec64a0ccf",
+    "headSha": "6caec43a0b1a8fd45b9ed6b5bd19071d7470c112",
     "round": 1,
     "score": {
       "score": 4,
@@ -25,13 +25,13 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "3230cbc3fa72704107202d67078d562ec64a0ccf",
+        "headSha": "6caec43a0b1a8fd45b9ed6b5bd19071d7470c112",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "packages/db/src/postgres.ts",
-          "lineStart": 645,
+          "lineStart": 649,
           "side": "RIGHT"
         },
         "title": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become",
@@ -183,8 +183,8 @@
         }
       ]
     },
-    "synthesisAt": 1797451455092,
-    "signature": "b236710fe65e20bd977b5f0670dcfacf8e19484c679825f4c9f3455a24f49463"
+    "synthesisAt": 1797453693370,
+    "signature": "0e932222008dff88dff73b52bb5dc9b099ce27da6a1a27c3ca43ffd9172645b8"
   },
   "panelScore": {
     "score": 4,
@@ -201,10 +201,10 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
+    "openMajors": 2,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -239,11 +239,9 @@
     ],
     "panelOnly": [],
     "incumbentOnly": [
-      "packages/cache/src/redis.ts|correctness|Cross-instance Redis waiters throw 'leader failed' when the leader's factory legitimately returns undefined: the lock-va",
-      "packages/db/src/query.ts|correctness|paginate() with limit 0 fetches limit+1 rows, slices to [], but nextCursor is null because lastRow is undefined, so call",
-      "packages/db/src/query.ts|security|An empty-string cursorSecret silently disables signing: encodeCursor uses `secret ? signed : unsigned` and decodeCursor ",
-      "packages/storage/src/s3.ts|correctness|Same byte-vs-character flaw in list(): xml.length >= 16MiB compares decoded characters to a byte cap, so a >16MiB respon",
-      "packages/storage/src/s3.ts|correctness|Truncation detection for the bounded PUT probe uses decoded string length (putBody.length >= 65536) against a byte bound"
+      "packages/cache/src/redis.ts|correctness|Redis getOrSet waiters throw 'leader failed' when the leader legitimately returns undefined: the lock-vanished branch on",
+      "packages/db/src/query.ts|correctness|encodeCursor/decodeCursor empty-string secret handling: encodeCursor throws on secret==='' but decodeCursor checks secre",
+      "packages/storage/src/s3.ts|correctness|S3 put() truncation check uses Buffer.byteLength(putBody,'utf8')>=65536 against probeLimit, but textUpTo returns a strin"
     ]
   },
   "perLens": [
@@ -273,7 +271,7 @@
       "raised": 1,
       "matched": 1,
       "precision": 1,
-      "recall": 0.16666666666666666
+      "recall": 0.25
     },
     {
       "lens": "adversary",
@@ -284,7 +282,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-35-3230cbc3fa72",
+    "runId": "ci-swcstudiospace/katalyst-35-6caec43a0b1a",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
