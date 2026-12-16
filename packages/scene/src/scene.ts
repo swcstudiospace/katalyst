@@ -71,11 +71,13 @@ export const FIELD_SCALE = 0.9
 
 /**
  * v0.5.1 replaced the old crown/ring counts with the lattice
- * counts. The old names stay at runtime as deprecated aliases
- * (below) so untyped JavaScript consumers keep getting a number
- * instead of `undefined`; they are slated for removal in the
- * next major. Migrate: thread-core nodes → `coreNodes`, shell
- * vertices → `shellVertices`.
+ * counts. The old names stay at runtime at their legacy values
+ * (`spikes: 19` crown fins+assembly, `rotorSegments: 3` rotors)
+ * as deprecated compatibility shims (below) so consumers reading
+ * them keep getting the numbers they always got — they are NOT
+ * aliases of the lattice counts and must not be used for them.
+ * Slated for removal in the next major. Migrate: thread-core
+ * nodes → `coreNodes`, shell vertices → `shellVertices`.
  */
 export interface SceneCounts {
   /** Physics cubes in the field (instanced). */
@@ -88,9 +90,15 @@ export interface SceneCounts {
   shellVertices: number
   /** Thread-core nodes lit by pool load (outer-shell vertices). */
   coreNodes: number
-  /** @deprecated Alias of `coreNodes`; removed in the next major. */
+  /**
+   * @deprecated Legacy crown count (19), preserved verbatim for
+   * compatibility; NOT `coreNodes`. Removed in the next major.
+   */
   spikes: number
-  /** @deprecated Alias of `shellVertices`; removed in the next major. */
+  /**
+   * @deprecated Legacy rotor count (3), preserved verbatim for
+   * compatibility; NOT `shellVertices`. Removed in the next major.
+   */
   rotorSegments: number
 }
 
@@ -129,6 +137,11 @@ export interface ShowcaseScene {
    * through the pointer, intersected with the plane through the
    * field centre facing the camera. Click impulses originate here.
    * Null when the ray does not hit the plane (no pick available).
+   * @breaking (v0.5.1 / package 0.2.0): previously returned
+   * `[0, 0, 0]` on a plane miss; that ambiguous centre value is
+   * gone. Migrate callers: `const p = pickFieldPoint(nx, ny); if
+   * (p !== null) field.impulse(p, 1)` — never pass the raw result
+   * to `impulse()` unchecked.
    */
   pickFieldPoint: (nx: number, ny: number) => [number, number, number] | null
   /**
@@ -558,6 +571,11 @@ export async function createShowcaseScene(
   // pending flag with the listeners and never forwards it.
   let creationSettled = false
   let pendingContextLost = false
+  // A restore that landed mid-compileAsync: GPU resources created
+  // before the loss are invalid on the restored context, so after
+  // settling we must force a recompile/repaint (below) instead of
+  // trusting the pre-loss prewarm.
+  let restoredDuringCreation = false
   const onContextLost = (event: Event): void => {
     event.preventDefault()
     if (!creationSettled) {
@@ -569,6 +587,7 @@ export async function createShowcaseScene(
   const onContextRestored = (): void => {
     if (!creationSettled) {
       pendingContextLost = false
+      restoredDuringCreation = true
       return
     }
     options.onContextRestored?.()
@@ -715,6 +734,32 @@ export async function createShowcaseScene(
   // rig exists. A loss that already restored needs no notice —
   // the mount never heard about it.
   creationSettled = true
+  if (restoredDuringCreation && !gl.isContextLost()) {
+    // Context came back mid-compile: pre-loss programs/textures
+    // are invalid on it. Force a fresh compile + prewarm render on
+    // the restored context, then forward the restore so the mount
+    // repaints cubes/labels instead of trusting this first frame.
+    restoredDuringCreation = false
+    try {
+      try {
+        await renderer.compileAsync(scene, camera)
+      } catch {
+        renderer.compile(scene, camera)
+      }
+      renderer.render(scene, camera)
+    } catch {
+      // Best effort: the forwarded restore below makes the mount
+      // repaint; a still-broken context surfaces on next render.
+    }
+    if (!gl.isContextLost()) {
+      options.onContextRestored?.()
+    } else {
+      pendingContextLost = true
+    }
+  } else if (restoredDuringCreation) {
+    restoredDuringCreation = false
+    pendingContextLost = true
+  }
   if (pendingContextLost) {
     pendingContextLost = false
     if (gl.isContextLost()) {
@@ -811,7 +856,8 @@ export async function createShowcaseScene(
     canvas.addEventListener('pointerdown', onCanvasPointer)
   }
   const nodeDummy = new THREE.Object3D()
-  const nodeLoad = new Float32Array(CORE_NODE_POSITIONS.length)
+  // NaN seed: the first apply always counts as changed (see below).
+  const nodeLoad = new Float32Array(CORE_NODE_POSITIONS.length).fill(Number.NaN)
   const scratchLoad: number[] = new Array(CORE_NODE_POSITIONS.length).fill(0)
 
   // Set once an external caller drives load via setVertexLoad():
@@ -819,13 +865,27 @@ export async function createShowcaseScene(
   let vertexLoadOverride = false
   const applyVertexLoad = (load: ReadonlyArray<number>): void => {
     const n = Math.min(load.length, CORE_NODE_POSITIONS.length)
+    // Skip the 32 matrix writes + GPU re-upload when nothing
+    // changed (idle/static frames call this every update): the
+    // instanceMatrix CPU data and emissive already match `load`.
+    let changed = false
     for (let i = 0; i < n; i++) {
-      nodeLoad[i] = Math.max(0, Math.min(1, load[i] ?? 0))
+      const v = Math.max(0, Math.min(1, load[i] ?? 0))
+      if (nodeLoad[i] !== v) {
+        changed = true
+        nodeLoad[i] = v
+      }
     }
     // A shorter array covers fewer nodes: clear the stale tail so
     // uncovered nodes (and the mean below) read as unloaded.
     for (let i = n; i < CORE_NODE_POSITIONS.length; i++) {
-      nodeLoad[i] = 0
+      if (nodeLoad[i] !== 0) {
+        changed = true
+        nodeLoad[i] = 0
+      }
+    }
+    if (!changed) {
+      return
     }
     for (let i = 0; i < CORE_NODE_POSITIONS.length; i++) {
       const [x, y, z] = CORE_NODE_POSITIONS[i] as readonly [number, number, number]
@@ -871,9 +931,10 @@ export async function createShowcaseScene(
     cubes: cubeCount,
     shellVertices: rig.shells.length * 8,
     coreNodes: CORE_NODE_POSITIONS.length,
-    // Runtime shim for untyped JS consumers of the old names.
-    spikes: CORE_NODE_POSITIONS.length,
-    rotorSegments: rig.shells.length * 8,
+    // Runtime shim at the legacy pre-lattice values (see above):
+    // spikes was 19 crown fins+assembly, rotorSegments was 3 rotors.
+    spikes: 19,
+    rotorSegments: 3,
   }
 
   return {

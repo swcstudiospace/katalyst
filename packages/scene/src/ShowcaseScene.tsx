@@ -97,7 +97,15 @@ function afterFirstPaint(): Promise<void> {
 function webglAvailable(): boolean {
   try {
     const probe = document.createElement('canvas')
-    const ctx = (probe.getContext('webgl2') ?? probe.getContext('webgl')) as
+    // Probe with the real renderer's attributes (scene.ts):
+    // antialias/alpha/powerPreference — a failure only under
+    // these must fail here, before three is imported.
+    const attrs: WebGLContextAttributes = {
+      antialias: true,
+      alpha: false,
+      powerPreference: 'high-performance',
+    }
+    const ctx = (probe.getContext('webgl2', attrs) ?? probe.getContext('webgl', attrs)) as
       | WebGLRenderingContext
       | WebGL2RenderingContext
       | null
@@ -341,6 +349,31 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       // frame-loop wiring below runs.
       let asleep = false
       let lastInputAt = performance.now()
+      // Wake input during the async import/compile window:
+      // register a minimal early listener now (removed once the
+      // full wake wiring below replaces it) so interaction while
+      // loading counts as activity instead of letting a freshly
+      // created scene sleep immediately on return.
+      const EARLY_WAKE_EVENTS = [
+        'scroll',
+        'wheel',
+        'pointermove',
+        'pointerdown',
+        'touchstart',
+        'touchmove',
+        'keydown',
+      ] as const
+      const onEarlyWakeInput = (): void => {
+        lastInputAt = performance.now()
+      }
+      const removeEarlyWakeInput = (): void => {
+        for (const type of EARLY_WAKE_EVENTS) {
+          window.removeEventListener(type, onEarlyWakeInput)
+        }
+      }
+      for (const type of EARLY_WAKE_EVENTS) {
+        window.addEventListener(type, onEarlyWakeInput, { passive: true })
+      }
       let startFrameLoop: (() => void) | null = null
       // Shared clock origin (assigned where the frame loop starts):
       // context-restore repaints must use the same relative base as
@@ -411,6 +444,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
           },
         })
       } catch (error) {
+        removeEarlyWakeInput()
         setPartial({
           status: error instanceof SceneWebGLUnavailableError ? 'no-webgl' : 'failed',
         })
@@ -420,12 +454,14 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         return
       }
       if (next === null) {
+        removeEarlyWakeInput()
         setPartial({ status: 'failed' })
         pushNotes(
           standingNote(currentNotes, 'WebGL renderer failed to start — showing the static hero.'),
         )
         return
       }
+      removeEarlyWakeInput()
       scene = next
       activeScene = next
       sceneRef.current = next
@@ -453,11 +489,12 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
           if (!el) {
             continue
           }
-          let height = labelHeightsRef.current.get(point.key)
-          if (height === undefined) {
-            height = el.offsetHeight || 16
-            labelHeightsRef.current.set(point.key, height)
-          }
+          // Re-measure every pass (4 labels; transforms don't
+          // dirty layout, so this stays cheap): a webfont swap
+          // or class change after first paint must not leave a
+          // stale height/2 offset for the whole session.
+          const height = el.offsetHeight || labelHeightsRef.current.get(point.key) || 16
+          labelHeightsRef.current.set(point.key, height)
           el.style.opacity = point.front ? '1' : '0'
           el.style.transform = `translate3d(${point.x}px, ${point.y - height / 2 - 10}px, 0) translateX(-50%)`
         }
@@ -722,18 +759,25 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       }
       window.addEventListener('resize', onResize)
 
-      if (reducedMotion) {
-        onVisibility = () => {
-          if (!document.hidden) {
+      // Always registered (not reduced-only): becoming visible
+      // restarts a loop the frame guard stopped while hidden.
+      onVisibility = () => {
+        if (!document.hidden) {
+          if (reducedMotion) {
             paintStill()
+          } else {
+            startFrameLoop?.()
           }
         }
-        document.addEventListener('visibilitychange', onVisibility)
       }
+      document.addEventListener('visibilitychange', onVisibility)
 
       observer = new IntersectionObserver(
         (entries) => {
           visible = entries.some((entry) => entry.isIntersecting)
+          if (visible) {
+            startFrameLoop?.()
+          }
         },
         { threshold: 0 },
       )
@@ -807,10 +851,14 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         if (cancelled || asleep) {
           return
         }
-        raf = requestAnimationFrame(frame)
+        // Guard BEFORE scheduling: while hidden/off-screen/lost
+        // the loop stops (raf stays 0) instead of spinning a
+        // no-op rAF at display rate; visibility/observer/restore
+        // callbacks restart it via startFrameLoop.
         if (!visible || document.hidden || contextLost) {
           return
         }
+        raf = requestAnimationFrame(frame)
         // Replay a restore repaint deferred by a raced re-loss:
         // restoreRaf!==0 while one is already scheduled.
         if (
@@ -914,6 +962,19 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
           requestAnimationFrame(() => {
             if (!cancelled && !contextLost) {
               paintStill()
+              // paintStill's projectLabels may have run before
+              // React committed the ready labels (refs empty →
+              // no-op): replay it after the commit, as the
+              // restored-repaint path does, so initial
+              // reduced-motion labels are positioned without
+              // waiting for a resize/restore.
+              requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                  if (!cancelled && !contextLost) {
+                    deferredProjectLabels?.()
+                  }
+                })
+              })
             }
           })
         })
