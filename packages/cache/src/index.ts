@@ -206,7 +206,13 @@ class MemoryCache implements Cache {
           // the await, so no delete/set can interleave here.
           const liveNow = this.#liveTouch(key)
           if (liveNow !== undefined && liveNow.value !== undefined) return liveNow.value as T
-          // Concurrent delete (F-8) or cached undefined (F-7) is a miss: recompute.
+          // Concurrent delete: return the leader's produced value
+          // rather than recomputing (factory must run once).
+          if (liveNow === undefined) return waited
+          // Concurrent set(key, undefined): a cached undefined is a
+          // miss, so recompute — unless the leader itself produced
+          // undefined, which is this call's result (not a cast).
+          if (waited === undefined) return waited
           if (this.#inflight.get(key) === existing) this.#inflight.delete(key)
           continue
         } catch {
@@ -228,8 +234,12 @@ class MemoryCache implements Cache {
         // inside `pending` and this continuation.
         const liveNow = this.#liveTouch(key)
         if (liveNow !== undefined && liveNow.value !== undefined) return liveNow.value as T
-        if (liveNow !== undefined && produced === undefined) return produced
-        // Concurrent delete/undefined-store (F-7/F-8): honour it, recompute.
+        // Concurrent delete during the store: return the produced
+        // value instead of running factory a second time.
+        if (liveNow === undefined) return produced
+        if (produced === undefined) return produced
+        // A concurrent set(key, undefined) replaced our store: a
+        // cached undefined is a miss, so recompute.
         if (this.#inflight.get(key) === pending) this.#inflight.delete(key)
         continue
       } finally {

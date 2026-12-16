@@ -111,6 +111,19 @@ export function describeCacheContract(
       expect(calls).toBe(2)
     })
 
+    it('getOrSet over an expired entry counts one hit and one miss, not per poll', async () => {
+      const { cache, clock } = make()
+      await cache.set('k', 'v', { ttlMs: 1000 })
+      clock.advance(1000)
+      expect(await cache.getOrSet('k', () => 'computed')).toBe('computed')
+      expect(await cache.getOrSet('k', () => 'computed')).toBe('computed')
+      const s = cache.stats()
+      expect(s.hits).toBe(1)
+      expect(s.misses).toBe(1)
+      // Expiry may be counted at most once across all polls/peeks.
+      expect(s.expirations).toBeLessThanOrEqual(1)
+    })
+
     it('getOrSet caches nothing when the factory rejects', async () => {
       const { cache } = make()
       await expect(

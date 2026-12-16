@@ -164,12 +164,12 @@ class RedisCacheImpl implements RedisCache {
     try {
       parsed = JSON.parse(raw)
     } catch {
-      await this.#cmd('DEL', this.#entryKey(key)).catch(() => undefined)
-      return undefined
+      // Corruption/foreign data under our key: surface it, never
+      // silently delete-and-miss (which also destroys evidence).
+      throw new Error(`Redis cache entry for "${key}" is corrupt (invalid JSON envelope)`)
     }
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      await this.#cmd('DEL', this.#entryKey(key)).catch(() => undefined)
-      return undefined
+      throw new Error(`Redis cache entry for "${key}" is corrupt (non-object envelope)`)
     }
     const env = parsed as Partial<Envelope>
     // Strict envelope shape (F-9): missing/wrong-type v/e/t, or a
@@ -185,8 +185,7 @@ class RedisCacheImpl implements RedisCache {
       env.t.every((tag) => typeof tag === 'string') &&
       (env.o === undefined || typeof env.o === 'string')
     if (!valid) {
-      await this.#cmd('DEL', this.#entryKey(key)).catch(() => undefined)
-      return undefined
+      throw new Error(`Redis cache entry for "${key}" is corrupt (invalid envelope shape)`)
     }
     return {
       v: env.v as string | null,
@@ -314,7 +313,12 @@ class RedisCacheImpl implements RedisCache {
     storeToken?: string,
   ): Promise<void> {
     const ttlMs = options?.ttlMs ?? this.#defaultTtlMs
-    if (ttlMs !== undefined && Math.trunc(ttlMs) <= 0) {
+    // Single truncated snapshot drives both the envelope expiry
+    // and the PX argument, so they cannot diverge; a fractional
+    // ttl truncating to <=0 (or non-finite) is already dead and
+    // must never be sent as PX 0/Infinity, which Redis rejects.
+    const px = ttlMs === undefined ? undefined : Math.trunc(ttlMs)
+    if (px !== undefined && (!Number.isFinite(px) || px <= 0)) {
       // Already dead: checked before serialising, and never store a
       // persistent string (PX 0 is also rejected by Redis) or count
       // it in LRU/expiry indexes.
@@ -326,7 +330,7 @@ class RedisCacheImpl implements RedisCache {
       this.#expirations += 1
       return
     }
-    const expiresAt = ttlMs === undefined ? null : this.#clock.now() + Math.trunc(ttlMs)
+    const expiresAt = px === undefined ? null : this.#clock.now() + px
     const tags = [...new Set(options?.tags ?? [])]
     let payload: string | undefined
     if (value !== undefined) {
@@ -357,8 +361,8 @@ class RedisCacheImpl implements RedisCache {
     }
     const setArgs = ['SET', this.#entryKey(key), JSON.stringify(envelope)]
     // Always PX (F-4): Redis-side physical expiry backstops the envelope's logical expiry, so entries cannot live indefinitely when an injected clock is skewed/replaced.
-    if (ttlMs !== undefined) {
-      setArgs.push('PX', String(Math.trunc(ttlMs)))
+    if (px !== undefined) {
+      setArgs.push('PX', String(px))
     }
     await this.#cmd(...setArgs)
     await this.#touch(key)
@@ -404,8 +408,14 @@ class RedisCacheImpl implements RedisCache {
     key: string,
     options?: { touch?: boolean },
   ): Promise<{ found: true; value: T } | { found: false }> {
-    const env = await this.#live(key)
+    // Stat-neutral and side-effect-free: read the raw envelope
+    // without #live's expiration counting/purging, so repeated
+    // polls (including over an expired entry) count nothing and
+    // purge nothing. Expiry is observed and counted once by the
+    // next real get()/set() that encounters the dead entry.
+    const env = await this.#readRaw(key)
     if (env === undefined) return { found: false }
+    if (env.e !== null && env.e <= this.#clock.now()) return { found: false }
     // Polling callers pass touch:false (F-4): repeated polls must
     // not INCR/ZADD on every 5ms tick, distorting LRU order.
     if (options?.touch !== false) await this.#touch(key)
@@ -414,7 +424,6 @@ class RedisCacheImpl implements RedisCache {
     try {
       return { found: true, value: JSON.parse(env.v as string) as T }
     } catch {
-      await this.#remove(key, env)
       return { found: false }
     }
   }
@@ -497,12 +506,14 @@ class RedisCacheImpl implements RedisCache {
           seenLockToken = null
           continue
         }
-        // Any live lock is progress (F-10): a leader renewing the
-        // same token under a slow factory extends the inactivity
-        // deadline; the 300s absolute cap still bounds the wait.
-        seenLockToken = lockAlive
-        deadline = Date.now() + 30_000
-        if (Date.now() > absoluteDeadline) break
+        // Only a token *change* (a new leader took over) renews
+        // the inactivity deadline; the same leader renewing its
+        // own lock forever must hit the deadline, not extend it.
+        if (lockAlive !== seenLockToken) {
+          seenLockToken = lockAlive
+          deadline = Date.now() + 30_000
+        }
+        if (Date.now() > deadline || Date.now() > absoluteDeadline) break
       }
       if (!acquired) {
         const peeked = await this.#peek<T>(key, { touch: false })
@@ -554,9 +565,11 @@ class RedisCacheImpl implements RedisCache {
             try {
               lostAfterStore = asString(await this.#cmd('GET', lockKey)) !== token
             } catch {
-              // Unknown != lost (F-11): a transient GET error must
-              // not delete a valid store.
-              lostAfterStore = false
+              // Fail closed, exactly like the pre-store check: an
+              // unverifiable lock after the store is treated as
+              // lost, so a stale leader cannot keep a store made
+              // while its lock state was unknown.
+              lostAfterStore = true
             }
           }
           if (lostAfterStore) {
@@ -687,29 +700,40 @@ const MAX_RESP_ARRAY_ITEMS = 1_000_000
 const MAX_RESP_DEPTH = 32
 const MAX_BUFFERED_BYTES = 64 * 1024 * 1024
 
+/** Line end accepting CRLF or bare LF; a trailing '\r' with no '\n' yet is incomplete (split CRLF across chunks just waits). */
+function respLineEnd(
+  buffer: Buffer,
+  offset: number,
+): { lineEnd: number; afterLine: number } | null {
+  const lf = buffer.indexOf(0x0a, offset)
+  if (lf === -1) return null
+  return { lineEnd: lf > offset && buffer[lf - 1] === 0x0d ? lf - 1 : lf, afterLine: lf + 1 }
+}
+
 function parseResp(
   buffer: Buffer,
   offset: number,
   depth = 0,
 ): { value: RespValue | Error; next: number } | null {
   if (depth > MAX_RESP_DEPTH) {
-    // Consume only the type line; the caller destroys the socket on error replies via waiter rejection path is not automatic, so treat as protocol error value.
-    const eol = buffer.indexOf('\r\n', offset)
+    // Protocol error: consume the whole buffer so no tail bytes
+    // can be reparsed as replies on this socket before it is destroyed.
     return {
       value: new Error('Redis protocol error: array nesting too deep'),
-      next: eol === -1 ? buffer.length : eol + 2,
+      next: buffer.length,
     }
   }
   if (offset >= buffer.length) {
     return null
   }
   const type = String.fromCharCode(buffer[offset] ?? 0)
-  const lineEnd = buffer.indexOf('\r\n', offset)
-  if (lineEnd === -1) {
+  const le = respLineEnd(buffer, offset)
+  if (le === null) {
     return null
   }
+  const lineEnd = le.lineEnd
   const line = buffer.toString('utf8', offset + 1, lineEnd)
-  const afterLine = lineEnd + 2
+  const afterLine = le.afterLine
   if (type === '+') {
     return { value: line, next: afterLine }
   }
@@ -718,7 +742,7 @@ function parseResp(
   }
   if (type === ':') {
     if (!/^-?\d+$/.test(line)) {
-      return { value: new Error(`Redis protocol error: invalid integer: ${line}`), next: afterLine }
+      return { value: new Error(`Redis protocol error: invalid integer: ${line}`), next: buffer.length }
     }
     return { value: Number(line), next: afterLine }
   }
@@ -727,16 +751,27 @@ function parseResp(
     // valid; anything else is a protocol error on this reply,
     // not a (misaligned) value.
     if (!/^-?\d+$/.test(line)) {
-      return { value: new Error(`Redis protocol error: invalid bulk length: ${line}`), next: afterLine }
+      return { value: new Error(`Redis protocol error: invalid bulk length: ${line}`), next: buffer.length }
     }
     const length = Number(line)
     if (length === -1) {
       return { value: null, next: afterLine }
     }
     if (length < -1 || length > MAX_RESP_BULK_BYTES) {
-      return { value: new Error(`Redis protocol error: invalid bulk length: ${line}`), next: afterLine }
+      return { value: new Error(`Redis protocol error: invalid bulk length: ${line}`), next: buffer.length }
     }
-    if (buffer.length < afterLine + length + 2) {
+    const payloadEnd = afterLine + length
+    if (buffer.length <= payloadEnd) {
+      return null
+    }
+    // Terminator is CRLF per spec; accept bare LF from lax servers.
+    // A lone trailing '\r' is incomplete (split CRLF) — wait.
+    const termByte = buffer[payloadEnd] as number
+    const termLen = termByte === 0x0d ? 2 : termByte === 0x0a ? 1 : 0
+    if (termLen === 0) {
+      return { value: new Error('Redis protocol error: invalid bulk terminator'), next: buffer.length }
+    }
+    if (buffer.length < payloadEnd + termLen) {
       return null
     }
     return {
@@ -744,19 +779,19 @@ function parseResp(
       // non-UTF8 payloads survive and multi-byte characters split
       // across chunks are only decoded by callers once complete.
       value: Buffer.from(buffer.subarray(afterLine, afterLine + length)),
-      next: afterLine + length + 2,
+      next: payloadEnd + termLen,
     }
   }
   if (type === '*') {
     if (!/^-?\d+$/.test(line) || Number(line) < -1) {
-      return { value: new Error(`Redis protocol error: invalid array length: ${line}`), next: afterLine }
+      return { value: new Error(`Redis protocol error: invalid array length: ${line}`), next: buffer.length }
     }
     const count = Number(line)
     if (count === -1) {
       return { value: null, next: afterLine }
     }
     if (count > MAX_RESP_ARRAY_ITEMS) {
-      return { value: new Error(`Redis protocol error: invalid array length: ${line}`), next: afterLine }
+      return { value: new Error(`Redis protocol error: invalid array length: ${line}`), next: buffer.length }
     }
     const items: Array<RespValue> = []
     let cursor = afterLine
@@ -764,7 +799,10 @@ function parseResp(
     for (let i = 0; i < count; i += 1) {
       const item = parseResp(buffer, cursor, depth + 1)
       if (item === null) {
-        return null
+        // A nested protocol error already consumed the buffer:
+        // surface it now instead of treating the tail as incomplete
+        // and reparsing it as top-level replies on this socket.
+        return firstError !== undefined ? { value: firstError, next: buffer.length } : null
       }
       // Consume every remaining element before surfacing a nested
       // error: returning at the error element would leave the rest
@@ -781,16 +819,16 @@ function parseResp(
       ? { value: firstError, next: cursor }
       : { value: items, next: cursor }
   }
-  return { value: new Error(`Unknown RESP type byte: ${type}`), next: afterLine }
+  return { value: new Error(`Unknown RESP type byte: ${type}`), next: buffer.length }
 }
 
 /** Byte length of the reply at `start` when cheaply known ($ bulk / + - : lines), else null. Relative to `start`. */
 function expectedReplyBytes(buffer: Buffer, start: number): number | null {
   if (start >= buffer.length) return null
-  const lineEnd = buffer.indexOf('\r\n', start)
-  if (lineEnd === -1) return null
+  const le = respLineEnd(buffer, start)
+  if (le === null) return null
   const type = String.fromCharCode(buffer[start] ?? 0)
-  const afterLine = lineEnd + 2 - start
+  const afterLine = le.afterLine - start
   if (type === '+' || type === '-' || type === ':') return afterLine
   if (type === '$') {
     const length = Number.parseInt(buffer.toString('utf8', start + 1, lineEnd), 10)
@@ -1212,13 +1250,19 @@ class TcpRedisExecutor implements RedisExecutor {
             error.message.includes('socket is not connected') &&
             !this.#closed
           ) {
+            // Back off: #ensure() may hand back a fresh socket that
+            // dies before #rawOn every time; retrying is attempt-
+            // counted above, but must not tight-loop reconnects.
+            await new Promise((resolve) => setTimeout(resolve, Math.min(100, attempts * 10)))
             continue
           }
           throw error
         }
       }
       // Socket was replaced after #ensure() resolved: loop and
-      // await the new generation's handshake instead of sleeps.
+      // await the new generation's handshake (with backoff, so a
+      // replace-on-every-ensure server cannot spin this loop).
+      await new Promise((resolve) => setTimeout(resolve, Math.min(100, attempts * 10)))
     }
   }
 

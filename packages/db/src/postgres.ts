@@ -184,9 +184,10 @@ function skipDollarQuotedEnd(sql: string, i: number): number {
   if (!m) return -1
   const tag = m[0] as string
   const end = sql.indexOf(tag, i + tag.length)
-  // Unterminated dollar quote: do not skip to EOF (F-2) — that would
-  // mask a trailing `$n` from countDollarParams. Treat as no quote.
-  return end === -1 ? -1 : end + tag.length
+  // Unterminated: consume to EOF for placeholder translation (the
+  // server will reject it); countDollarParams separately fails
+  // closed on unterminated openers so exec() cannot mask a `$n`.
+  return end === -1 ? sql.length : end + tag.length
 }
 
 export function toPostgresPlaceholders(sql: string): string {
@@ -386,6 +387,18 @@ function countDollarParams(sql: string): number {
       continue
     }
     if (ch === '$') {
+      // Fail closed on an unterminated dollar-quote opener: it
+      // counts as an unbound parameter so a trailing `$n` hidden
+      // in its body cannot slip past exec()'s guard.
+      const opener = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$$/.exec(sql.slice(i))
+      const prevCh = i > 0 ? (sql[i - 1] as string) : ''
+      if (
+        opener &&
+        !/[A-Za-z0-9_$]/.test(prevCh) &&
+        sql.indexOf(opener[0], i + opener[0].length) === -1
+      ) {
+        return count + 1
+      }
       const stop = skipDollarQuotedEnd(sql, i)
       if (stop !== -1) {
         i = stop
@@ -413,7 +426,13 @@ function savepointName(id: number): string {
   if (!Number.isSafeInteger(id) || id < 0) {
     throw new Error(`Invalid savepoint id: ${id}`)
   }
-  return `katalyst_tx_${id}`
+  const name = `katalyst_tx_${id}`
+  // Whitelist assert for scanners: only this exact shape is ever
+  // interpolated (SAVEPOINT cannot take a bind parameter).
+  if (!/^katalyst_tx_\d+$/.test(name)) {
+    throw new Error(`Invalid savepoint id: ${id}`)
+  }
+  return name
 }
 
 interface TxFrame {
@@ -568,6 +587,11 @@ class PostgresDatabase implements AsyncDatabase {
           try {
             await this.#client.query(`SAVEPOINT ${name}`)
           } catch (error) {
+            // Deactivate/finish the never-started frame so no stale
+            // live frame can wedge sibling waiters on childTail;
+            // the slot release in finally still runs.
+            frame.active = false
+            frame.finish()
             throw error
           }
           let result: T | undefined
@@ -586,18 +610,26 @@ class PostgresDatabase implements AsyncDatabase {
             if (!hasPrimary) {
               await this.#client.query(`RELEASE ${name}`)
             } else {
+              let rollbackToOk = true
               try {
                 await this.#client.query(`ROLLBACK TO ${name}`)
               } catch (e) {
+                rollbackToOk = false
                 hasCleanup = true
                 cleanup = e
               }
-              try {
-                await this.#client.query(`RELEASE ${name}`)
-              } catch (e) {
-                if (!hasCleanup) {
-                  hasCleanup = true
-                  cleanup = e
+              // RELEASE only after a successful ROLLBACK TO: releasing
+              // after a failed rollback masks the primary error and
+              // leaves transaction state unknown (session is marked
+              // broken below and the primary error is rethrown).
+              if (rollbackToOk) {
+                try {
+                  await this.#client.query(`RELEASE ${name}`)
+                } catch (e) {
+                  if (!hasCleanup) {
+                    hasCleanup = true
+                    cleanup = e
+                  }
                 }
               }
             }
@@ -900,7 +932,7 @@ export class AsyncSelectBuilder<T extends TableDef> {
       rows,
       nextCursor:
         fetched.length > limit && lastRow
-          ? encodeCursor(cursorValueForEncode(lastRow[key.name]))
+          ? encodeCursor(cursorValueForEncode(lastRow[key.name], cursorExpectedType(this.#table, key)))
           : null,
     }
   }

@@ -113,17 +113,42 @@ function assertValidPrefix(prefix: string): void {
 }
 
 function xmlValues(xmlIn: string, tag: string): Array<string> {
-  // Accept prefixed tags (`<s3:Key>`) in the pattern itself (F-16):
-  // rewriting the document first would corrupt `<s3:Key>`-like text
-  // inside CDATA key content.
+  // Scanner (not one regex): attributes may contain quoted '>',
+  // and a key containing ']]>' arrives as split CDATA sections
+  // (`]]]]><![CDATA[>`) that must be concatenated, not truncated.
+  // Prefixed tags (`<s3:Key>`) are accepted in the open pattern.
   const ns = `(?:[A-Za-z_][\\w.-]*:)?`
   const values: Array<string> = []
-  const pattern = new RegExp(
-    `<${ns}${tag}(?:\\s[^>]*)?/>|<${ns}${tag}(?:\\s[^>]*)?>(?:<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>|([^<]*))</${ns}${tag}>`,
+  const openRe = new RegExp(
+    `<${ns}${tag}(?:\\s+[A-Za-z_:][\\w:.-]*(?:\\s*=\\s*(?:"[^"]*"|'[^']*'))?)*\\s*(/?)>`,
     'g',
   )
-  for (const match of xmlIn.matchAll(pattern)) {
-    values.push(match[1] !== undefined ? match[1] : xmlUnescape(match[2] ?? ''))
+  const closeRe = new RegExp(`</${ns}${tag}>`)
+  let match: RegExpExecArray | null
+  while ((match = openRe.exec(xmlIn)) !== null) {
+    if (match[1] === '/') {
+      values.push('')
+      continue
+    }
+    let i = openRe.lastIndex
+    if (xmlIn.startsWith('<![CDATA[', i)) {
+      let content = ''
+      while (xmlIn.startsWith('<![CDATA[', i)) {
+        const end = xmlIn.indexOf(']]>', i + 9)
+        if (end === -1) break
+        content += xmlIn.slice(i + 9, end)
+        i = end + 3
+      }
+      values.push(content)
+    } else {
+      const rest = xmlIn.slice(i)
+      const close = closeRe.exec(rest)
+      if (!close) break
+      values.push(xmlUnescape(rest.slice(0, close.index)))
+      i += close.index
+    }
+    const close = closeRe.exec(xmlIn.slice(i))
+    openRe.lastIndex = close ? i + close.index + close[0].length : xmlIn.length
   }
   return values
 }
@@ -158,18 +183,16 @@ class S3Storage implements StorageAdapter {
     // Preserve an explicitly-written default port (F-15): URL.host
     // normalizes `:443` away, but fetch sends that Host when the
     // URL carries it — sign exactly the authority transmitted.
-    const authority =
-      (options.endpoint ?? '').split('://')[1]?.split('/')[0]?.split('@').pop() ?? ''
-    const explicitPort = /:(\d+)$/.exec(authority)?.[1]
-    const hostWithPort =
-      endpointUrl.port || !explicitPort ? endpointUrl.host : `${endpointUrl.host}:${explicitPort}`
-    this.#host = hostWithPort
+    // Sign exactly the URL-normalized host: URL parsing strips
+    // userinfo and default ports, matching the Host platform
+    // fetch derives from the URL string handed to it.
+    this.#host = endpointUrl.host
     this.#options = {
       bucket: options.bucket,
       region: options.region,
       accessKeyId: options.accessKeyId,
       secretAccessKey: options.secretAccessKey,
-      endpoint: `${endpointUrl.protocol}//${hostWithPort}${pathPrefix}`,
+      endpoint: `${endpointUrl.protocol}//${endpointUrl.host}${pathPrefix}`,
       fetch: options.fetch ?? ((globalThis as { fetch: S3Fetch }).fetch as S3Fetch),
       now: options.now ?? (() => new Date()),
     }
@@ -289,7 +312,9 @@ class S3Storage implements StorageAdapter {
       headers: options?.contentType ? { 'content-type': options.contentType } : {},
     })
     // Some S3-compatible stores return 200 with an <Error> body on PUT (F-20).
-    const putBody = await response.text().catch(() => '')
+    // A failed body read surfaces as an error, never as an
+    // empty body that would report a 200-with-<Error> PUT success.
+    const putBody = await response.text()
     if (/<Error[\s>]/.test(putBody)) {
       throw new StorageError('s3_error', `S3 PUT ${key} failed: ${putBody.slice(0, 200)}`)
     }

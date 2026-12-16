@@ -317,6 +317,12 @@ describe('review regressions (Round 1)', () => {
     expect(toPostgresPlaceholders("SELECT * FROM t WHERE ?::jsonb ? 'k'")).toBe(
       "SELECT * FROM t WHERE $1::jsonb ? 'k'",
     )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE ?::jsonb ?| ?')).toBe(
+      'SELECT * FROM t WHERE $1::jsonb ?| $2',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE (data) ?| ?')).toBe(
+      'SELECT * FROM t WHERE (data) ?| $1',
+    )
     const { client, calls } = scriptedClient([])
     const db = createPostgresDatabase(client)
     await expect(db.exec('SELECT ?')).rejects.toThrow('exec() takes no parameters')
@@ -377,7 +383,8 @@ describe('review regressions (Round 1)', () => {
     // only untagged numeric strings (int8 drivers) coerce.
     expect(() => decodeCursor(numeric, 'number')).toThrow('Invalid pagination cursor')
     const untagged = Buffer.from(JSON.stringify({ v: '42' }), 'utf8').toString('base64url')
-    expect(decodeCursor(untagged, 'number')).toBe(42)
+    // Untagged numeric strings do not coerce across column types.
+    expect(() => decodeCursor(untagged, 'number')).toThrow('Invalid pagination cursor')
   })
 
   it('does not mistake $ inside an identifier for a dollar quote (F-9)', () => {
@@ -425,21 +432,21 @@ describe('review regressions (Round 1)', () => {
 
   it('insertStatement returns DEFAULT VALUES rows and validates columns', () => {
     expect(insertStatement(users, {}, true).sql).toContain('DEFAULT VALUES RETURNING *')
-    // Unknown keys pass through quoted for the DB to judge (F-6 compat).
-    expect(insertStatement(users, { 'x"y': 1 }).sql).toContain('"x""y"')
-    expect(insertStatement(users, { naem: 'x' }).sql).toContain('"naem"')
-    // Undefined means omit (F-12), not NULL.
-    expect(insertStatement(users, { email: 'a@b.c', name: 'A', age: undefined }).sql).not.toContain(
+    // Unknown columns are rejected before any SQL is built.
+    expect(() => insertStatement(users, { 'x"y': 1 })).toThrow('Unknown column')
+    expect(() => insertStatement(users, { naem: 'x' })).toThrow('Unknown column')
+    // An explicit undefined is a present key stored as NULL.
+    expect(insertStatement(users, { email: 'a@b.c', name: 'A', age: undefined }).sql).toContain(
       '"age"',
     )
-    expect(insertStatement(users, { email: 'a@b.c', name: 'A', age: undefined }).params).not.toContain(null)
-    expect(updateStatement(users, { age: undefined, name: 'B' }).params).toEqual(['B'])
+    expect(insertStatement(users, { email: 'a@b.c', name: 'A', age: undefined }).params).toContain(null)
+    expect(updateStatement(users, { age: undefined, name: 'B' }).params).toEqual([null, 'B'])
     expect(() => encodeCursor(10n as never)).toThrow('Invalid pagination cursor')
     expect(() => encodeCursor(new Uint8Array(1) as never)).toThrow('Invalid pagination cursor')
     expect(unjoinRow([users], { users__id: null, users__email: null, users__name: null, users__age: null, users__createdAt: null })).toEqual({ users: null })
     // Bare-key rows are caller bugs, not all-NULL rows (F-13).
     expect(() => unjoinRow([users], { id: 1, email: 'a@b.c' })).toThrow('aliased keys')
-    expect(updateStatement(users, { nope: 1 }).sql).toContain('"nope"')
+    expect(() => updateStatement(users, { nope: 1 })).toThrow('Unknown column')
   })
 
   it('rejects Pool-shaped clients and forged null cursors (F-11/F-16)', () => {
