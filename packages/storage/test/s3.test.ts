@@ -218,6 +218,21 @@ describe('s3 adapter signing', () => {
     expect(seen[0]).toBe('https://example.test:9000/prefix/my%20bucket/a%20b.txt')
   })
 
+  it('stat returns size 0 when content-length is stripped (F-14)', async () => {
+    const noLength: S3Fetch = (_url, init) => {
+      if (init.method === 'HEAD') return Promise.resolve(response(200, '', {}))
+      return Promise.resolve(response(200))
+    }
+    const storage = createS3Storage({
+      bucket: 'b',
+      region: 'us-east-1',
+      accessKeyId: 'k',
+      secretAccessKey: 's',
+      fetch: noLength,
+    })
+    expect((await storage.stat('x.txt'))?.size).toBe(0)
+  })
+
   it('surfaces non-404 HTTP failures as StorageError', async () => {
     const failing: S3Fetch = () => Promise.resolve(response(500, 'boom'))
     const storage = createS3Storage({

@@ -114,7 +114,11 @@ function createFakeRedis(): RedisExecutor {
           const all = [...strings.keys(), ...zsets.keys(), ...sets.keys()].filter((k) =>
             k.startsWith(prefix),
           )
-          return Promise.resolve(['0', all])
+          const start = Number(key) || 0
+          const pageSize = 2
+          const page = all.slice(start, start + pageSize)
+          const next = start + pageSize < all.length ? String(start + pageSize) : '0'
+          return Promise.resolve([next, page])
         }
         case 'EVAL': {
           // Generic: EVAL <script> <numkeys> <KEY...> <ARGV...>
@@ -252,6 +256,24 @@ describe('redis getOrSet lock failure fails closed (F-4)', () => {
       }),
     ).rejects.toThrow('redis unavailable')
     expect(calls).toBe(0)
+  })
+
+  it('waiter retries factory when the in-process leader fails (F-3)', async () => {
+    const cache = createRedisCache({ executor: createFakeRedis() })
+    let calls = 0
+    const factory = async () => {
+      calls += 1
+      await new Promise((r) => setTimeout(r, 5))
+      if (calls === 1) throw new Error('leader boom')
+      return 'recovered'
+    }
+    const results = await Promise.allSettled([
+      cache.getOrSet('k', factory),
+      cache.getOrSet('k', factory),
+    ])
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected'])
+    expect(calls).toBe(2)
+    expect(await cache.get('k')).toBe('recovered')
   })
 
   it('maxEntries 0 stores nothing', async () => {

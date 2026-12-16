@@ -117,6 +117,7 @@ export function toPostgresPlaceholders(sql: string): string {
   // if a quoted literal follows it.
   let prevValue = false
   let prevJsonOperator = false
+  let prevWasPlaceholder = false
   while (i < sql.length) {
     const ch = sql[i] as string
     const next = sql[i + 1] ?? ''
@@ -236,6 +237,7 @@ export function toPostgresPlaceholders(sql: string): string {
         /[0-9]/.test(operand)
       const hasOpSuffix = operand === '|' || operand === '&' || operand === '@'
       if (
+        !prevWasPlaceholder &&
         !prevJsonOperator &&
         hasValueBefore &&
         (next === '|' || next === '&' || next === '@' || hasOpSuffix || hasOperand)
@@ -244,12 +246,25 @@ export function toPostgresPlaceholders(sql: string): string {
         i += 1
         prevValue = true
         prevJsonOperator = true
+        prevWasPlaceholder = false
+        continue
+      }
+      // Placeholder immediately followed by a JSONB suffix (`?|`, `?&`, `?@`):
+      // the `?` is a bind placeholder and the suffix completes the operator
+      // after it, e.g. `? ?| ?` -> `$1 $2 ?| $3` (F-2).
+      if (next === '|' || next === '&' || next === '@') {
+        out += `$${++index} ?${next}`
+        i += 2
+        prevValue = true
+        prevJsonOperator = true
+        prevWasPlaceholder = false
         continue
       }
       out += `$${++index}`
       i += 1
       prevValue = true
       prevJsonOperator = false
+      prevWasPlaceholder = true
       continue
     }
     if (ch === '@') {
@@ -269,6 +284,7 @@ export function toPostgresPlaceholders(sql: string): string {
     out += ch
     i += 1
     if (!/\s/.test(ch)) {
+      prevWasPlaceholder = false
       prevValue = /[A-Za-z0-9_")\]]/.test(ch)
       if (!(prevJsonOperator && '|&@'.includes(ch))) {
         prevJsonOperator = false
@@ -682,7 +698,7 @@ export class AsyncInsertBuilder<T extends TableDef> {
       }
       return result
     }
-    return this.#rows.length > 1 ? this.#db.transaction(runAll) : runAll()
+    return this.#db.transaction(runAll)
   }
 
   async returning(): Promise<Array<RowOf<T>>> {
@@ -697,7 +713,7 @@ export class AsyncInsertBuilder<T extends TableDef> {
       }
       return inserted
     }
-    return this.#rows.length > 1 ? this.#db.transaction(runAll) : runAll()
+    return this.#db.transaction(runAll)
   }
 }
 
@@ -780,7 +796,11 @@ export class AsyncSelectBuilder<T extends TableDef> {
     const direction = assertSortDirection(options.direction ?? 'asc')
     let condition: Condition = isNotNull(key)
     if (options.after !== undefined) {
-      const last = decodeCursor(options.after, cursorExpectedType(this.#table, key)) as K
+      const expected = cursorExpectedType(this.#table, key)
+      if (expected === undefined) {
+        throw new Error('Invalid pagination cursor: unsupported cursor column type')
+      }
+      const last = decodeCursor(options.after, expected) as K
       condition = and(condition, direction === 'asc' ? gt(key, last) : lt(key, last))
     }
     if (this.#condition !== undefined) {

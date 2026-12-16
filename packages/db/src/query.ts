@@ -31,9 +31,9 @@ export interface Condition {
 const CONDITION_BRAND = Symbol('katalyst.condition')
 
 function makeCondition(sql: string, params: ReadonlyArray<SqlValue>): Condition {
-  const condition = { sql, params }
+  const condition = { sql, params: Object.freeze([...params] as Array<SqlValue>) }
   Object.defineProperty(condition, CONDITION_BRAND, { value: true, enumerable: false })
-  return condition
+  return Object.freeze(condition)
 }
 
 function assertCondition(condition: unknown): asserts condition is Condition {
@@ -52,7 +52,7 @@ function assertCondition(condition: unknown): asserts condition is Condition {
 }
 
 /** Deep-copy a branded condition (sql + own params array) so builders never share mutable params (F-20). */
-function cloneCondition(condition: Condition): Condition {
+export function cloneCondition(condition: Condition): Condition {
   assertCondition(condition)
   return makeCondition(condition.sql, [...condition.params])
 }
@@ -289,7 +289,7 @@ export function unjoinRow(
       }
     }
     const kind = kindByName.get(table.name)
-    out[table.name] = allNull && kind === 'left' ? null : row
+    out[table.name] = allNull && (kind === 'left' || joins.length === 0) ? null : row
   }
   return out
 }
@@ -345,8 +345,9 @@ export function insertStatement(
   for (const k of keys) {
     assertKnownColumn(table, k)
   }
-  // Undefined means "omit the column" (F-18): DEFAULT applies instead of forcing NULL.
-  const present = keys.filter((k) => row[k] !== undefined)
+  // Explicit undefined inserts NULL, matching updateStatement (pre-diff semantics);
+  // omitting the key entirely is what triggers DEFAULT.
+  const present = keys
   if (present.length === 0) {
     return {
       sql: `INSERT INTO ${quoteIdentifier(table.name)} DEFAULT VALUES${returning ? ' RETURNING *' : ''}`,
@@ -390,6 +391,9 @@ export function assertCount(value: number, what: string): number {
 export function encodeCursor(value: SqlValue): string {
   if (value === null || value === undefined) {
     throw new Error('Invalid pagination cursor: NULL keys are not paginable')
+  }
+  if (typeof value !== 'string' && !(typeof value === 'number' && Number.isFinite(value))) {
+    throw new Error('Invalid pagination cursor: unsupported cursor key type')
   }
   return Buffer.from(JSON.stringify({ v: value, t: typeof value }), 'utf8').toString('base64url')
 }
@@ -469,7 +473,7 @@ export class InsertBuilder<T extends TableDef> {
       }
       return result
     }
-    return this.#rows.length > 1 ? this.#db.transaction(runAll) : runAll()
+    return this.#db.transaction(runAll)
   }
 
   /** Insert and return the stored rows (RETURNING). */
@@ -485,7 +489,7 @@ export class InsertBuilder<T extends TableDef> {
       }
       return inserted
     }
-    return this.#rows.length > 1 ? this.#db.transaction(runAll) : runAll()
+    return this.#db.transaction(runAll)
   }
 
   #insertOne(row: InsertOf<T>): RunResult {
@@ -691,7 +695,11 @@ export class SelectBuilder<T extends TableDef> {
     const direction = assertSortDirection(options.direction ?? 'asc')
     let condition = isNotNull(key)
     if (options.after !== undefined) {
-      const last = decodeCursor(options.after, cursorExpectedType(this.#table, key)) as K
+      const expected = cursorExpectedType(this.#table, key)
+      if (expected === undefined) {
+        throw new Error('Invalid pagination cursor: unsupported cursor column type')
+      }
+      const last = decodeCursor(options.after, expected) as K
       condition = and(condition, direction === 'asc' ? gt(key, last) : lt(key, last))
     }
     if (this.#condition !== undefined) {

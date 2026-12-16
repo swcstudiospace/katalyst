@@ -169,23 +169,13 @@ class RedisCacheImpl implements RedisCache {
 
   /** Removal of orphan membership for a missing entry (F-3): own LRU/expiry indexes plus every shared `t:*` set, re-checking the entry is still gone before each SREM so a concurrent re-set keeps its membership. */
   async #purgeStaleMembership(key: string): Promise<void> {
+    // Own indexes only (F-6): a full SCAN of every `t:*` set on each
+    // first-time set/miss is O(N) on the hot path. Stale tag
+    // membership is dropped lazily by invalidateTag, which re-reads
+    // the envelope before removing.
     await this.#cmd('ZREM', this.#lruKey, key)
     await this.#cmd('ZREM', this.#expKey, key)
     this.#keys.delete(key)
-    let cursor = '0'
-    do {
-      const res: unknown = await this.#cmd('SCAN', cursor, 'MATCH', `${this.#prefix}t:*`, 'COUNT', '100')
-      if (!Array.isArray(res) || res.length < 2) {
-        break
-      }
-      cursor = asString(res[0]) ?? '0'
-      for (const tagKey of asArray(res[1])) {
-        if ((await this.#readRaw(key)) !== undefined) {
-          return
-        }
-        await this.#cmd('SREM', tagKey, key)
-      }
-    } while (cursor !== '0')
   }
 
   async #remove(key: string, envelope?: Envelope): Promise<boolean> {
@@ -391,8 +381,16 @@ class RedisCacheImpl implements RedisCache {
     if (cached.found) return hit(cached.value)
     const existing = this.#inflight.get(key)
     if (existing) {
-      this.#misses += 1
-      return existing as Promise<T>
+      try {
+        return (await existing) as T
+      } catch {
+        // Leader failed (e.g. lock lost): re-peek, then fall through
+        // and retry as leader in this process instead of propagating
+        // the leader's error to a waiter (F-3).
+        if (this.#inflight.get(key) === existing) this.#inflight.delete(key)
+        const after = await this.#peek<T>(key, { touch: false })
+        if (after.found) return hit(after.value)
+      }
     }
     const pending = (async (): Promise<T> => {
       // Cross-instance leader election: SET NX PX lock in Redis,
@@ -675,7 +673,7 @@ class TcpRedisExecutor implements RedisExecutor {
   #socket: Socket | undefined
   #connectingSocket: Socket | undefined
   #connecting: Promise<Socket> | undefined
-  #buffer: Buffer = Buffer.alloc(0)
+  readonly #buffers = new Map<Socket, Buffer>()
   readonly #waiters: Array<Waiter> = []
   #pending = 0
   #closed = false
@@ -770,6 +768,7 @@ class TcpRedisExecutor implements RedisExecutor {
           await this.#rawOn(socket, ['SELECT', String(database)])
         }
       } catch (error) {
+        this.#buffers.delete(socket)
         socket.destroy()
         throw error
       }
@@ -806,7 +805,7 @@ class TcpRedisExecutor implements RedisExecutor {
     if (established) {
       this.#connecting = undefined
     }
-    this.#buffer = Buffer.alloc(0)
+    this.#buffers.delete(socket)
     // Reject only this generation's waiters (F-1): a newer socket's
     // queue must not be settled by a stale socket going down.
     for (let i = this.#waiters.length - 1; i >= 0; i -= 1) {
@@ -824,13 +823,15 @@ class TcpRedisExecutor implements RedisExecutor {
     if (this.#socket !== socket && this.#connectingSocket !== socket) {
       return
     }
-    this.#buffer = Buffer.concat([this.#buffer, chunk])
+    let buffer = Buffer.concat([this.#buffers.get(socket) ?? Buffer.alloc(0), chunk])
     for (;;) {
-      const parsed = parseResp(this.#buffer, 0)
+      const parsed = parseResp(buffer, 0)
       if (parsed === null) {
+        this.#buffers.set(socket, buffer)
         return
       }
-      this.#buffer = this.#buffer.subarray(parsed.next)
+      buffer = buffer.subarray(parsed.next)
+      this.#buffers.set(socket, buffer)
       // Bind replies to their socket generation (F-5): only the first waiter queued on this socket may consume this reply.
       const waiterIndex = this.#waiters.findIndex((w) => w.socket === socket)
       if (waiterIndex === -1) {
@@ -914,7 +915,10 @@ class TcpRedisExecutor implements RedisExecutor {
   }
 
   async execute(args: ReadonlyArray<string>): Promise<unknown> {
-    for (;;) {
+    for (let attempt = 0; ; attempt += 1) {
+      if (attempt >= 10) {
+        throw new Error('Redis connection changed repeatedly; giving up after bounded retries')
+      }
       if (this.#closed) {
         throw new Error('Redis executor is closed')
       }
@@ -930,6 +934,7 @@ class TcpRedisExecutor implements RedisExecutor {
       if (this.#socket === socket) {
         return this.#rawOn(socket, args)
       }
+      await new Promise((resolve) => setTimeout(resolve, 5))
     }
   }
 
@@ -942,7 +947,7 @@ class TcpRedisExecutor implements RedisExecutor {
     this.#socket = undefined
     this.#connectingSocket = undefined
     this.#connecting = undefined
-    this.#buffer = Buffer.alloc(0)
+    this.#buffers.clear()
     for (const socket of sockets) {
       try {
         socket?.destroy(new Error('Redis executor is closed'))

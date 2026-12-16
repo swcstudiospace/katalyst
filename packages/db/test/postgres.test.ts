@@ -109,8 +109,9 @@ describe('postgres adapter', () => {
     const typed = createAsyncDb(createPostgresDatabase(client))
     const [stored] = await typed.insert(users).values({ email: 'x@y.z', name: 'X' }).returning()
     expect(stored?.id).toBe(7)
-    expect(calls[0]?.text).toContain('RETURNING *')
-    expect(calls[0]?.params).toEqual(['x@y.z', 'X'])
+    expect(calls[0]?.text).toBe('BEGIN')
+    expect(calls[1]?.text).toContain('RETURNING *')
+    expect(calls[1]?.params).toEqual(['x@y.z', 'X'])
   })
 })
 
@@ -300,7 +301,10 @@ describe('review regressions (Round 1)', () => {
 
   it('placeholder context: = ? ?| ? keeps numbering, exec rejects ? (F-6/F-7)', async () => {
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE a = ? ?| ?')).toBe(
-      'SELECT * FROM t WHERE a = $1 ?| $2',
+      'SELECT * FROM t WHERE a = $1 $2 ?| $3',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ? ?| ?')).toBe(
+      'SELECT * FROM t WHERE data ? $1 ?| $2',
     )
     expect(toPostgresPlaceholders("SELECT f(?, 'x'), ?")).toBe("SELECT f($1, 'x'), $2")
     const { client, calls } = scriptedClient([])
@@ -309,6 +313,10 @@ describe('review regressions (Round 1)', () => {
     expect(calls).toHaveLength(0)
     await expect(db.exec('SELECT $1')).rejects.toThrow('exec() takes no parameters')
     expect(calls).toHaveLength(0)
+    await expect(db.exec('SELECT * FROM t WHERE a = ? ?| ?')).rejects.toThrow(
+      'exec() takes no parameters',
+    )
+    await expect(db.exec("SELECT data ? 'k'")).resolves.toBeUndefined()
   })
 
   it('keeps ? after a string literal as JSONB operator, rejects null cursors and duplicate join tables', () => {
@@ -375,9 +383,13 @@ describe('review regressions (Round 1)', () => {
     expect(insertStatement(users, {}, true).sql).toContain('DEFAULT VALUES RETURNING *')
     expect(() => insertStatement(users, { 'x"y': 1 })).toThrow('Unknown column')
     expect(() => insertStatement(users, { naem: undefined })).toThrow('Unknown column')
-    expect(insertStatement(users, { email: 'a@b.c', name: 'A', age: undefined }).sql).not.toContain(
+    expect(insertStatement(users, { email: 'a@b.c', name: 'A', age: undefined }).sql).toContain(
       '"age"',
     )
+    expect(insertStatement(users, { email: 'a@b.c', name: 'A', age: undefined }).params).toContain(null)
+    expect(() => encodeCursor(10n as never)).toThrow('Invalid pagination cursor')
+    expect(() => encodeCursor(new Uint8Array(1) as never)).toThrow('Invalid pagination cursor')
+    expect(unjoinRow([users], { users__id: null, users__email: null, users__name: null, users__age: null, users__createdAt: null })).toEqual({ users: null })
     expect(() => updateStatement(users, { nope: 1 })).toThrow('Unknown column')
   })
 

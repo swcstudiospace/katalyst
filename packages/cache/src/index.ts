@@ -188,8 +188,16 @@ class MemoryCache implements Cache {
     }
     const existing = this.#inflight.get(key)
     if (existing) {
-      this.#misses += 1
-      return existing as Promise<T>
+      try {
+        return (await existing) as T
+      } catch {
+        if (this.#inflight.get(key) === existing) this.#inflight.delete(key)
+        const liveAfter = this.#liveTouch(key)
+        if (liveAfter !== undefined) {
+          this.#hits += 1
+          return liveAfter.value as T
+        }
+      }
     }
     this.#misses += 1
     const pending = (async () => {

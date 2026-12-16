@@ -165,7 +165,12 @@ class S3Storage implements StorageAdapter {
       'x-amz-content-sha256': payloadHash,
       'x-amz-date': datetime,
       ...(this.#sessionToken ? { 'x-amz-security-token': this.#sessionToken } : {}),
-      ...(options.headers ?? {}),
+    }
+    // Case-insensitive dedupe (F-13): a caller `Host`/`HOST` must not
+    // duplicate the signed `host`; the endpoint host is authoritative.
+    for (const [name, value] of Object.entries(options.headers ?? {})) {
+      const lower = name.toLowerCase()
+      if (lower !== 'host') headers[lower] = value
     }
     const signedNames = Object.keys(headers).sort()
     const canonicalHeaders = signedNames
@@ -297,19 +302,18 @@ class S3Storage implements StorageAdapter {
       return null
     }
     const sizeHeader = response.headers.get('content-length')
-    const size = sizeHeader === null ? Number.NaN : Number(sizeHeader)
+    const parsedSize = sizeHeader === null ? Number.NaN : Number(sizeHeader)
+    // Missing content-length (proxy-stripped) reads as size 0 rather
+    // than failing stat on an existing object (F-14).
+    const size = sizeHeader === null ? 0 : parsedSize
     if (!Number.isFinite(size) || size < 0) {
       throw new StorageError(
         's3_error',
         `S3 stat ${key} returned an invalid content-length: ${sizeHeader ?? '(missing)'}`,
       )
     }
-    const updatedAt = new Date(
-      response.headers.get('last-modified') ?? this.#now().toISOString(),
-    )
-    if (Number.isNaN(updatedAt.getTime())) {
-      throw new StorageError('s3_error', `S3 stat ${key} returned an invalid last-modified date`)
-    }
+    const parsedDate = new Date(response.headers.get('last-modified') ?? '')
+    const updatedAt = Number.isNaN(parsedDate.getTime()) ? this.#now() : parsedDate
     return {
       key,
       size,
