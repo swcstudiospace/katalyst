@@ -188,7 +188,15 @@ class MemoryCache implements Cache {
         ttlMs === undefined ? Number.POSITIVE_INFINITY : this.#clock.now() + Math.ceil(ttlMs),
       tags: options?.tags ?? [],
     }
+    // F-15: overwriting an already-expired entry counts that
+    // expiration here (mirroring the dead-store path above and the
+    // Redis adapter's #setImpl): #remove drops the old entry, so
+    // stats() could never recount it afterwards.
+    const wasExpired = this.#entries.get(key) !== undefined && this.#isExpired(this.#entries.get(key) as Entry)
     this.#remove(key)
+    if (wasExpired) {
+      this.#expirations += 1
+    }
     this.#entries.set(key, entry)
     for (const tag of entry.tags) {
       let keys = this.#tagIndex.get(tag)

@@ -191,6 +191,20 @@ export function describeCacheContract(
       expect(cache.stats().expirations).toBe(beforeExp + 1)
     })
 
+    it('overwriting an expired entry with a valid ttl counts the expiration once (F-15)', async () => {
+      const { cache, clock } = make()
+      await cache.set('k', 'x', { ttlMs: 1000 })
+      // Sample before expiry (stats() itself sweeps/counts expired).
+      const before = cache.stats().expirations
+      clock.advance(1000)
+      // No stats()/get() between expiry and the overwrite: the old
+      // entry is still present-but-expired when set() replaces it.
+      await cache.set('k', 'y', { ttlMs: 1000 })
+      expect(cache.stats().expirations).toBe(before + 1)
+      expect(await cache.get('k')).toBe('y')
+      expect(cache.stats().expirations).toBe(before + 1)
+    })
+
     it('getOrSet caches nothing when the factory rejects', async () => {
       const { cache } = make()
       await expect(

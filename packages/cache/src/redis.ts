@@ -861,12 +861,21 @@ class RedisCacheImpl implements RedisCache {
         }
         if (await this.#remove(key)) {
           removed += 1
+          // The corrupt envelope's tags are unknown, so #remove could
+          // not SREM this tag (F-7): drop its membership explicitly.
+          await this.#cmd('SREM', this.#tagKey(tag), key)
         } else {
           await this.#purgeStaleMembership(key)
+          // F-16: #remove also returns false when its CAS protected a
+          // concurrent replacement envelope. Only drop this tag's
+          // membership when the current entry is gone/corrupt or does
+          // not carry the tag — never strip it from a replacement
+          // that legitimately carries the tag.
+          const current = await this.#readRawTolerant(key)
+          if (!current?.t.includes(tag)) {
+            await this.#cmd('SREM', this.#tagKey(tag), key)
+          }
         }
-        // The corrupt envelope's tags are unknown, so #remove could
-        // not SREM this tag (F-7): drop its membership explicitly.
-        await this.#cmd('SREM', this.#tagKey(tag), key)
         continue
       }
       if (env?.t.includes(tag)) {
@@ -1574,12 +1583,27 @@ class TcpRedisExecutor implements RedisExecutor {
         try {
           return await this.#rawOn(socket, args)
         } catch (error) {
-          // Socket died between #ensure() and #rawOn: retry on the next generation like the mismatch branch below (F-8).
-          if (
+          // Socket died between #ensure() and #rawOn settling: retry
+          // on the next generation like the mismatch branch below
+          // (F-8). The 'socket is not connected' precheck cannot fire
+          // here (the synchronous #socket===socket check above just
+          // passed), so a dying socket instead surfaces write/close
+          // errors (EPIPE, ECONNRESET, 'Redis connection closed', …,
+          // i.e. an error carrying a Node socket `code` or a
+          // connection-closed message) with this generation gone or
+          // destroyed (F-17). Server -ERR replies, protocol errors
+          // and command timeouts carry no socket code and the socket
+          // is not gone for the first two, so they still propagate.
+          const code = (error as { code?: unknown } | null)?.code
+          const socketError =
             error instanceof Error &&
-            error.message.includes('socket is not connected') &&
-            !this.#closed
-          ) {
+            (typeof code === 'string' ||
+              error.message.includes('socket is not connected') ||
+              error.message.includes('connection closed') ||
+              error.message.includes('Socket is closed') ||
+              error.message.includes('write after destroy'))
+          const generationGone = this.#socket !== socket || socket.destroyed
+          if (error instanceof Error && socketError && generationGone && !this.#closed) {
             // Back off: #ensure() may hand back a fresh socket that
             // dies before #rawOn every time; retrying is attempt-
             // counted above, but must not tight-loop reconnects.
