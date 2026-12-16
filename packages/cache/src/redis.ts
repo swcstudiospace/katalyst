@@ -782,7 +782,8 @@ class RedisCacheImpl implements RedisCache {
         for (;;) {
           const peeked = await this.#peek<T>(key, { touch: false })
           if (peeked.found) return hit(peeked.value)
-          try {
+          // F-4: a Redis error is not an unlocked state: deliberately no catch here, so the error propagates and the caller fails closed instead of running the factory unlocked alongside a leader.
+          {
             const r = await this.#cmd('SET', lockKey, token, 'NX', 'PX', String(lockMs))
             if (asString(r) === 'OK') {
               acquired = true
@@ -795,10 +796,6 @@ class RedisCacheImpl implements RedisCache {
             // null) can never match the leader's stored envelope.
             const currentLock = asString(await this.#cmd('GET', lockKey))
             if (currentLock !== null) seenLockToken = currentLock
-          } catch (error) {
-            // A Redis error is not "no lock" (F-4): fail closed
-            // instead of running factory unlocked alongside a leader.
-            throw error
           }
           if (this.#clock.now() > deadline || this.#clock.now() > absoluteDeadline) break
           await new Promise((resolve) => setTimeout(resolve, 5))
@@ -832,8 +829,7 @@ class RedisCacheImpl implements RedisCache {
             // to mismatch and are the current cached value (F-19).
             const tokenMatches =
               stored !== undefined &&
-              (stored.o === undefined ||
-                (seenLockToken !== null && stored.o === seenLockToken))
+              (stored.o === undefined || (seenLockToken !== null && stored.o === seenLockToken))
             if (
               stored !== undefined &&
               tokenMatches &&
@@ -1326,7 +1322,7 @@ function assertDatabaseIndex(value: unknown, source: string): number {
   return value
 }
 
-function safeDecodeURIComponent(value: string, source: string): string {
+function safeDecodeURIComponent(value: string): string {
   try {
     return decodeURIComponent(value)
   } catch {
@@ -1344,7 +1340,7 @@ function resolveConnection(options: RedisConnectionOptions): ResolvedConnection 
     const url = new URL(options.url)
     let database = 0
     if (url.pathname.length > 1) {
-      const segment = safeDecodeURIComponent(url.pathname.slice(1), 'URL')
+      const segment = safeDecodeURIComponent(url.pathname.slice(1))
       // Fail fast in the constructor: Number('/abc')/Number('/1.5')
       // would otherwise be sent as `SELECT NaN`/`SELECT 1.5` on
       // first use, far from the bad URL.
@@ -1356,8 +1352,8 @@ function resolveConnection(options: RedisConnectionOptions): ResolvedConnection 
     fromUrl = {
       host: url.hostname,
       port: url.port ? Number(url.port) : 6379,
-      username: url.username ? safeDecodeURIComponent(url.username, 'URL userinfo') : undefined,
-      password: url.password ? safeDecodeURIComponent(url.password, 'URL userinfo') : undefined,
+      username: url.username ? safeDecodeURIComponent(url.username) : undefined,
+      password: url.password ? safeDecodeURIComponent(url.password) : undefined,
       database,
       tls: url.protocol === 'rediss:',
     }

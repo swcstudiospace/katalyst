@@ -297,6 +297,10 @@ function isJsonbOperatorPosition(emitted: string): boolean {
   if (/[A-Za-z0-9_]/.test(c)) {
     let ws = pw
     while (ws >= 0 && /[A-Za-z0-9_]/.test(emitted[ws] as string)) ws -= 1
+    // A trailing numbered placeholder is a bind, not an operand: a bare
+    // question mark after it is the next bind (the F-25 jsonpath case),
+    // never the JSONB operator, so F-19 ambiguity cannot arise.
+    if (emitted.charCodeAt(ws) === 36 && /^\d+$/.test(emitted.slice(ws + 1, pw + 1))) return false
     return !CLAUSE_KEYWORDS.has(emitted.slice(ws + 1, pw + 1).toUpperCase())
   }
   return false

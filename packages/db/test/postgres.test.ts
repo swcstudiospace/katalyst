@@ -490,7 +490,9 @@ describe('review regressions (Round 1)', () => {
       code: col.text().unique(),
     })
     const typed = createAsyncDb(createPostgresDatabase(scriptedClient([]).client))
-    await expect(typed.select(t).paginate(t.c.code, { limit: 1 })).rejects.toThrow(/NOT NULL UNIQUE/)
+    await expect(typed.select(t).paginate(t.c.code, { limit: 1 })).rejects.toThrow(
+      /NOT NULL UNIQUE/,
+    )
   })
 
   it('does not mistake $ inside an identifier for a dollar quote (F-9)', () => {

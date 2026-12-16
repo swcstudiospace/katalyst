@@ -541,9 +541,7 @@ class S3Storage implements StorageAdapter {
         // (complete open tag, optional xml decl) is inconclusive
         // regardless of the tail — non-whitespace junk/Message text
         // before a <Code> past the bound must not slip through.
-        new RegExp(String.raw`^(?:<\?xml[^>]*\?>\s*)?<${NS_PREFIX}Error(?:\s[^>]*)?>`).test(
-          trimmed,
-        )
+        new RegExp(String.raw`^(?:<\?xml[^>]*\?>\s*)?<${NS_PREFIX}Error(?:\s[^>]*)?>`).test(trimmed)
       if (inconclusive) {
         throw new StorageError('s3_error', `S3 PUT ${key} failed`)
       }
