@@ -192,7 +192,8 @@ class MemoryCache implements Cache {
     // expiration here (mirroring the dead-store path above and the
     // Redis adapter's #setImpl): #remove drops the old entry, so
     // stats() could never recount it afterwards.
-    const wasExpired = this.#entries.get(key) !== undefined && this.#isExpired(this.#entries.get(key) as Entry)
+    const prior = this.#entries.get(key)
+    const wasExpired = prior !== undefined && prior.expiresAt <= this.#clock.now()
     this.#remove(key)
     if (wasExpired) {
       this.#expirations += 1
@@ -269,7 +270,7 @@ class MemoryCache implements Cache {
           // Share the leader's rejection (F-15): concurrent callers
           // in this cohort must not become a new leader and run the
           // factory a second time. A later sequential call retries.
-          if (this.#inflight.get(key) === existing) this.#inflight.delete(key)
+          if (this.#inflight.get(key)?.promise === existing.promise) this.#inflight.delete(key)
           throw error
         }
       }
