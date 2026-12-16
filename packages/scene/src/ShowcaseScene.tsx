@@ -10,8 +10,10 @@
  * 1. Worker + WASM pool steps the field (`showcase-field`);
  * 2. no Worker → the main-thread fallback steps it, and the HUD
  *    says so (the backend toggle is disabled, never silent);
- * 3. no WebGL → the renderer construction itself throws (no
- *    throwaway probe canvas, motion-playbook 06) → static hero;
+ * 3. no WebGL → the throwaway probe canvas (`webglAvailable`,
+ *    run before `three` is imported) reports no usable context
+ *    or shader precision → static hero (renderer construction
+ *    failure in scene.ts is a second guard);
  * 4. reduced motion → one still frame, no beats, no scrub;
  * 5. no JS → the page's own content (this component renders an
  *    empty stage; the content lives outside it).
@@ -334,6 +336,12 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       // never a bare `update()` that leaves stale cubes/labels.
       let restorePending = false
       let contextLost = false
+      // Hoisted above createShowcaseScene: the context callbacks
+      // mutate these and can fire during its await, before the
+      // frame-loop wiring below runs.
+      let asleep = false
+      let lastInputAt = performance.now()
+      let startFrameLoop: (() => void) | null = null
       // Shared clock origin (assigned where the frame loop starts):
       // context-restore repaints must use the same relative base as
       // the loop, or update() derives a page-age dt spike.
@@ -386,15 +394,20 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
           reducedMotion,
           onContextLost: () => {
             contextLost = true
+            asleep = false
+            lastInputAt = performance.now()
             setPartial({ status: 'no-webgl', asleep: false })
           },
           onContextRestored: () => {
             contextLost = false
+            asleep = false
+            lastInputAt = performance.now()
             // Never flip to ready or resize/repaint synchronously:
             // ready is set inside the deferred callback only after
             // the repaint draws, so no frame shows a cleared
             // canvas under a ready status.
             scheduleRestoredRepaint()
+            startFrameLoop?.()
           },
         })
       } catch (error) {
@@ -732,13 +745,12 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       // every second because resuming animations also count as
       // activity in the original recipe. Form-submit hold is not
       // ported: no stage animation is driven by form submits here.
-      let asleep = false
-      let lastInputAt = performance.now()
       onWakeInput = (): void => {
         lastInputAt = performance.now()
         if (asleep) {
           asleep = false
           setPartial({ asleep: false })
+          startFrameLoop?.()
         }
       }
       const WAKE_EVENTS = [
@@ -766,6 +778,13 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         if (performance.now() - lastInputAt > 6000) {
           asleep = true
           setPartial({ asleep: true })
+          pendingReticle = null
+          cancelAnimationFrame(reticleRaf)
+          reticleRaf = 0
+          const reticle = reticleEl ?? reticleRef.current
+          if (reticle) {
+            reticle.style.visibility = 'hidden'
+          }
         }
       }, 1000)
 
@@ -784,8 +803,12 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       hudTimer = window.setInterval(pushHud, 500)
 
       const frame = (): void => {
+        raf = 0
+        if (cancelled || asleep) {
+          return
+        }
         raf = requestAnimationFrame(frame)
-        if (!visible || document.hidden || asleep || contextLost) {
+        if (!visible || document.hidden || contextLost) {
           return
         }
         // Replay a restore repaint deferred by a raced re-loss:
@@ -867,6 +890,12 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
               )
               setPartial({ telemetry: field.snapshot() })
             })
+        }
+      }
+
+      startFrameLoop = (): void => {
+        if (!cancelled && !reducedMotion && raf === 0) {
+          raf = requestAnimationFrame(frame)
         }
       }
 

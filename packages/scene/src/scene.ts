@@ -18,8 +18,10 @@
  *
  * Motion structure follows the motion-playbook stage recipe
  * (06-threejs-stages) as Spectrum's viewport does: a real
- * WebGLRenderer is constructed directly (no throwaway probe
- * canvas — construction failure is the signal), shader programs
+ * WebGLRenderer is constructed directly (the mount's throwaway
+ * probe canvas has already reported a usable context/precision
+ * before this module loads — construction failure here is a
+ * second signal), shader programs
  * compile via `compileAsync` + a culling-off prewarm render
  * before the first visible frame, and the camera is a rig —
  * orbit → drift → pitch → dolly → camera, one animated property
@@ -485,9 +487,10 @@ export async function createShowcaseScene(
   const cubeCount = clampCubeCount(options.cubeCount)
   const prefersReducedMotion =
     options.reducedMotion ?? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  // No WebGL probe canvas (motion-playbook 06): construct the real
-  // renderer and let a throw be the signal — the mount maps it to
-  // the static-hero fallback. Shader-error polling is off in
+  // The mount's throwaway probe canvas already reported a usable
+  // context/precision before importing three; construct the real
+  // renderer here as a second guard and let a throw be the signal
+  // — the mount maps it to the static-hero fallback. Shader-error polling is off in
   // production so compiles never stall the main thread synchronously.
   let renderer: THREE.WebGLRenderer
   try {
