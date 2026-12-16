@@ -70,19 +70,23 @@ interface WindowCounter {
   resetAt: number
 }
 
+const DEFAULT_MAX_TRACKED_KEYS = 10_000
+const SWEEP_MIN_INTERVAL_MS = 1_000
+const PERIODIC_SWEEP_MS = 60_000
+
 class MemoryStore implements RateLimitStore {
   readonly #entries = new Map<string, { value: unknown; expiresAt: number }>()
   readonly #now: () => Date
+  readonly #maxKeys: number
   #lastSweepAt = 0
-  #opsSinceSweep = 0
 
-  constructor(now: () => Date) {
+  constructor(now: () => Date, maxKeys: number = DEFAULT_MAX_TRACKED_KEYS) {
     this.#now = now
+    this.#maxKeys = Math.max(1, Math.floor(maxKeys))
   }
 
   #sweep(nowMs: number): void {
     this.#lastSweepAt = nowMs
-    this.#opsSinceSweep = 0
     for (const [key, entry] of this.#entries) {
       if (entry.expiresAt <= nowMs) {
         this.#entries.delete(key)
@@ -90,15 +94,27 @@ class MemoryStore implements RateLimitStore {
     }
   }
 
-  #maybeSweep(nowMs: number): void {
-    this.#opsSinceSweep += 1
-    // Sweep on op count / age only. A size trigger would re-fire
-    // on every op while >1024 unexpired keys remain (the sweep
-    // removes nothing), making each op O(n). Op-count triggering
-    // bounds sweeps to one per 256 ops.
-    if (this.#opsSinceSweep >= 256 || nowMs - this.#lastSweepAt >= 60_000) {
-      this.#sweep(nowMs)
+  /**
+   * Whether a NEW key may be inserted. Distinct keys are capped so
+   * rotating callers cannot grow the map (and sweep cost) without
+   * bound within a window: at capacity a sweep runs (throttled, so
+   * a full map costs one bounded scan per interval, not per op) and
+   * if nothing expired the new key is refused — `increment` then
+   * reports an over-limit counter (fail closed) instead of evicting
+   * a legitimate caller's bucket back to zero.
+   */
+  #roomForNewKey(nowMs: number): boolean {
+    if (this.#entries.size < this.#maxKeys) {
+      if (nowMs - this.#lastSweepAt >= PERIODIC_SWEEP_MS) {
+        this.#sweep(nowMs)
+      }
+      return true
     }
+    if (nowMs - this.#lastSweepAt < SWEEP_MIN_INTERVAL_MS) {
+      return false
+    }
+    this.#sweep(nowMs)
+    return this.#entries.size < this.#maxKeys
   }
 
   get<T>(key: string): Promise<T | undefined> {
@@ -114,13 +130,17 @@ class MemoryStore implements RateLimitStore {
   }
 
   set<T>(key: string, value: T, options?: { ttlMs?: number }): Promise<void> {
-    this.#maybeSweep(this.#now().getTime())
+    const nowMs = this.#now().getTime()
+    const existing = this.#entries.get(key)
+    const isNew = existing === undefined || existing.expiresAt <= nowMs
+    if (isNew && !this.#roomForNewKey(nowMs)) {
+      // The limiter fails closed on a throwing store.
+      throw new Error('rate-limit store is full')
+    }
     this.#entries.set(key, {
       value,
       expiresAt:
-        options?.ttlMs === undefined
-          ? Number.POSITIVE_INFINITY
-          : this.#now().getTime() + options.ttlMs,
+        options?.ttlMs === undefined ? Number.POSITIVE_INFINITY : nowMs + options.ttlMs,
     })
     return Promise.resolve()
   }
@@ -128,19 +148,27 @@ class MemoryStore implements RateLimitStore {
   increment(key: string, windowMs: number, nowMs: number): Promise<WindowCounter> {
     // Synchronous read-modify-write: no await between read and write,
     // so concurrent callers on this store cannot interleave.
-    this.#maybeSweep(nowMs)
     const entry = this.#entries.get(key)
-    let counter: WindowCounter
     if (
-      entry === undefined ||
-      entry.expiresAt <= nowMs ||
-      (entry.value as WindowCounter).resetAt <= nowMs
+      entry !== undefined &&
+      entry.expiresAt > nowMs &&
+      (entry.value as WindowCounter).resetAt > nowMs
     ) {
-      counter = { count: 1, resetAt: nowMs + windowMs }
-    } else {
       const existing = entry.value as WindowCounter
-      counter = { count: existing.count + 1, resetAt: existing.resetAt }
+      const counter = { count: existing.count + 1, resetAt: existing.resetAt }
+      this.#entries.set(key, { value: counter, expiresAt: counter.resetAt })
+      return Promise.resolve(counter)
     }
+    if (entry !== undefined) {
+      this.#entries.delete(key)
+    }
+    if (!this.#roomForNewKey(nowMs)) {
+      return Promise.resolve({
+        count: Number.MAX_SAFE_INTEGER,
+        resetAt: nowMs + windowMs,
+      })
+    }
+    const counter = { count: 1, resetAt: nowMs + windowMs }
     this.#entries.set(key, { value: counter, expiresAt: counter.resetAt })
     return Promise.resolve(counter)
   }

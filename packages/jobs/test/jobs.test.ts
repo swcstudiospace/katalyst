@@ -31,13 +31,14 @@ describe('cron schedules on the queue', () => {
     const clock = createFakeClock(new Date(2026, 0, 1, 0, 0, 30).getTime())
     const queue = createJobQueue({ clock })
     const seen: Array<string> = []
-    queue.register('tick', () => {
-      seen.push('tick')
+    queue.register('tick', (_data, context) => {
+      seen.push(String(context.scheduledFor))
     })
     queue.schedule('tick', '* * * * *', {})
     clock.advance(400 * 24 * 60 * 60 * 1000)
     await queue.drain()
-    expect(seen).toEqual(['tick'])
+    // Coalesced job is stamped `now`, not the ~10001st missed minute.
+    expect(seen).toEqual([String(clock.now())])
     await queue.close()
   })
 

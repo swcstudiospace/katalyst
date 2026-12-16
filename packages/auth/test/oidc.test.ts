@@ -178,4 +178,47 @@ describe('oidc verifier', () => {
       ),
     ).resolves.toMatchObject({ subject: 'subject-123' })
   })
+
+  it('rejects discovery documents issued for another issuer', async () => {
+    const evilIssuer: OidcFetch = (url) => {
+      if (url === `${ISSUER}/.well-known/openid-configuration`) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({ issuer: 'https://evil.example.test', jwks_uri: 'https://evil.example.test/jwks.json' }),
+        })
+      }
+      return fakeFetch(url)
+    }
+    await expect(
+      createOidcVerifier({ issuer: ISSUER, audience: AUDIENCE, fetch: evilIssuer, now: () => NOW }).verifyIdToken(
+        makeToken(validClaims()),
+      ),
+    ).rejects.toMatchObject({ code: 'oidc_discovery_failed' })
+  })
+
+  it('times out a hanging discovery fetch and bounds document size', async () => {
+    const hanging: OidcFetch = () => new Promise(() => undefined) as never
+    await expect(
+      createOidcVerifier({
+        issuer: ISSUER,
+        audience: AUDIENCE,
+        fetch: hanging,
+        fetchTimeoutMs: 10,
+        now: () => NOW,
+      }).verifyIdToken(makeToken(validClaims())),
+    ).rejects.toMatchObject({ code: 'oidc_discovery_failed' })
+    const oversize = {
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({}),
+      text: () => Promise.resolve('x'.repeat(1_000_001)),
+    } as unknown as ReturnType<OidcFetch> extends Promise<infer T> ? T : never
+    const oversizeFetch: OidcFetch = () => Promise.resolve(oversize)
+    await expect(
+      createOidcVerifier({ issuer: ISSUER, audience: AUDIENCE, fetch: oversizeFetch, now: () => NOW }).verifyIdToken(
+        makeToken(validClaims()),
+      ),
+    ).rejects.toMatchObject({ code: 'oidc_discovery_failed' })
+  })
 })

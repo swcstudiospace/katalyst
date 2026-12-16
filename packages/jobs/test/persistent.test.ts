@@ -150,6 +150,35 @@ describe('persistent queue', () => {
     reopened.dispose()
   })
 
+  it('skips unregistered earliest rows and still runs later known jobs', async () => {
+    const path = tempDbPath()
+    const first = createSqliteJobQueue(path)
+    first.register('ghost', () => undefined)
+    first.register('known', () => undefined)
+    await first.enqueue('ghost', {})
+    await first.enqueue('known', {})
+    first.dispose()
+
+    const reopened = createSqliteJobQueue(path)
+    const seen: Array<string> = []
+    reopened.register('known', () => {
+      seen.push('known')
+    })
+    await reopened.drain()
+    expect(seen).toEqual(['known'])
+    expect(reopened.stats()).toMatchObject({ due: 1, completed: 1 })
+    reopened.dispose()
+  })
+
+  it('dispose during a handler does not throw a raw SQLite error from drain', async () => {
+    const queue = createSqliteJobQueue(':memory:')
+    queue.register('self-disposing', () => {
+      queue.dispose()
+    })
+    await queue.enqueue('self-disposing', {})
+    await expect(queue.drain()).resolves.toBeUndefined()
+  })
+
   it('close/stats/deadLetters after dispose are lifecycle-safe', async () => {
     const queue = createSqliteJobQueue(':memory:')
     queue.register('tick', () => undefined)

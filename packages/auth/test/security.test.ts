@@ -108,6 +108,19 @@ describe('rate limiter', () => {
     expect((await limiter.check('live-1499')).allowed).toBe(true)
   })
 
+  it('bounds distinct tracked keys and fails closed at capacity', async () => {
+    let now = new Date('2026-12-14T00:00:00Z')
+    const limiter = createRateLimiter({ limit: 1, windowMs: 1000, now: () => now })
+    for (let i = 0; i < 10_000; i += 1) {
+      expect((await limiter.check(`cap-${i}`)).allowed).toBe(true)
+    }
+    // Store full of live keys: a brand-new key is denied, not inserted.
+    expect((await limiter.check('cap-overflow')).allowed).toBe(false)
+    // After the window passes, capacity frees and new keys count again.
+    now = new Date(now.getTime() + 2000)
+    expect((await limiter.check('cap-overflow')).allowed).toBe(true)
+  })
+
   it('assert throws with the denial result attached', async () => {
     const limiter = createRateLimiter({ limit: 1, windowMs: 1000 })
     await limiter.assert('k')

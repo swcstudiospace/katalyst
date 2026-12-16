@@ -17,18 +17,24 @@ const { logger } = createObservability()
 /* inside `.server()` handlers.                                       */
 /*                                                                    */
 /* CSRF posture: every state-changing request must echo the signed   */
-/* double-submit token, bound to the presented session id when one   */
-/* is carried and to the shared anonymous key otherwise (so the       */
-/* sign-in route itself is protected against login CSRF). The only   */
-/* exemptions are explicit: safe methods, a non-ambient Bearer       */
-/* Authorization header, and paths listed in CSRF_EXEMPT_PATHS.       */
-/* Missing `katalyst_session` alone never exempts a request.         */
+/* double-submit token, bound to the authenticated session id when   */
+/* one is carried and otherwise to a per-visitor anonymous key (a    */
+/* random visitor cookie minted on safe responses, never a key       */
+/* shared across anonymous callers), so the sign-in route itself is  */
+/* protected against login CSRF. The only exemptions are explicit:   */
+/* safe methods, a non-ambient Bearer Authorization header, and      */
+/* paths listed in CSRF_EXEMPT_PATHS. Missing `katalyst_session`     */
+/* alone never exempts a request.                                    */
 /*                                                                    */
 /* Rate limiting applies to `/api/*` only, keyed by the session id   */
 /* only after the token authenticates against the session store     */
 /* (a forged or spoofed cookie prefix never earns its own bucket),   */
-/* else the trusted `x-forwarded-for` hop, else a shared anonymous   */
-/* bucket. Secrets/limits come from the env contract                 */
+/* else the client hop left of the trusted proxies when              */
+/* TRUSTED_PROXY_HOPS >= 1 (the header is ignored entirely at 0),    */
+/* else the per-visitor anonymous key, else the shared anonymous     */
+/* bucket — which is additionally capped by a global anonymous       */
+/* limiter so rotating cookies/headers cannot mint unlimited         */
+/* attempts. Secrets/limits come from the env contract               */
 /* (CSRF_SECRET, RATE_LIMIT_PER_MINUTE in ../env.ts); an unset         */
 /* CSRF secret means a per-boot random one (development posture,      */
 /* logged loudly) so the template runs unconfigured without ever      */
@@ -43,9 +49,22 @@ if (process.env.CSRF_SECRET === undefined) {
 }
 export const csrf = createCsrfProtection({ secret: csrfSecret })
 
-const perMinute = Number(process.env.RATE_LIMIT_PER_MINUTE ?? '120')
+const perMinuteRaw = Number(process.env.RATE_LIMIT_PER_MINUTE ?? '120')
+const perMinute = Number.isInteger(perMinuteRaw) && perMinuteRaw > 0 ? perMinuteRaw : 120
 export const apiRateLimiter = createRateLimiter({
-  limit: Number.isInteger(perMinute) && perMinute > 0 ? perMinute : 120,
+  limit: perMinute,
+  windowMs: 60_000,
+})
+
+/**
+ * Ceiling for callers with no trustworthy identity (no session and
+ * no trusted client IP): rotating visitor cookies still lands here,
+ * so anonymous attempts stay bounded in aggregate. Sized above the
+ * per-key limit so ordinary distinct visitors do not share fate at
+ * the per-key threshold.
+ */
+export const anonymousGlobalRateLimiter = createRateLimiter({
+  limit: perMinute * 10,
   windowMs: 60_000,
 })
 
@@ -67,8 +86,42 @@ export function csrfChallengeApplies(request: Request): boolean {
 /** Explicit per-route CSRF exemptions. Empty by default: add a path here only as a deliberate decision. */
 export const CSRF_EXEMPT_PATHS: ReadonlySet<string> = new Set<string>()
 
-/** Session key for requests carrying no session cookie: the shared anonymous key tokens are issued under on safe responses. */
-export const ANONYMOUS_SESSION_KEY = 'anonymous'
+/** Cookie carrying the per-visitor anonymous id (random, server-minted on safe responses). */
+export const ANONYMOUS_VISITOR_COOKIE = 'katalyst-anon'
+const VISITOR_ID = /^[A-Za-z0-9_-]{16,64}$/
+
+/** Per-visitor anonymous key (`anon:<id>`) from the visitor cookie, or null. */
+export function anonymousVisitorKey(request: Request): string | null {
+  const id = readCookie(request.headers.get('cookie'), ANONYMOUS_VISITOR_COOKIE)
+  return id !== undefined && VISITOR_ID.test(id) ? `anon:${id}` : null
+}
+
+/** Mint a fresh per-visitor anonymous identity. */
+export function mintAnonymousVisitor(): { id: string; key: string } {
+  const id = randomBytes(24).toString('base64url')
+  return { id, key: `anon:${id}` }
+}
+
+/**
+ * CSRF minting key for a safe response: the authenticated session
+ * id, else the visitor key, else a freshly minted visitor (whose
+ * cookie id the caller sets alongside the CSRF cookie). Never a
+ * key shared across anonymous callers.
+ */
+export async function csrfSessionKeyForMint(
+  request: Request,
+): Promise<{ sessionKey: string; visitorCookieId?: string }> {
+  const session = await authenticatedSessionKey(request)
+  if (session !== null) {
+    return { sessionKey: session }
+  }
+  const visitor = anonymousVisitorKey(request)
+  if (visitor !== null) {
+    return { sessionKey: visitor }
+  }
+  const minted = mintAnonymousVisitor()
+  return { sessionKey: minted.key, visitorCookieId: minted.id }
+}
 
 function isCsrfExempt(request: Request): boolean {
   // A Bearer token is not ambient authority (a cross-site form cannot
@@ -96,11 +149,17 @@ export async function csrfRequestAllowed(request: Request): Promise<boolean> {
     return true
   }
   // Bind verification to the same key the middleware mints for:
-  // the authenticated session id, else the anonymous key. The
-  // unverified cookie prefix (csrfSessionKey) must never be used
-  // here — for an expired/forged cookie it diverges from the
-  // issued key and the client could never recover.
-  const sessionKey = (await authenticatedSessionKey(request)) ?? ANONYMOUS_SESSION_KEY
+  // the authenticated session id, else this visitor's anonymous
+  // key. A session-less caller with no visitor cookie has no key
+  // any minted token can verify against — it must fetch one (and
+  // its visitor cookie) on a safe request first. The unverified
+  // cookie prefix (csrfSessionKey) must never be used here — for
+  // an expired/forged cookie it diverges from the issued key and
+  // the client could never recover.
+  const sessionKey = (await authenticatedSessionKey(request)) ?? anonymousVisitorKey(request)
+  if (sessionKey === null) {
+    return false
+  }
   return csrf.check({
     method: request.method,
     cookieToken: readCookie(request.headers.get('cookie'), csrf.cookieName),
@@ -149,10 +208,35 @@ export async function rateLimitKey(request: Request): Promise<string> {
     return `session:${session}`
   }
   const hops = trustedProxyHops()
-  const forwarded = request.headers.get('x-forwarded-for')
-  const parts = forwarded?.split(',').map((part) => part.trim()).filter(Boolean) ?? []
-  const client = parts[parts.length - 1 - hops]
-  return client ? `ip:${client}` : 'anonymous'
+  if (hops > 0) {
+    const forwarded = request.headers.get('x-forwarded-for')
+    const parts = forwarded?.split(',').map((part) => part.trim()).filter(Boolean) ?? []
+    const client = parts[parts.length - 1 - hops]
+    if (client) {
+      return `ip:${client}`
+    }
+  }
+  // No trustworthy IP (header ignored at hops=0, or too short to
+  // reach past the trusted proxies): distinguish visitors by their
+  // minted visitor cookie rather than one shared bucket. Callers
+  // with neither still share 'anonymous' — see the global ceiling
+  // in checkApiRateLimit.
+  return anonymousVisitorKey(request) ?? 'anonymous'
+}
+
+/**
+ * Layered `/api/*` check: the per-key limiter, plus for callers
+ * with no session/trusted-IP identity a global anonymous ceiling
+ * so rotating visitor cookies cannot reset the budget.
+ */
+export async function checkApiRateLimit(request: Request) {
+  const key = await rateLimitKey(request)
+  const result = await apiRateLimiter.check(key)
+  if (!result.allowed || key.startsWith('session:') || key.startsWith('ip:')) {
+    return result
+  }
+  const global = await anonymousGlobalRateLimiter.check('anonymous-global')
+  return global.allowed ? result : global
 }
 
 export { rateLimitHeaders, readCookie }

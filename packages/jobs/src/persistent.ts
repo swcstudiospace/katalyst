@@ -413,7 +413,10 @@ class SqliteJobQueue implements PersistentJobQueue {
         if (missed > MAX_CRON_CATCHUP_ITERATIONS) {
           // Long outage/clock jump: fast-forward to the next
           // occurrence after now instead of stepping every missed
-          // minute (coalescing above still fires one job).
+          // minute (coalescing above still fires one job). The
+          // coalesced job fires at `now`, not at the ~10001st
+          // missed occurrence `latestFireAt` currently holds.
+          latestFireAt = now
           nextAt = nextCronTime(schedule, new Date(now)).getTime()
           break
         }
@@ -443,18 +446,20 @@ class SqliteJobQueue implements PersistentJobQueue {
       }
       this.#fireSchedules()
       const now = this.#clock.now()
-      const row = this.#db
-        .prepare(
-          'SELECT id, name, data, attempts, max_attempts, backoff_ms, run_at, seq, enqueued_at FROM katalyst_jobs WHERE run_at <= ? ORDER BY run_at, seq LIMIT 1',
-        )
-        .get(now) as unknown as JobRow | undefined
-      if (row === undefined) {
+      // Skip due rows whose handler is not registered here (left
+      // queued untouched for a future process) instead of letting
+      // the earliest such row head-of-line block every later job.
+      const names = [...this.#handlers.keys()]
+      if (names.length === 0) {
         return
       }
-      if (!this.#handlers.has(row.name)) {
-        // Persisted by a previous process; handler not (yet)
-        // registered here. Leave the row queued untouched — do
-        // not consume attempts or dead-letter a job that never ran.
+      const placeholders = names.map(() => '?').join(', ')
+      const row = this.#db
+        .prepare(
+          `SELECT id, name, data, attempts, max_attempts, backoff_ms, run_at, seq, enqueued_at FROM katalyst_jobs WHERE run_at <= ? AND name IN (${placeholders}) ORDER BY run_at, seq LIMIT 1`,
+        )
+        .get(now, ...names) as unknown as JobRow | undefined
+      if (row === undefined) {
         return
       }
       executions += 1
@@ -493,8 +498,17 @@ class SqliteJobQueue implements PersistentJobQueue {
         attempt,
         scheduledFor: row.run_at,
       })
+      // dispose() during the handler closed the DB: skip the
+      // completed-counter write instead of throwing on it and
+      // falling into the failure path with a dead handle.
+      if (this.#disposed) {
+        return
+      }
       this.#nextCounter('completed')
     } catch (error) {
+      if (this.#disposed) {
+        return
+      }
       if (attempt >= row.max_attempts) {
         const letter: DeadLetter = {
           id: row.id,

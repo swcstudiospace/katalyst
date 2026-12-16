@@ -35,25 +35,32 @@ export const requestContextMiddleware = createMiddleware({ type: 'request' }).se
 export const csrfMiddleware = createMiddleware({ type: 'request' }).server(
   async ({ next, request }) => {
     const {
-      ANONYMOUS_SESSION_KEY,
-      authenticatedSessionKey,
+      ANONYMOUS_VISITOR_COOKIE,
       csrf,
       csrfRequestAllowed,
+      csrfSessionKeyForMint,
       readCookie,
     } = await import('./security')
     if (!(await csrfRequestAllowed(request))) {
       return Response.json({ error: 'csrf_failed' }, { status: 403 })
     }
     const result = await next()
-    const sessionKey = (await authenticatedSessionKey(request)) ?? ANONYMOUS_SESSION_KEY
     if (request.method.toUpperCase() === 'GET') {
-      const existing = readCookie(request.headers.get('cookie'), csrf.cookieName)
-      if (existing === undefined || !csrf.verify(existing, sessionKey)) {
-        const secure =
-          new URL(request.url).protocol === 'https:' || process.env.NODE_ENV === 'production'
+      const { sessionKey, visitorCookieId } = await csrfSessionKeyForMint(request)
+      const secure =
+        new URL(request.url).protocol === 'https:' || process.env.NODE_ENV === 'production'
+      const flags = `Path=/; SameSite=Lax${secure ? '; Secure' : ''}`
+      if (visitorCookieId !== undefined) {
         result.response.headers.append(
           'set-cookie',
-          `${csrf.cookieName}=${encodeURIComponent(csrf.issue(sessionKey))}; Path=/; SameSite=Lax${secure ? '; Secure' : ''}`,
+          `${ANONYMOUS_VISITOR_COOKIE}=${encodeURIComponent(visitorCookieId)}; ${flags}; HttpOnly`,
+        )
+      }
+      const existing = readCookie(request.headers.get('cookie'), csrf.cookieName)
+      if (existing === undefined || !csrf.verify(existing, sessionKey)) {
+        result.response.headers.append(
+          'set-cookie',
+          `${csrf.cookieName}=${encodeURIComponent(csrf.issue(sessionKey))}; ${flags}`,
         )
       }
     }
@@ -63,12 +70,12 @@ export const csrfMiddleware = createMiddleware({ type: 'request' }).server(
 
 export const rateLimitMiddleware = createMiddleware({ type: 'request' }).server(
   async ({ next, request }) => {
-    const { apiRateLimiter, rateLimitHeaders, rateLimitKey } = await import('./security')
+    const { checkApiRateLimit, rateLimitHeaders } = await import('./security')
     const path = new URL(request.url).pathname
     if (!path.startsWith('/api/')) {
       return next()
     }
-    const result = await apiRateLimiter.check(await rateLimitKey(request))
+    const result = await checkApiRateLimit(request)
     if (!result.allowed) {
       return Response.json(
         { error: 'rate_limited' },

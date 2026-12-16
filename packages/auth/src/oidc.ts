@@ -63,6 +63,8 @@ export interface OidcVerifierOptions {
   clockToleranceSec?: number
   /** JWKS cache lifetime. Default 10 minutes. */
   jwksCacheTtlMs?: number
+  /** Timeout for discovery/JWKS fetches. Default 5000ms. */
+  fetchTimeoutMs?: number
 }
 
 export interface OidcVerifier {
@@ -102,38 +104,89 @@ class Verifier implements OidcVerifier {
   #keysInflight: Promise<Map<string, Jwk>> | undefined
   #lastKidMissRefreshAt = 0
 
+  readonly #fetchTimeoutMs: number
+
   constructor(options: OidcVerifierOptions) {
     this.#issuer = options.issuer.replace(/\/$/, '')
     this.#audience = options.audience
     this.#jwksUri = options.jwksUri
     this.#fetch =
       options.fetch ?? (async (url: string) => (globalThis as { fetch: OidcFetch }).fetch(url))
+    this.#fetchTimeoutMs =
+      options.fetchTimeoutMs !== undefined && options.fetchTimeoutMs > 0
+        ? options.fetchTimeoutMs
+        : 5000
     this.#now = options.now ?? (() => new Date())
     this.#toleranceSec = options.clockToleranceSec ?? 60
     this.#cacheTtlMs = options.jwksCacheTtlMs ?? 10 * 60 * 1000
+  }
+
+  /** Fetch + JSON-parse with a hard timeout and a 1MB body-size bound. */
+  async #fetchJson(url: string, errorCode: string): Promise<unknown> {
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        controller.abort()
+        reject(new Error('fetch timed out'))
+      }, this.#fetchTimeoutMs)
+    })
+    let response: { ok: boolean; status: number; json(): Promise<unknown>; text?: () => Promise<string> }
+    try {
+      const fetchWithSignal = this.#fetch as (
+        u: string,
+        init?: { signal: AbortSignal },
+      ) => Promise<typeof response>
+      response = await Promise.race([fetchWithSignal(url, { signal: controller.signal }), timeout])
+    } catch {
+      throw new OidcError(errorCode, 'OIDC fetch failed or timed out')
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+    if (!response.ok) {
+      throw new OidcError(errorCode, `OIDC fetch failed with HTTP ${response.status}`)
+    }
+    try {
+      if (typeof response.text === 'function') {
+        const text = await response.text()
+        if (text.length > 1_000_000) {
+          throw new OidcError(errorCode, 'OIDC document exceeds the size bound')
+        }
+        return JSON.parse(text) as unknown
+      }
+      const parsed: unknown = await response.json()
+      if (JSON.stringify(parsed).length > 1_000_000) {
+        throw new OidcError(errorCode, 'OIDC document exceeds the size bound')
+      }
+      return parsed
+    } catch (error) {
+      if (error instanceof OidcError) throw error
+      throw new OidcError(errorCode, 'OIDC document is not valid JSON')
+    }
   }
 
   async #discoverJwksUri(): Promise<string> {
     if (this.#jwksUri) {
       return this.#jwksUri
     }
-    let config: { jwks_uri?: unknown }
-    try {
-      const response = await this.#fetch(`${this.#issuer}/.well-known/openid-configuration`)
-      if (!response.ok) {
-        throw new OidcError(
-          'oidc_discovery_failed',
-          `OIDC discovery failed with HTTP ${response.status}`,
-        )
-      }
-      const parsed: unknown = await response.json()
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        throw new OidcError('oidc_discovery_failed', 'OIDC discovery document is not a JSON object')
-      }
-      config = parsed as { jwks_uri?: unknown }
-    } catch (error) {
-      if (error instanceof OidcError) throw error
-      throw new OidcError('oidc_discovery_failed', 'OIDC discovery request failed')
+    const parsed: unknown = await this.#fetchJson(
+      `${this.#issuer}/.well-known/openid-configuration`,
+      'oidc_discovery_failed',
+    )
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      throw new OidcError('oidc_discovery_failed', 'OIDC discovery document is not a JSON object')
+    }
+    const config = parsed as { issuer?: unknown; jwks_uri?: unknown }
+    // Never trust a discovery document minted for another issuer:
+    // its jwks_uri would point key fetching at the wrong authority.
+    if (
+      typeof config.issuer !== 'string' ||
+      config.issuer.replace(/\/$/, '') !== this.#issuer
+    ) {
+      throw new OidcError(
+        'oidc_discovery_failed',
+        'OIDC discovery document issuer does not match the configured issuer',
+      )
     }
     if (typeof config.jwks_uri !== 'string') {
       throw new OidcError('oidc_discovery_failed', 'OIDC discovery document has no jwks_uri')
@@ -151,22 +204,12 @@ class Verifier implements OidcVerifier {
       return this.#keysInflight
     }
     const inflight = (async (): Promise<Map<string, Jwk>> => {
-      let body: { keys?: unknown }
-      try {
-        const uri = await this.#discoverJwksUri()
-        const response = await this.#fetch(uri)
-        if (!response.ok) {
-          throw new OidcError('oidc_jwks_failed', `JWKS fetch failed with HTTP ${response.status}`)
-        }
-        const parsed: unknown = await response.json()
-        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-          throw new OidcError('oidc_jwks_failed', 'JWKS document is not a JSON object')
-        }
-        body = parsed as { keys?: unknown }
-      } catch (error) {
-        if (error instanceof OidcError) throw error
-        throw new OidcError('oidc_jwks_failed', 'JWKS request failed')
+      const uri = await this.#discoverJwksUri()
+      const parsed: unknown = await this.#fetchJson(uri, 'oidc_jwks_failed')
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        throw new OidcError('oidc_jwks_failed', 'JWKS document is not a JSON object')
       }
+      const body = parsed as { keys?: unknown }
       if (!Array.isArray(body.keys)) {
         throw new OidcError('oidc_jwks_failed', 'JWKS document has no keys array')
       }

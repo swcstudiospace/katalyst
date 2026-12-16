@@ -282,6 +282,10 @@ class InProcessJobQueue implements JobQueue {
         latestFireAt = entry.nextAt
         missed += 1
         if (missed > MAX_CRON_CATCHUP_ITERATIONS) {
+          // Coalesced job fires at `now` (the latest missed occurrence
+          // is unknown without stepping every miss), not at the
+          // ~10001st missed occurrence `latestFireAt` currently holds.
+          latestFireAt = now
           entry.nextAt = nextCronTime(entry.schedule, new Date(now)).getTime()
           break
         }

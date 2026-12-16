@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@rstest/core'
 import { getAuthService } from '../src/auth'
-import { ANONYMOUS_SESSION_KEY, csrf, csrfRequestAllowed, csrfSessionKey, rateLimitKey } from '../src/security'
+import { csrf, csrfRequestAllowed, csrfSessionKey, rateLimitKey } from '../src/security'
 
 function request(
   init: { method?: string; cookie?: string; headers?: Record<string, string>; url?: string } = {},
@@ -15,6 +15,9 @@ function request(
 }
 
 const SESSION = 'katalyst_session=session-123.secret-value'
+const VISITOR_ID = 'visitor-1234567890abcdef'
+const VISITOR = `katalyst-anon=${VISITOR_ID}`
+const VISITOR_KEY = `anon:${VISITOR_ID}`
 
 describe('csrf session binding', () => {
   it('derives the session key from the session id half of the token', () => {
@@ -24,28 +27,39 @@ describe('csrf session binding', () => {
 
   it('challenges session-cookie mutations without a matching token pair', async () => {
     // SESSION is not an authenticated session, so the minting key
-    // is anonymous — the same key csrfMiddleware issues on GET.
-    const token = csrf.issue(ANONYMOUS_SESSION_KEY)
+    // is this visitor's anonymous key — the key csrfMiddleware
+    // issues tokens under on GET for this visitor.
+    const token = csrf.issue(VISITOR_KEY)
     expect(await csrfRequestAllowed(request({ method: 'GET', cookie: SESSION }))).toBe(true)
     expect(await csrfRequestAllowed(request({ method: 'POST', cookie: SESSION }))).toBe(false)
     expect(
       await csrfRequestAllowed(
         request({
           method: 'POST',
-          cookie: `${SESSION}; ${csrf.cookieName}=${encodeURIComponent(token)}`,
+          cookie: `${SESSION}; ${VISITOR}; ${csrf.cookieName}=${encodeURIComponent(token)}`,
           headers: { [csrf.headerName]: token },
         }),
       ),
     ).toBe(true)
-    // A token bound to the unverified cookie prefix must not pass:
-    // the client recovers via the anonymous-bound token issued above.
+    // A token bound to the unverified cookie prefix must not pass,
+    // nor may a token bound to the shared 'anonymous' key.
     const forgedBound = csrf.issue('session-123')
     expect(
       await csrfRequestAllowed(
         request({
           method: 'POST',
-          cookie: `${SESSION}; ${csrf.cookieName}=${encodeURIComponent(forgedBound)}`,
+          cookie: `${SESSION}; ${VISITOR}; ${csrf.cookieName}=${encodeURIComponent(forgedBound)}`,
           headers: { [csrf.headerName]: forgedBound },
+        }),
+      ),
+    ).toBe(false)
+    const sharedBound = csrf.issue('anonymous')
+    expect(
+      await csrfRequestAllowed(
+        request({
+          method: 'POST',
+          cookie: `${SESSION}; ${VISITOR}; ${csrf.cookieName}=${encodeURIComponent(sharedBound)}`,
+          headers: { [csrf.headerName]: sharedBound },
         }),
       ),
     ).toBe(false)
@@ -62,14 +76,27 @@ describe('csrf session binding', () => {
         request({ method: 'POST', headers: { authorization: 'Basic dXNlcjpwYXNz' } }),
       ),
     ).toBe(false)
-    // Anonymous double-submit pair bound to the anonymous key passes, incl. sign-in.
-    const anon = csrf.issue(ANONYMOUS_SESSION_KEY)
+    // No visitor cookie: no anonymous key exists to verify against,
+    // even with a pair bound to the old shared 'anonymous' key.
+    const shared = csrf.issue('anonymous')
     expect(
       await csrfRequestAllowed(
         request({
           method: 'POST',
           url: 'http://localhost/api/sign-in',
-          cookie: `${csrf.cookieName}=${encodeURIComponent(anon)}`,
+          cookie: `${csrf.cookieName}=${encodeURIComponent(shared)}`,
+          headers: { [csrf.headerName]: shared },
+        }),
+      ),
+    ).toBe(false)
+    // This visitor's own double-submit pair passes, incl. sign-in.
+    const anon = csrf.issue(VISITOR_KEY)
+    expect(
+      await csrfRequestAllowed(
+        request({
+          method: 'POST',
+          url: 'http://localhost/api/sign-in',
+          cookie: `${VISITOR}; ${csrf.cookieName}=${encodeURIComponent(anon)}`,
           headers: { [csrf.headerName]: anon },
         }),
       ),
@@ -110,11 +137,16 @@ describe('rate limit identity', () => {
     expect(
       await rateLimitKey(request({ cookie: `katalyst_session=${sessionId}.wrong-secret` })),
     ).toBe('anonymous')
-    // No trusted hops configured: key by the rightmost (closest-peer)
-    // XFF entry so callers do not share one exhaustible bucket.
+    // No trusted hops configured: X-Forwarded-For is ignored entirely
+    // (it is client-controlled), so rotating it earns no fresh bucket.
     expect(
       await rateLimitKey(request({ headers: { 'x-forwarded-for': '203.0.113.7, 10.0.0.1' } })),
-    ).toBe('ip:10.0.0.1')
+    ).toBe('anonymous')
+    expect(
+      await rateLimitKey(request({ headers: { 'x-forwarded-for': '198.51.100.9' } })),
+    ).toBe('anonymous')
+    // Distinct visitors get distinct buckets via the visitor cookie.
+    expect(await rateLimitKey(request({ cookie: VISITOR }))).toBe(VISITOR_KEY)
     expect(await rateLimitKey(request())).toBe('anonymous')
     const previous = process.env.TRUSTED_PROXY_HOPS
     process.env.TRUSTED_PROXY_HOPS = '1'
