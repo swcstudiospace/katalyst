@@ -320,7 +320,6 @@ class S3Storage implements StorageAdapter {
   readonly #now: () => Date
   readonly #signer: CapabilitySigner
   readonly #sessionToken: string | undefined
-  readonly #host: string
 
   constructor(options: S3StorageOptions) {
     // Bucket names that could normalize away in URL construction (F-16).
@@ -342,12 +341,10 @@ class S3Storage implements StorageAdapter {
     // URI is byte-identical to the path actually sent.
     const endpointUrl = new URL(options.endpoint ?? `https://s3.${options.region}.amazonaws.com`)
     const pathPrefix = endpointUrl.pathname.replace(/\/+$/, '')
-    // F-23: sign exactly the URL-normalized host (URL.host strips
-    // userinfo and default ports, e.g. an explicit `:443`). The
-    // endpoint persisted below is rebuilt from that same normalized
-    // host, so the href handed to fetch carries the identical
-    // authority — signed host always equals transmitted host.
-    this.#host = endpointUrl.host
+    // F-23/F-28: the endpoint persisted below is rebuilt from the
+    // URL-normalized host (URL.host strips userinfo and default
+    // ports, e.g. an explicit `:443`), and #request signs
+    // parsedUrl.host of the exact URL handed to fetch.
     this.#options = {
       bucket: options.bucket,
       region: options.region,
@@ -406,7 +403,10 @@ class S3Storage implements StorageAdapter {
     const parsedUrl = new URL(`${endpoint}${urlPath}${canonicalQuery ? `?${canonicalQuery}` : ''}`)
     const canonicalUri = parsedUrl.pathname
     const url = parsedUrl.href
-    const host = this.#host
+    // F-28: sign the host of the exact URL transmitted to fetch
+    // (parsedUrl.host, URL-normalized in lockstep with href), so
+    // signed and transmitted authorities cannot diverge.
+    const host = parsedUrl.host
     const body = options.body ?? new Uint8Array(0)
     const payloadHash = sha256Hex(body)
     const { datetime, datestamp } = amzDateTime(this.#now())
@@ -526,6 +526,11 @@ class S3Storage implements StorageAdapter {
       const trimmed = putBody.replace(/^﻿/, '').trimStart()
       const inconclusive =
         trimmed === '' ||
+        // F-27: a lone partial tag opening at the bound ('<',
+        // '<?', '<Erro' after whitespace padding, an unterminated
+        // xml decl) could still be the start of an error document
+        // whose <Code> lies past the probe — fail closed.
+        /^<[^>]*$/.test(trimmed) ||
         /^<\?xml[^>]*$/.test(trimmed) ||
         /^<\?xml[^>]*\?>\s*(<[^>]*)?$/.test(trimmed) ||
         new RegExp(String.raw`^<\?xml[^>]*\?>\s*<${NS_PREFIX}Error(?:\s[^>]*)?>\s*(<[^>]*)?$`).test(

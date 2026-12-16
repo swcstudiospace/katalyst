@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { Database, RunResult, SqlValue } from './index'
 import type { ColumnRef, InsertOf, RowOf, TableDef } from './schema'
 
@@ -23,12 +24,19 @@ import type { ColumnRef, InsertOf, RowOf, TableDef } from './schema'
  * cast-supplied `{sql, params}` literal is rejected instead of being
  * interpolated as raw SQL.
  */
+const CONDITION_BRAND = Symbol('katalyst.condition')
+
+// F-18: branded (opaque) at compile time too — a structural
+// `{sql, params}` literal no longer satisfies `Condition`, so the
+// registry-only runtime requirement is visible to TypeScript
+// callers instead of surfacing as a runtime 'not trusted' throw.
+// Mint via eq()/condition()/typed helpers (cast through unknown
+// only inside makeCondition).
 export interface Condition {
   readonly sql: string
   readonly params: ReadonlyArray<SqlValue>
+  readonly [CONDITION_BRAND]: true
 }
-
-const CONDITION_BRAND = Symbol('katalyst.condition')
 // Identity registry: a branded symbol can be copied onto a forged
 // object via Object.getOwnPropertySymbols/spread, so the brand alone
 // is not proof. Only objects minted here are registered.
@@ -38,7 +46,7 @@ function makeCondition(sql: string, params: ReadonlyArray<SqlValue>): Condition 
   const condition = { sql, params: Object.freeze([...params] as Array<SqlValue>) }
   Object.defineProperty(condition, CONDITION_BRAND, { value: true, enumerable: false })
   CONDITION_REGISTRY.add(condition)
-  return Object.freeze(condition)
+  return Object.freeze(condition) as unknown as Condition
 }
 
 /**
@@ -314,7 +322,11 @@ export function assertPaginableKey(table: TableDef, key: ColumnRef<unknown>): vo
   // may hold multiple NULLs in Postgres/SQLite, and paginate's
   // IS NOT NULL gate would silently make those rows unreachable.
   // Require NOT NULL instead of omitting data without notice.
-  if (col.isPrimaryKey !== true && col.isNullable === true) {
+  // F-23: require an explicit NOT NULL declaration (isNullable
+  // === false); shapes that do not accurately report nullability
+  // (undefined) must fail closed rather than silently exclude
+  // NULL-key rows through cursor chains.
+  if (col.isPrimaryKey !== true && col.isNullable !== false) {
     throw new Error(
       `paginate() key "${key.name}" on "${table.name}" must be a PRIMARY KEY or a NOT NULL UNIQUE column: rows with NULL keys are excluded by keyset pagination and would be permanently unreachable via nextCursor chains`,
     )
@@ -520,24 +532,58 @@ export function assertCount(value: number, what: string): number {
  * injectable) but can skip/probe ranges within whatever the
  * caller's own authorization already allows.
  */
-export function encodeCursor(value: SqlValue): string {
+function cursorSignature(payload: string, secret: string): string {
+  return createHmac('sha256', secret).update(payload).digest().toString('base64url')
+}
+
+export function encodeCursor(value: SqlValue, secret?: string): string {
   if (value === null || value === undefined) {
     throw new Error('Invalid pagination cursor: NULL keys are not paginable')
   }
   // bigint keys (int8 beyond 2^53) travel as decimal strings tagged
   // 'bigint' so they never alias a genuine string cursor (F-6).
+  let payload: string
   if (typeof value === 'bigint') {
-    return Buffer.from(JSON.stringify({ v: String(value), t: 'bigint' }), 'utf8').toString(
+    payload = Buffer.from(JSON.stringify({ v: String(value), t: 'bigint' }), 'utf8').toString(
+      'base64url',
+    )
+  } else {
+    if (typeof value !== 'string' && !(typeof value === 'number' && Number.isFinite(value))) {
+      throw new Error('Invalid pagination cursor: unsupported cursor key type')
+    }
+    payload = Buffer.from(JSON.stringify({ v: value, t: typeof value }), 'utf8').toString(
       'base64url',
     )
   }
-  if (typeof value !== 'string' && !(typeof value === 'number' && Number.isFinite(value))) {
-    throw new Error('Invalid pagination cursor: unsupported cursor key type')
-  }
-  return Buffer.from(JSON.stringify({ v: value, t: typeof value }), 'utf8').toString('base64url')
+  // F-26: opt-in signing hook — with a secret, cursors are
+  // HMAC-tagged (`<payload>.<sig>`) and forged ones are rejected
+  // by decodeCursor; without one the legacy unsigned format is
+  // kept for backward compatibility (see security note above).
+  return secret ? `${payload}.${cursorSignature(payload, secret)}` : payload
 }
 
-export function decodeCursor(cursor: string, expected?: 'string' | 'number'): SqlValue {
+export function decodeCursor(
+  cursor: string,
+  expected?: 'string' | 'number',
+  secret?: string,
+): SqlValue {
+  // F-26: when a secret is configured, require and verify the
+  // HMAC tag in constant time; unsigned/forged cursors reject.
+  if (secret) {
+    const dot = typeof cursor === 'string' ? cursor.lastIndexOf('.') : -1
+    if (dot <= 0) throw new Error('Invalid pagination cursor')
+    const payload = cursor.slice(0, dot)
+    const provided = Buffer.from(cursor.slice(dot + 1), 'base64url')
+    const wanted = Buffer.from(cursorSignature(payload, secret), 'base64url')
+    if (
+      provided.length !== wanted.length ||
+      !timingSafeEqual(provided, wanted) ||
+      provided.toString('base64url') !== cursor.slice(dot + 1)
+    ) {
+      throw new Error('Invalid pagination cursor')
+    }
+    cursor = payload
+  }
   // Canonical base64url only (F-11): no padding, length % 4 != 1,
   // and re-encoding the decoded bytes must reproduce the input
   // exactly, so truncated/padded variants cannot alias a cursor.
@@ -905,7 +951,13 @@ export class SelectBuilder<T extends TableDef> {
    */
   paginate<K extends string | number>(
     key: ColumnRef<K>,
-    options: { limit: number; after?: string; direction?: 'asc' | 'desc' },
+    options: {
+      limit: number
+      after?: string
+      direction?: 'asc' | 'desc'
+      /** F-26: HMAC-sign/verify cursors so clients cannot forge boundaries. */
+      cursorSecret?: string
+    },
   ): Page<RowOf<T>> {
     const limit = assertCount(options.limit, 'limit')
     const direction = assertSortDirection(options.direction ?? 'asc')
@@ -916,7 +968,7 @@ export class SelectBuilder<T extends TableDef> {
       if (expected === undefined) {
         throw new Error('Invalid pagination cursor: unsupported cursor column type')
       }
-      const last = decodeCursor(options.after, expected) as K
+      const last = decodeCursor(options.after, expected, options.cursorSecret) as K
       condition = and(condition, direction === 'asc' ? gt(key, last) : lt(key, last))
     }
     if (this.#condition !== undefined) {
@@ -934,6 +986,7 @@ export class SelectBuilder<T extends TableDef> {
       fetched.length > limit && lastRow
         ? encodeCursor(
             cursorValueForEncode(lastRow[key.name], cursorExpectedType(this.#table, key)),
+            options.cursorSecret,
           )
         : null
     return { rows, nextCursor }

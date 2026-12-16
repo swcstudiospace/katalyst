@@ -516,7 +516,13 @@ class RedisCacheImpl implements RedisCache {
     // MemoryCache rounds up identically). A ttl rounding to <=0 (or
     // non-finite) is already dead and must never be sent as
     // PX 0/Infinity, which Redis rejects.
-    const px = ttlMs === undefined ? undefined : Math.ceil(ttlMs)
+    // F-17: +Infinity means no expiry (no PX); NaN/-Infinity reject
+    // rather than silently deleting a prior live entry.
+    if (ttlMs !== undefined && ttlMs !== Number.POSITIVE_INFINITY && !Number.isFinite(ttlMs)) {
+      throw new RangeError(`ttlMs must be finite or Infinity: ${ttlMs}`)
+    }
+    const px =
+      ttlMs === undefined || ttlMs === Number.POSITIVE_INFINITY ? undefined : Math.ceil(ttlMs)
     // F-18: 9223372036854775807 (2^63-1) rounds to 2^63 as a JS number, so >= 2^63 is the correct bound.
     if (px !== undefined && Number.isFinite(px) && px >= 2 ** 63) {
       throw new RangeError(`ttlMs is too large: ${ttlMs}`)
@@ -783,6 +789,12 @@ class RedisCacheImpl implements RedisCache {
               break
             }
             sawLeader = true
+            // F-19: capture the leader's lock token now, while it is
+            // still held — waiting until a later poll reads it means
+            // the first lock-vanished observation (seenLockToken still
+            // null) can never match the leader's stored envelope.
+            const currentLock = asString(await this.#cmd('GET', lockKey))
+            if (currentLock !== null) seenLockToken = currentLock
           } catch (error) {
             // A Redis error is not "no lock" (F-4): fail closed
             // instead of running factory unlocked alongside a leader.
@@ -815,8 +827,13 @@ class RedisCacheImpl implements RedisCache {
             // equal the lock token actually seen (non-null).
             // Tokenless envelopes (plain set()/foreign writes) may
             // predate the leader and are never served here.
+            // Tokened envelopes must bear the captured leader token;
+            // legacy tokenless envelopes (plain set()) have no token
+            // to mismatch and are the current cached value (F-19).
             const tokenMatches =
-              seenLockToken !== null && stored?.o !== undefined && stored.o === seenLockToken
+              stored !== undefined &&
+              (stored.o === undefined ||
+                (seenLockToken !== null && stored.o === seenLockToken))
             if (
               stored !== undefined &&
               tokenMatches &&
@@ -1384,12 +1401,19 @@ class TcpRedisExecutor implements RedisExecutor {
   }
 
   #maybeUnref(socket: Socket): void {
-    // F-15: keep the socket ref'd while the executor is not closed.
-    // Unref'ing when idle let a process whose only pending work was
-    // this executor (e.g. a leader awaiting a long factory with only
-    // lock renewal keeping its lock alive) exit mid-flight, losing
-    // the lock silently. close() destroys the socket, releasing it.
-    void socket
+    // F-22: unref only when idle — no pending command on this socket
+    // and no queued waiters for it — so an idle executor does not pin
+    // process exit after cache use (close() still destroys it), while
+    // any in-flight command re-refs via #rawOn and lock-renewal timers
+    // keep a running leader alive during a long factory.
+    if (this.#closed || socket.destroyed) return
+    if (this.#pending > 0) return
+    if (this.#waiters.some((w) => w.socket === socket)) return
+    try {
+      socket.unref()
+    } catch {
+      // already destroyed
+    }
   }
 
   constructor(options: RedisConnectionOptions) {

@@ -70,8 +70,9 @@ describe('postgres placeholders', () => {
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ??& ?')).toBe(
       'SELECT * FROM t WHERE data ?& $1',
     )
+    // F-25: '@?' operator + adjacent bind, then spaced bind.
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE data @?? ?')).toBe(
-      'SELECT * FROM t WHERE data @? $1',
+      'SELECT * FROM t WHERE data @?$1 $2',
     )
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE a = ? ??| ?')).toBe(
       'SELECT * FROM t WHERE a = $1 ?| $2',
@@ -93,7 +94,7 @@ describe('postgres placeholders', () => {
       'SELECT * FROM t WHERE data ?& $1',
     )
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE data @?? ?')).toBe(
-      'SELECT * FROM t WHERE data @? $1',
+      'SELECT * FROM t WHERE data @?$1 $2',
     )
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE a = ? ??| ?')).toBe(
       'SELECT * FROM t WHERE a = $1 ?| $2',

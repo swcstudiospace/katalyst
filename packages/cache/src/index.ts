@@ -154,7 +154,14 @@ class MemoryCache implements Cache {
   }
 
   set<T>(key: string, value: T, options?: SetOptions): Promise<void> {
-    const ttlMs = options?.ttlMs ?? this.#defaultTtlMs
+    const rawTtl = options?.ttlMs ?? this.#defaultTtlMs
+    // F-16: +Infinity means no expiry (legacy expiresAt=Infinity semantics);
+    // NaN/-Infinity are rejected instead of being conflated into a dead
+    // store that silently deletes a prior live entry.
+    if (rawTtl !== undefined && rawTtl !== Number.POSITIVE_INFINITY && !Number.isFinite(rawTtl)) {
+      return Promise.reject(new RangeError(`ttlMs must be finite or Infinity: ${rawTtl}`))
+    }
+    const ttlMs = rawTtl === Number.POSITIVE_INFINITY ? undefined : rawTtl
     // Align with the Redis adapter (F-1/F-12): positive fractional
     // ttls round up (0.5 -> 1ms, never a dead truncate); a ttl
     // rounding to <=0 or non-finite is already dead — remove any

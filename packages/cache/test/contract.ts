@@ -255,6 +255,18 @@ export function describeCacheContract(
       expect(await cache.get('k')).toBeUndefined()
     })
 
+    it('ttlMs Infinity stores without expiry; NaN/-Infinity reject preserving prior (F-16/F-17)', async () => {
+      const { cache, clock } = make()
+      await cache.set('k', 'v', { ttlMs: Number.POSITIVE_INFINITY })
+      clock.advance(10_000_000)
+      expect(await cache.get('k')).toBe('v')
+      await expect(cache.set('k', 'x', { ttlMs: Number.NaN })).rejects.toThrow(RangeError)
+      await expect(cache.set('k', 'x', { ttlMs: Number.NEGATIVE_INFINITY })).rejects.toThrow(
+        RangeError,
+      )
+      expect(await cache.get('k')).toBe('v')
+    })
+
     it('clear() empties everything', async () => {
       const { cache } = make()
       await cache.set('a', 1, { tags: ['t'] })

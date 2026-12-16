@@ -234,7 +234,14 @@ export function toPostgresPlaceholders(sql: string): string {
       continue
     }
     if (ch === '?') {
-      if (next === '?') {
+      // F-25: '@?' is the jsonpath-exists operator — in '@??' the
+      // first '?' belongs to '@?' and the second is a bind
+      // placeholder, not a '??' JDBC escape consumed as one unit.
+      const trimmedOut = out.trimEnd()
+      if (next === '?' && trimmedOut.endsWith('@') && !trimmedOut.endsWith('@@')) {
+        out += '?'
+        i += 1
+      } else if (next === '?') {
         // JDBC-style escape: `??` is a literal `?` (JSONB operator).
         out += '?'
         i += 2
@@ -537,7 +544,18 @@ class PostgresDatabase implements AsyncDatabase {
     if (countDollarParams(sql) > 0) {
       throw new Error('exec() takes no parameters; use run()/get()/all() for ? placeholders')
     }
-    const translated = toPostgresPlaceholders(sql)
+    // F-24: an unterminated dollar-quote must surface exec()'s
+    // documented guard error, not mask it with the translator's
+    // 'Unterminated dollar-quoted string' error.
+    let translated: string
+    try {
+      translated = toPostgresPlaceholders(sql)
+    } catch (error) {
+      if (error instanceof Error && error.message === 'Unterminated dollar-quoted string') {
+        throw new Error('exec() takes no parameters; use run()/get()/all() for ? placeholders')
+      }
+      throw error
+    }
     if (countDollarParams(translated) > 0) {
       throw new Error('exec() takes no parameters; use run()/get()/all() for ? placeholders')
     }
@@ -961,7 +979,13 @@ export class AsyncSelectBuilder<T extends TableDef> {
   /** Keyset pagination; rows with NULL keys are excluded on every page (F-11), and nullable UNIQUE keys are rejected up front so no rows become unreachable (F-22). Cursors are unsigned — treat `after` as untrusted input and authorize server-side (F-21). */
   async paginate<K extends string | number>(
     key: ColumnRef<K>,
-    options: { limit: number; after?: string; direction?: 'asc' | 'desc' },
+    options: {
+      limit: number
+      after?: string
+      direction?: 'asc' | 'desc'
+      /** F-26: HMAC-sign/verify cursors so clients cannot forge boundaries. */
+      cursorSecret?: string
+    },
   ): Promise<Page<RowOf<T>>> {
     const limit = assertCount(options.limit, 'limit')
     const direction = assertSortDirection(options.direction ?? 'asc')
@@ -972,7 +996,7 @@ export class AsyncSelectBuilder<T extends TableDef> {
       if (expected === undefined) {
         throw new Error('Invalid pagination cursor: unsupported cursor column type')
       }
-      const last = decodeCursor(options.after, expected) as K
+      const last = decodeCursor(options.after, expected, options.cursorSecret) as K
       condition = and(condition, direction === 'asc' ? gt(key, last) : lt(key, last))
     }
     if (this.#condition !== undefined) {
@@ -992,6 +1016,7 @@ export class AsyncSelectBuilder<T extends TableDef> {
         fetched.length > limit && lastRow
           ? encodeCursor(
               cursorValueForEncode(lastRow[key.name], cursorExpectedType(this.#table, key)),
+              options.cursorSecret,
             )
           : null,
     }
