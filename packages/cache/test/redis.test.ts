@@ -427,6 +427,66 @@ describe('tcp redis executor bare-LF bulk replies (F-4)', () => {
   })
 })
 
+describe('redis getOrSet cross-instance leader failure becomes next leader (F-15)', () => {
+  it('waiter on another instance retries as leader after leader failure', async () => {
+    const executor = createFakeRedis()
+    const a = createRedisCache({ executor })
+    const b = createRedisCache({ executor })
+    let calls = 0
+    const factory = async () => {
+      calls += 1
+      await new Promise((r) => setTimeout(r, 10))
+      if (calls === 1) throw new Error('leader boom')
+      return 'recovered'
+    }
+    const results = await Promise.allSettled([a.getOrSet('k', factory), b.getOrSet('k', factory)])
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected'])
+    expect(calls).toBe(2)
+    expect(await a.get('k')).toBe('recovered')
+  })
+
+  it('concurrent expired deletes count one expiration (F-21)', async () => {
+    const clock = createFakeClock()
+    const cache = createRedisCache({ executor: createFakeRedis(), clock })
+    await cache.set('exp', 'v', { ttlMs: 1000 })
+    clock.advance(1000)
+    const results = await Promise.all([cache.delete('exp'), cache.delete('exp'), cache.delete('exp')])
+    expect(results.filter(Boolean)).toHaveLength(1)
+    expect(cache.stats().expirations).toBe(1)
+  })
+})
+
+describe('tcp redis executor nested array replies split across chunks (F-22)', () => {
+  it('parses a nested array fed in many small chunks', async () => {
+    const reply = '*2\r\n*2\r\n$5\r\nhello\r\n:42\r\n$5\r\nworld\r\n'
+    const server = createServer((socket) => {
+      socket.once('data', () => {
+        let i = 0
+        const tick = () => {
+          if (i >= reply.length) return
+          socket.write(reply.slice(i, i + 3))
+          i += 3
+          setTimeout(tick, 1)
+        }
+        tick()
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('no test server address')
+    const executor = createRedisExecutor({ host: '127.0.0.1', port: address.port, commandTimeoutMs: 5000 })
+    try {
+      const value = (await executor.execute(['PING'])) as Array<Array<unknown>>
+      expect(Buffer.from(value[0]?.[0] as Uint8Array).toString('utf8')).toBe('hello')
+      expect(value[0]?.[1]).toBe(42)
+      expect(Buffer.from(value[1] as Uint8Array).toString('utf8')).toBe('world')
+    } finally {
+      await executor.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+})
+
 describe('fake redis EVAL generic KEYS/ARGV (F-9)', () => {
   it('renew extends expiry; wrong or swapped token fails', async () => {
     const fake = createFakeRedis()

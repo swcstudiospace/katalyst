@@ -377,6 +377,39 @@ describe('review regressions (Round 1)', () => {
     await expect(db.exec('SELECT $$ $1')).rejects.toThrow('exec() takes no parameters')
     await expect(db.exec('SELECT $q$ body $1')).rejects.toThrow('exec() takes no parameters')
     await expect(db.exec('SELECT $$ $1 $$')).resolves.toBeUndefined()
+    // F-23: assert exact translated SQL sent, not only call counts.
+    expect(calls.map((c) => c.text)).toEqual([
+      "SELECT data ? 'k'",
+      '/* outer /* inner $1 */ still $1 */ SELECT 1',
+      String.raw`SELECT E'\$1'`,
+      'SELECT $$ $1 $$',
+    ])
+  })
+
+  it('exec allows literal JSONB ? operators and rejects bind operands, exact SQL (F-18/F-19/F-23)', async () => {
+    const { client, calls } = scriptedClient([])
+    const db = createPostgresDatabase(client)
+    await expect(db.exec("SELECT * FROM t WHERE data ? 'k'")).resolves.toBeUndefined()
+    await expect(db.exec("SELECT * FROM t WHERE data @? '$.x'")).resolves.toBeUndefined()
+    await expect(db.exec("SELECT * FROM t WHERE data ?| '{k}'")).resolves.toBeUndefined()
+    expect(calls.map((c) => c.text)).toEqual([
+      "SELECT * FROM t WHERE data ? 'k'",
+      "SELECT * FROM t WHERE data @? '$.x'",
+      "SELECT * FROM t WHERE data ?| '{k}'",
+    ])
+    const before = calls.length
+    await expect(db.exec('SELECT * FROM t WHERE data @? ?')).rejects.toThrow('exec() takes no parameters')
+    await expect(db.exec('SELECT * FROM t WHERE a <@ ?')).rejects.toThrow('exec() takes no parameters')
+    await expect(db.exec('SELECT * FROM t WHERE a @> ?')).rejects.toThrow('exec() takes no parameters')
+    expect(calls).toHaveLength(before)
+    // F-19/F-23: exact placeholder translation for @?/@@/<@/E-string/nested comment/dollar-quote.
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data @? ?')).toBe('SELECT * FROM t WHERE data @? $1')
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data @?  ?')).toBe('SELECT * FROM t WHERE data @?  $1')
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a @@ ?')).toBe('SELECT * FROM t WHERE a @@ $1')
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a <@?')).toBe('SELECT * FROM t WHERE a <@$1')
+    expect(toPostgresPlaceholders(String.raw`SELECT E'it\'s ?' , ?`)).toBe(String.raw`SELECT E'it\'s ?' , $1`)
+    expect(toPostgresPlaceholders('SELECT /* a /* b ? */ c ? */ ?')).toBe('SELECT /* a /* b ? */ c ? */ $1')
+    expect(toPostgresPlaceholders('SELECT $body$ ? $inner$ ? $inner$ ? $body$, ?')).toBe('SELECT $body$ ? $inner$ ? $inner$ ? $body$, $1')
   })
 
   it('exec rejects multi-statement SQL, allows trailing ; and ; in literals/bodies (F-8)', async () => {

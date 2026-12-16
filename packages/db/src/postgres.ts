@@ -221,6 +221,11 @@ export function toPostgresPlaceholders(sql: string): string {
         // JDBC-style escape: `??` is a literal `?` (JSONB operator).
         out += '?'
         i += 2
+      } else if (isAtQuestionOperator(out)) {
+        // F-19: this `?` completes the `@?` JSON-path operator
+        // (`data @? ?`): emit literally; the following `?` binds.
+        out += '?'
+        i += 1
       } else if (!isOperandPosition(out)) {
         // After a value, a bare `?` is the Postgres JSONB
         // existence operator (`data ? 'k'`, `data ?| ?`,
@@ -283,29 +288,58 @@ function isNamedParamPosition(emitted: string): boolean {
   return true
 }
 
-/** True when a `??` escape sits in operand position (`SELECT ??`, `a = ??`): there it is an unbound literal-`?` placeholder, not a JSONB operator after a value, so exec() must reject it instead of sending a bare `?` to the server (F-19). `data ?? 'k'` (operator position) is allowed. */
-function hasOperandQuestionEscape(sql: string): boolean {
+/** True when `emitted` ends immediately with a standalone `@` starting the `@?` operator (F-19): the next `?` completes the operator, not a bind. Excludes `<@?` (containment bind, no space needed) and `@@?` (text-search bind) by the preceding char. Immediate adjacency (no trimming) is the discriminator `data @? ?` needs. */
+function isAtQuestionOperator(emitted: string): boolean {
+  if (!emitted.endsWith('@')) return false
+  const before = emitted[emitted.length - 2] ?? ''
+  return before !== '@' && before !== '<'
+}
+
+/** Single authoritative unbound-parameter scan of the ORIGINAL sql for exec() (F-18): a bare `?` in operand position, a `??` escape in operand position, a `$n` in code position, or an unterminated dollar-quote opener. Literal JSONB `?`/`@?` operators correctly left unbound by toPostgresPlaceholders are allowed — exec must not also count the translator's generated `$n` (double-counting/misclassification). */
+function hasUnboundParam(sql: string): boolean {
   let i = 0
   while (i < sql.length) {
     const ch = sql[i] as string
     const next = sql[i + 1] ?? ''
-    let stop = -1
     if (ch === '-' && next === '-') {
-      stop = skipLineCommentEnd(sql, i)
-    } else if (ch === '/' && next === '*') {
-      stop = skipBlockCommentEnd(sql, i)
-    } else if (ch === "'" || ch === '"') {
-      stop = skipQuotedEnd(sql, i)
-    } else if (ch === '$') {
-      stop = skipDollarQuotedEnd(sql, i)
-    }
-    if (stop !== -1) {
-      i = stop
+      i = skipLineCommentEnd(sql, i)
       continue
     }
-    if (ch === '?' && next === '?') {
-      if (isOperandPosition(sql.slice(0, i))) return true
-      i += 2
+    if (ch === '/' && next === '*') {
+      i = skipBlockCommentEnd(sql, i)
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      i = skipQuotedEnd(sql, i)
+      continue
+    }
+    if (ch === '$') {
+      const opener = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i))
+      const prevCh = i > 0 ? (sql[i - 1] as string) : ''
+      if (
+        opener &&
+        !/[A-Za-z0-9_$]/.test(prevCh) &&
+        sql.indexOf(opener[0], i + opener[0].length) === -1
+      ) {
+        return true
+      }
+      const stop = skipDollarQuotedEnd(sql, i)
+      if (stop !== -1) {
+        i = stop
+        continue
+      }
+      const digits = /^\$\d+/.exec(sql.slice(i))
+      if (digits) return true
+    }
+    if (ch === '?') {
+      const prefix = sql.slice(0, i)
+      if (next === '?') {
+        if (!isAtQuestionOperator(prefix) && isOperandPosition(prefix)) return true
+        i += 2
+        continue
+      }
+      if (!isAtQuestionOperator(prefix) && isOperandPosition(prefix)) return true
+      i += 1
       continue
     }
     i += 1
@@ -514,12 +548,14 @@ class PostgresDatabase implements AsyncDatabase {
    */
   async exec(sql: string): Promise<void> {
     this.#assertUsable()
-    const translated = toPostgresPlaceholders(sql)
-    const generated = countDollarParams(translated)
-    const supplied = countDollarParams(sql)
-    if (generated > 0 || supplied > 0 || hasOperandQuestionEscape(sql)) {
+    // F-18: one scan of the original sql (hasUnboundParam); do not
+    // count $n in the translated text — legitimate literal JSONB
+    // `?` operators the translator leaves unbound must pass, and
+    // generated $n must not be double-counted against supplied $n.
+    if (hasUnboundParam(sql)) {
       throw new Error('exec() takes no parameters; use run()/get()/all() for ? placeholders')
     }
+    const translated = toPostgresPlaceholders(sql)
     if (hasMultipleStatements(translated)) {
       throw new Error(
         'exec() takes a single statement; use run()/get()/all() or separate exec() calls for multiple statements',

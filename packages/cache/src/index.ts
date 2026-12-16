@@ -261,7 +261,11 @@ class MemoryCache implements Cache {
           // Share the leader's rejection (F-15): concurrent callers
           // in this cohort must not become a new leader and run the
           // factory a second time. A later sequential call retries.
-          if (this.#inflight.get(key) === existing) this.#inflight.delete(key)
+          // The waiter never deletes #inflight (F-20): the leader's
+          // finally is the sole deleter (guarded on its own pending
+          // promise), so a waiter arriving after the leader rejected
+          // but before that finally runs cannot delete a new leader's
+          // entry installed after this cohort's entry is cleared.
           throw error
         }
       }

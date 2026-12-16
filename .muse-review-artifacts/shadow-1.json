@@ -1,10 +1,10 @@
 {
-  "briefHash": "16cff68e8e0b8d00b800dd38f4f10ed416cad5dc63b7601fa0f5494292381d23",
+  "briefHash": "418492eb009631adf1c7c78a1390033eb823a2be8e028478660de95df0d16be1",
   "verdict": {
-    "briefHash": "16cff68e8e0b8d00b800dd38f4f10ed416cad5dc63b7601fa0f5494292381d23",
+    "briefHash": "418492eb009631adf1c7c78a1390033eb823a2be8e028478660de95df0d16be1",
     "repo": "swcstudiospace/katalyst",
     "pr": 35,
-    "headSha": "b13b40df03ed8ec0db58713950976c8cf8c56ee7",
+    "headSha": "95ffe3f979e7c08025004e72c19be86b31245628",
     "round": 1,
     "score": {
       "score": 4,
@@ -25,13 +25,13 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "b13b40df03ed8ec0db58713950976c8cf8c56ee7",
+        "headSha": "95ffe3f979e7c08025004e72c19be86b31245628",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "packages/db/src/postgres.ts",
-          "lineStart": 553,
+          "lineStart": 605,
           "side": "RIGHT"
         },
         "title": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become",
@@ -183,8 +183,8 @@
         }
       ]
     },
-    "synthesisAt": 1797426927671,
-    "signature": "e5ee2d7cfa8843d29919c9a27994394e0cc13be98f96091c4ba45ff3baa93394"
+    "synthesisAt": 1797427482258,
+    "signature": "6234efe8b2116cd396edccecde94f86a58f170ae2011279ee0762c598c370c64"
   },
   "panelScore": {
     "score": 4,
@@ -204,9 +204,9 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
+    "openMajors": 4,
     "openMinors": 5,
-    "openNits": 0,
+    "openNits": 1,
     "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
@@ -239,15 +239,15 @@
     ],
     "panelOnly": [],
     "incumbentOnly": [
-      "packages/cache/src/index.ts|correctness|MemoryCache getOrSet waiter path: after leader rejection it deletes inflight and throws, but leader path's finally only ",
-      "packages/cache/src/redis.ts|correctness|Redis delete() counts an expiration whenever #remove returns true for an expired envelope, but #remove's CAS fallback/pu",
-      "packages/cache/src/redis.ts|correctness|Redis getOrSet cross-instance waiter throws 'leader failed' whenever it observes its seen lock vanish without a parseabl",
-      "packages/cache/src/redis.ts|runtime|Redis TcpRedisExecutor #onData: when expectedReplyBytes returns null for array replies '*', every chunk triggers Buffer.",
-      "packages/db/src/postgres.ts|correctness|Postgres exec() guard counts $n in original SQL via countDollarParams(sql) but toPostgresPlaceholders has already transl",
-      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders mistranslates '<@ ?' reverse-containment: isOperandPosition treats '<@' as operand position expec",
-      "packages/db/test/postgres.test.ts|test-quality|Several postgres.test.ts cases claim placeholder/dollar-quote/JSONB coverage but contain no assertions for the named beh",
-      "packages/storage/src/s3.ts|correctness|S3 put() probes XML error documents only when declared content-length is finite and <=64KiB; a server returning 200 with",
-      "packages/storage/src/s3.ts|security|S3 list() calls response.text() unconditionally with no size bound; a compromised or buggy endpoint can return unbounded"
+      "packages/cache/src/index.ts|correctness|MemoryCache getOrSet waiter path deletes inflight and rethrows on leader rejection, but the leader's finally only delete",
+      "packages/cache/src/redis.ts|correctness|Redis delete() counts an expiration whenever #remove returns true for an expired envelope, but #remove's CAS fallback (G",
+      "packages/cache/src/redis.ts|correctness|Redis getOrSet cross-instance waiter throws 'leader failed' / breaks to timeout when it observes its seen lock vanish wi",
+      "packages/cache/src/redis.ts|runtime|TcpRedisExecutor #onData for array replies ('*') returns null from expectedReplyBytes when any element is not a simple b",
+      "packages/db/src/postgres.ts|correctness|Postgres exec() counts $n in the original SQL but toPostgresPlaceholders has already translated bare ? to $n, so a legit",
+      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders treats '<@ ?' reverse-containment as operand position via isOperandPosition returning true for '<",
+      "packages/db/test/postgres.test.ts|test-quality|Several new postgres.test.ts cases claim placeholder/dollar-quote/JSONB coverage but assert only call counts or that the",
+      "packages/storage/src/s3.ts|correctness|S3 put() error-document probe is skipped when declared content-length is finite and >64KiB, so a server returning 200 wi",
+      "packages/storage/src/s3.ts|security|S3 list() calls response.text() unconditionally before enforcing MAX_LIST_RESPONSE_BYTES on the decoded string; a compro"
     ]
   },
   "perLens": [
@@ -288,7 +288,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-35-b13b40df03ed",
+    "runId": "ci-swcstudiospace/katalyst-35-95ffe3f979e7",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

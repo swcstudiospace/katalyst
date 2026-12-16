@@ -145,6 +145,72 @@ function isS3ErrorDocument(body: string, contentType: string | null): boolean {
   return new RegExp(String.raw`^${errorOpen}\s*<${NS_PREFIX}Code(?:\s[^>]*)?>`).test(trimmed)
 }
 
+/** Read at most `maxBytes` of a response body (F-16/F-17): streams via getReader when available (cancelling past the bound, never materialising an unbounded body), else falls back to text() sliced to the bound. */
+async function readBodyPrefix(response: S3Response, maxBytes: number): Promise<string> {
+  const body = (response as { body?: { getReader?: unknown } }).body
+  if (body && typeof body.getReader === 'function') {
+    const reader = (body.getReader as () => {
+      read(): Promise<{ done: boolean; value?: Uint8Array }>
+      cancel(): Promise<void>
+    }).call(body)
+    const chunks: Array<Uint8Array> = []
+    let total = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (value) {
+        chunks.push(value)
+        total += value.byteLength
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined)
+          break
+        }
+      }
+    }
+    const all = new Uint8Array(total)
+    let off = 0
+    for (const c of chunks) {
+      all.set(c, off)
+      off += c.byteLength
+    }
+    return new TextDecoder().decode(all.slice(0, maxBytes))
+  }
+  return (await response.text()).slice(0, maxBytes)
+}
+
+/** Read a whole body bounded by `maxBytes` (F-17): throws past the bound without materialising it when streaming; text() fallback is length-checked by the caller. */
+async function readBodyBounded(response: S3Response, maxBytes: number): Promise<string> {
+  const body = (response as { body?: { getReader?: unknown } }).body
+  if (body && typeof body.getReader === 'function') {
+    const reader = (body.getReader as () => {
+      read(): Promise<{ done: boolean; value?: Uint8Array }>
+      cancel(): Promise<void>
+    }).call(body)
+    const chunks: Array<Uint8Array> = []
+    let total = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (value) {
+        total += value.byteLength
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined)
+          throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
+        }
+        chunks.push(value)
+      }
+    }
+    const all = new Uint8Array(total)
+    let off = 0
+    for (const c of chunks) {
+      all.set(c, off)
+      off += c.byteLength
+    }
+    return new TextDecoder().decode(all)
+  }
+  return response.text()
+}
+
 /** Element content at `start` up to the matching close tag, resolving mixed text/CDATA (F-19): text runs are XML-unescaped, CDATA runs are literal, in order — `a<![CDATA[<b>]]>c` and `<![CDATA[x]]>tail` keep every segment. */
 function readElementValue(
   xmlIn: string,
@@ -509,12 +575,15 @@ class S3Storage implements StorageAdapter {
     // length must still probe — otherwise a 200 Error document
     // with no content-length reports success for a failed PUT.
     // Only the anchored prefix matters, so probe at most 64KiB.
-    const bodyTooLargeToProbe = Number.isFinite(declaredLength) && declaredLength > 64 * 1024
-    if (looksXml && !bodyTooLargeToProbe) {
+    void declaredLength
+    // F-16: probe the prefix regardless of declared length — a
+    // 200 <Error> document may declare a chunked/oversize length.
+    // readBodyPrefix bounds the read to 64KiB (streaming when
+    // available), so a large legitimate body is never fully read.
+    if (looksXml) {
       let putBody: string | undefined
       try {
-        const read = await response.text()
-        putBody = read.slice(0, 64 * 1024)
+        putBody = await readBodyPrefix(response, 64 * 1024)
       } catch {
         putBody = undefined
       }
@@ -586,7 +655,10 @@ class S3Storage implements StorageAdapter {
       ) {
         throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
       }
-      const xml = await response.text()
+      // F-17: bounded read — an unbounded/chunked body is rejected
+      // past MAX_LIST_RESPONSE_BYTES without first materialising it
+      // via an unconditional text() when streaming is available.
+      const xml = await readBodyBounded(response, MAX_LIST_RESPONSE_BYTES)
       if (xml.length > MAX_LIST_RESPONSE_BYTES) {
         throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
       }

@@ -450,6 +450,29 @@ describe('s3 adapter signing', () => {
     await expect(s3.list()).resolves.toEqual(['&lt;', 'a<b'])
   })
 
+  it('put probes oversize-declared Error prefix; list bounded-read rejects oversize stream (F-16/F-17)', async () => {
+    const errBody = `<?xml version="1.0"?><Error><Code>AccessDenied</Code></Error>${'x'.repeat(70_000)}`
+    const oversizeErr: S3Fetch = () =>
+      Promise.resolve(response(200, errBody, { 'content-type': 'application/xml', 'content-length': String(errBody.length) }))
+    const s1 = createS3Storage({ bucket: 'b', region: 'us-east-1', accessKeyId: 'k', secretAccessKey: 's', fetch: oversizeErr })
+    await expect(s1.put('x.txt', 'hi')).rejects.toMatchObject({ code: 's3_error' })
+    let cancelled = false
+    const streaming: S3Fetch = () =>
+      Promise.resolve({
+        ...response(200, '', { 'content-type': 'application/xml' }),
+        body: {
+          getReader: () => ({
+            read: () => Promise.resolve({ done: false, value: new Uint8Array(17 * 1024 * 1024) }),
+            cancel: () => { cancelled = true; return Promise.resolve() },
+          }),
+        },
+        text: () => Promise.reject(new Error('must not text() unbounded body')),
+      } as unknown as S3Response)
+    const s2 = createS3Storage({ bucket: 'b', region: 'us-east-1', accessKeyId: 'k', secretAccessKey: 's', fetch: streaming })
+    await expect(s2.list()).rejects.toMatchObject({ code: 's3_error' })
+    expect(cancelled).toBe(true)
+  })
+
   it('resolves mixed text/CDATA list values (F-19)', async () => {
     const mixed: S3Fetch = () =>
       Promise.resolve(

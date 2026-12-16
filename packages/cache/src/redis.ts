@@ -199,6 +199,12 @@ class RedisCacheImpl implements RedisCache {
     return `${this.#prefix}v:${encSegment(key)}`
   }
 
+  /** Unique per-store token (F-21): every stored envelope carries one, so a concurrently replaced entry is never byte-identical to the envelope a deleter read and CAS/GETDEL claims cannot mistake it for the original. */
+  #newStoreToken(): string {
+    const uuid = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.()
+    return uuid ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+  }
+
   #tagKey(tag: string): string {
     return `${this.#prefix}t:${encSegment(tag)}`
   }
@@ -288,11 +294,13 @@ class RedisCacheImpl implements RedisCache {
     try {
       deleted = asNumber(await this.#cmd('EVAL', CAS_DEL_SCRIPT, '1', entryKey, raw)) > 0
     } catch {
-      // No Lua CAS: re-check then DEL, claiming success only when
-      // the re-check still saw the exact raw we read.
-      const current = asString(await this.#cmd('GET', entryKey))
-      if (current !== raw) return false
-      deleted = asNumber(await this.#cmd('DEL', entryKey)) > 0
+      // No Lua CAS (F-21): fail closed — claim nothing and delete
+      // nothing. A GET+DEL (or GETDEL-and-discard) fallback cannot
+      // prove the value it removes is still the envelope read: a
+      // concurrently replaced entry deleted that way was counted as
+      // this caller's expiration/eviction (and lost). Returning
+      // false keeps stats() exact; a later touch retries the Lua CAS.
+      return false
     }
     if (!deleted) {
       const current = asString(await this.#cmd('GET', entryKey))
@@ -474,7 +482,10 @@ class RedisCacheImpl implements RedisCache {
       ...(value === undefined ? { u: 1 as const } : {}),
       e: expiresAt,
       t: tags,
-      ...(storeToken !== undefined ? { o: storeToken } : {}),
+      // F-21: always stamp a unique per-store token (the leader's
+      // fencing token when given), never a bare value-identical
+      // envelope a concurrent replacement could collide with.
+      o: storeToken ?? this.#newStoreToken(),
     }
     const old = await this.#readRawTolerant(key)
     if (this.#maxEntries <= 0) {
@@ -632,7 +643,11 @@ class RedisCacheImpl implements RedisCache {
         } catch (error) {
           // Share the leader's rejection (F-15): this cohort must
           // not retry as a new leader. A later sequential call retries.
-          if (this.#inflight.get(key) === existing) this.#inflight.delete(key)
+          // The waiter never deletes #inflight (F-20): the leader's
+          // finally is the sole deleter (guarded on its own pending
+          // promise), so a waiter arriving after the leader rejected
+          // but before that finally runs cannot delete a new leader's
+          // entry installed after this cohort's entry is cleared.
           throw error
         }
       }
@@ -695,13 +710,18 @@ class RedisCacheImpl implements RedisCache {
                   // Unparseable value: fall through to leader failure.
                 }
               }
-              // No live parseable value (expired by the injected
-              // clock/PX race, cached-undefined since expired, or
-              // unparseable): not proof the leader failed — it may
-              // have stored then released after the peek above.
-              // Fall through to the clean lock-timeout path below
-              // instead of a spurious leader-failure error (F-15).
-              break
+              // No live parseable value (leader failed without
+              // storing, expired by the injected clock/PX race,
+              // cached-undefined since expired, or unparseable):
+              // no leader remains, so do not break to a lock-timeout
+              // that stalls this cohort until a later sequential
+              // call (F-15). Continue the election loop and become
+              // the next leader; the deadline checks at the top of
+              // the loop still bound repeated failed elections. A
+              // live cached-undefined was already returned above, so
+              // a just-finished leader's undefined is not recomputed.
+              if (Date.now() > deadline || Date.now() > absoluteDeadline) break
+              continue
             }
             continue
           }
@@ -1089,8 +1109,13 @@ function parseResp(
   return { value: new Error(`Unknown RESP type byte: ${type}`), next: buffer.length }
 }
 
-/** Byte length of the reply at `start` when cheaply known ($ bulk / + - : lines), else null. Relative to `start`. */
+/** Byte length of the reply at `start` when cheaply known, else null. Relative to `start`. Handles nested arrays recursively (F-22): an incomplete nested element with a declared bulk length yields the whole reply's total, so #onData waits without concat/reparse per chunk instead of returning null for any non-bulk element. */
 function expectedReplyBytes(buffer: Buffer, start: number): number | null {
+  return expectedReplyBytesAt(buffer, start, 0)
+}
+
+function expectedReplyBytesAt(buffer: Buffer, start: number, depth: number): number | null {
+  if (depth > MAX_RESP_DEPTH) return null
   if (start >= buffer.length) return null
   const le = respLineEnd(buffer, start)
   if (le === null) return null
@@ -1108,6 +1133,13 @@ function expectedReplyBytes(buffer: Buffer, start: number): number | null {
     const length = Number(line)
     if (length === -1) return afterLine
     if (length < -1 || length > MAX_RESP_BULK_BYTES) return null
+    // A complete payload with a bad terminator is a protocol error:
+    // return null to force the reparse that raises it.
+    const payloadEnd = le.afterLine + length
+    if (buffer.length > payloadEnd) {
+      const termByte = buffer[payloadEnd] as number
+      if (termByte !== 0x0d && termByte !== 0x0a) return null
+    }
     // Minimum terminator (F-4): bare-LF servers use 1 byte, CRLF
     // uses 2. Returning +1 lets #onData reparse as soon as a
     // bare-LF reply is complete; for CRLF, parseResp returns null
@@ -1115,11 +1147,6 @@ function expectedReplyBytes(buffer: Buffer, start: number): number | null {
     return afterLine + length + 1
   }
   if (type === '*') {
-    // Array reply (F-22): walk element headers arithmetically (no
-    // bulk copies) to the first incomplete element. If that
-    // element is a bulk string with a declared length, its total
-    // size is known, so #onData can wait without concat/reparse
-    // per chunk; otherwise null forces a reparse.
     const line = buffer.toString('utf8', start + 1, le.lineEnd)
     if (!/^-?\d+$/.test(line)) return null
     const count = Number(line)
@@ -1128,30 +1155,23 @@ function expectedReplyBytes(buffer: Buffer, start: number): number | null {
     let cursor = start + afterLine
     for (let i = 0; i < count; i += 1) {
       if (cursor >= buffer.length) return null
-      const ele = respLineEnd(buffer, cursor)
-      if (ele === null) return null
-      const etype = String.fromCharCode(buffer[cursor] ?? 0)
-      const eAfter = ele.afterLine - cursor
-      if (etype === '+' || etype === '-' || etype === ':') {
-        cursor = ele.afterLine
-        continue
+      const elemBytes = expectedReplyBytesAt(buffer, cursor, depth + 1)
+      if (elemBytes === null) return null
+      // Incomplete element (declared total beyond the buffer): the
+      // whole array's total is still known arithmetically — walk
+      // the remaining element headers only when this element's
+      // header was complete, which elemBytes non-null guarantees
+      // for $/*; for simple lines elemBytes is exact. If further
+      // elements are not yet arrived, their sizes are unknowable
+      // and the array total is only known once every header up to
+      // the incomplete element plus this element's declared total
+      // plus... remaining elements have no headers yet, so fall
+      // back to null unless this is the last element.
+      const elemEnd = cursor + elemBytes
+      if (buffer.length < elemEnd) {
+        return i === count - 1 ? elemEnd - start : null
       }
-      if (etype !== '$') return null
-      const eline = buffer.toString('utf8', cursor + 1, ele.lineEnd)
-      if (!/^-?\d+$/.test(eline)) return null
-      const elen = Number(eline)
-      if (elen === -1) {
-        cursor = ele.afterLine
-        continue
-      }
-      if (elen < -1 || elen > MAX_RESP_BULK_BYTES) return null
-      const payloadEnd = ele.afterLine + elen
-      if (buffer.length < payloadEnd + 1) return payloadEnd + 1 - start
-      const termByte = buffer[payloadEnd] as number
-      const termLen = termByte === 0x0d ? 2 : termByte === 0x0a ? 1 : 0
-      if (termLen === 0) return null
-      if (buffer.length < payloadEnd + termLen) return payloadEnd + termLen - start
-      cursor = payloadEnd + termLen
+      cursor = elemEnd
     }
     return cursor - start
   }
