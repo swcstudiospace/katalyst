@@ -330,6 +330,23 @@ describe('s3 adapter signing', () => {
       fetch: strayKey,
     })
     await expect(s5.list()).resolves.toEqual(['real'])
+    // F-16: a nested element inside <Key> is malformed, not flattened key text.
+    const nestedKey: S3Fetch = () =>
+      Promise.resolve(
+        response(
+          200,
+          '<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>a<B>x</B></Key></Contents></ListBucketResult>',
+          { 'content-type': 'application/xml' },
+        ),
+      )
+    const s6 = createS3Storage({
+      bucket: 'b',
+      region: 'us-east-1',
+      accessKeyId: 'k',
+      secretAccessKey: 's',
+      fetch: nestedKey,
+    })
+    await expect(s6.list()).rejects.toMatchObject({ code: 's3_error' })
   })
 
   it('encodes bucket and includes endpoint prefix in signed path (F-8)', async () => {

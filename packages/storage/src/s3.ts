@@ -226,11 +226,8 @@ function readElementValue(
       return { value: content, after: i + close[0].length }
     }
     if (xmlIn[i] === '<') {
-      flushText(i)
-      content += '<'
-      i += 1
-      textStart = i
-      continue
+      // Raw '<' is markup (a nested/foreign element or stray tag), not key text: keys carry '<' only escaped (&lt;) or in CDATA.
+      throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
     }
     i += 1
   }

@@ -1131,8 +1131,16 @@ function parseResp(
       if (item === null) {
         // A nested protocol error already consumed the buffer:
         // surface it now instead of treating the tail as incomplete
-        // and reparsing it as top-level replies on this socket.
-        return firstError !== undefined ? { value: firstError, next: buffer.length } : null
+        // and reparsing it as top-level replies on this socket. A
+        // nested server -ERR does not: the later element is merely
+        // incomplete, so return null to keep the whole reply buffered
+        // (returning the error with next=buffer.length would discard
+        // its prefix and reparse the next chunk mid-element).
+        const isProtocolError =
+          firstError !== undefined &&
+          (firstError.message.startsWith('Redis protocol error') ||
+            firstError.message.startsWith('Unknown RESP'))
+        return isProtocolError ? { value: firstError, next: buffer.length } : null
       }
       // Consume every remaining element before surfacing a nested
       // error: returning at the error element would leave the rest

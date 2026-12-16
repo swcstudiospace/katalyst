@@ -122,6 +122,12 @@ describe('postgres placeholders', () => {
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE x LIKE ? ESCAPE ?')).toBe(
       'SELECT * FROM t WHERE x LIKE $1 ESCAPE $2',
     )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE x ILIKE ?')).toBe(
+      'SELECT * FROM t WHERE x ILIKE $1',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE x COLLATE ?')).toBe(
+      'SELECT * FROM t WHERE x COLLATE $1',
+    )
     expect(
       toPostgresPlaceholders('SELECT sum(x) OVER (ORDER BY ts ROWS ? PRECEDING) FROM t'),
     ).toBe('SELECT sum(x) OVER (ORDER BY ts ROWS $1 PRECEDING) FROM t')

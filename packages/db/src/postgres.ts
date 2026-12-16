@@ -101,6 +101,8 @@ const CLAUSE_KEYWORDS = new Set([
   'BETWEEN',
   'IS',
   'LIKE',
+  'ILIKE',
+  'COLLATE',
   'IN',
   'EXISTS',
   'ALL',
