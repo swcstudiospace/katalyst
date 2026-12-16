@@ -460,11 +460,14 @@ class RedisCacheImpl implements RedisCache {
       // prior entry was itself already expired (F-1): removing a
       // live entry via an explicit dead set is a delete, not an expiry.
       const old = await this.#readRawTolerant(key)
-      await this.#remove(key, old)
-      if (old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
-        this.#expirations += 1
-      } else if (old !== undefined) {
-        this.#evictions += 1
+      // Count only on #remove true (F-16): a CAS mismatch, PX-expired
+      // entry or EVAL failure means this call removed nothing.
+      if (await this.#remove(key, old)) {
+        if (old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
+          this.#expirations += 1
+        } else if (old !== undefined) {
+          this.#evictions += 1
+        }
       }
       return
     }
@@ -494,11 +497,13 @@ class RedisCacheImpl implements RedisCache {
       // an expiration only when the prior entry was itself expired,
       // exactly once — mirroring the dead-ttl branch above and
       // MemoryCache, with no second purge path to double-count.
-      await this.#remove(key, old)
-      if (old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
-        this.#expirations += 1
-      } else if (old !== undefined) {
-        this.#evictions += 1
+      // Count only on #remove true (F-16), as in the dead-TTL branch.
+      if (await this.#remove(key, old)) {
+        if (old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
+          this.#expirations += 1
+        } else if (old !== undefined) {
+          this.#evictions += 1
+        }
       }
       return
     }
@@ -527,13 +532,20 @@ class RedisCacheImpl implements RedisCache {
     // Re-read ZCARD each round: #remove may find the entry already
     // gone (PX-expired) while concurrent touches change the set, so a
     // locally decremented size can diverge from the actual count.
+    const attemptedEvictions = new Set<string>()
     while (asNumber(await this.#cmd('ZCARD', this.#lruKey)) > this.#maxEntries) {
       const [oldest] = asArray(await this.#cmd('ZRANGE', this.#lruKey, '0', '0'))
-      if (oldest === undefined) {
+      if (oldest === undefined || attemptedEvictions.has(oldest)) {
         break
       }
+      attemptedEvictions.add(oldest)
       if (await this.#remove(oldest)) {
         this.#evictions += 1
+      } else {
+        // #remove false without purging (EVAL failure / lost CAS)
+        // must not retry the same oldest key forever (F-17): drop
+        // this instance's stale membership so the loop progresses.
+        await this.#purgeStaleMembership(oldest)
       }
     }
   }
@@ -1159,19 +1171,17 @@ function expectedReplyBytesAt(buffer: Buffer, start: number, depth: number): num
       if (cursor >= buffer.length) return null
       const elemBytes = expectedReplyBytesAt(buffer, cursor, depth + 1)
       if (elemBytes === null) return null
-      // Incomplete element (declared total beyond the buffer): the
-      // whole array's total is still known arithmetically — walk
-      // the remaining element headers only when this element's
-      // header was complete, which elemBytes non-null guarantees
-      // for $/*; for simple lines elemBytes is exact. If further
-      // elements are not yet arrived, their sizes are unknowable
-      // and the array total is only known once every header up to
-      // the incomplete element plus this element's declared total
-      // plus... remaining elements have no headers yet, so fall
-      // back to null unless this is the last element.
+      // Incomplete element (declared total beyond the buffer): its
+      // end is a watermark even when it is not the last element
+      // (F-18). Remaining elements have no headers yet, so the
+      // whole array's total is unknowable, but #onData only needs
+      // a lower bound: returning elemEnd makes it wait for this
+      // element to complete instead of concat/reparsing the
+      // buffered prefix on every chunk. Once reached, the reparse
+      // advances to the next element and recomputes a watermark.
       const elemEnd = cursor + elemBytes
       if (buffer.length < elemEnd) {
-        return i === count - 1 ? elemEnd - start : null
+        return elemEnd - start
       }
       cursor = elemEnd
     }

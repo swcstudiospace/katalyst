@@ -120,6 +120,13 @@ const CLAUSE_KEYWORDS = new Set([
   'WINDOW',
   'OVER',
   'PARTITION',
+  'ILIKE',
+  'ESCAPE',
+  'TO',
+  'BY',
+  'DISTINCT',
+  'SIMILAR',
+  'PLACING',
 ])
 
 /**

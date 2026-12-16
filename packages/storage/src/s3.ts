@@ -184,8 +184,11 @@ async function readBodyPrefix(response: S3Response, maxBytes: number): Promise<s
   if (declaredPrefix !== null && declaredPrefix > maxBytes) {
     throw new StorageError('s3_error', 'S3 response exceeds maximum size')
   }
-  const prefixBytes = new TextEncoder().encode(await response.text())
-  return new TextDecoder().decode(prefixBytes.slice(0, maxBytes))
+  // Non-streaming fallback fails closed (F-19): text() would
+  // materialise a chunked/undeclared oversize body (a lying
+  // content-length cannot bound it) before any byte check runs.
+  // Probing callers (put) catch this and treat it as no body.
+  throw new StorageError('s3_error', 'S3 response exceeds maximum size')
 }
 
 /** Parsed content-length, or null when absent/invalid (invalid is handled by callers that must fail closed on it). */
@@ -233,11 +236,11 @@ async function readBodyBounded(response: S3Response, maxBytes: number): Promise<
   if (declaredBounded !== null && declaredBounded > maxBytes) {
     throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
   }
-  const boundedBytes = new TextEncoder().encode(await response.text())
-  if (boundedBytes.byteLength > maxBytes) {
-    throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
-  }
-  return new TextDecoder().decode(boundedBytes)
+  // Non-streaming fallback fails closed (F-19): text() would
+  // materialise a chunked/undeclared oversize body (a lying
+  // content-length cannot bound it) before any byte check runs.
+  void declaredBounded
+  throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
 }
 
 /** Element content at `start` up to the matching close tag, resolving mixed text/CDATA (F-19): text runs are XML-unescaped, CDATA runs are literal, in order — `a<![CDATA[<b>]]>c` and `<![CDATA[x]]>tail` keep every segment. */
@@ -672,7 +675,9 @@ class S3Storage implements StorageAdapter {
     assertValidPrefix(prefix)
     const keys: Array<string> = []
     let continuation: string | undefined
+    const seenContinuationTokens = new Set<string>()
     for (;;) {
+      const requestedToken = continuation
       const response = await this.#checked('GET', undefined, {
         query: {
           'list-type': '2',
@@ -739,6 +744,15 @@ class S3Storage implements StorageAdapter {
           'S3 list returned IsTruncated=true with no continuation token',
         )
       }
+      // Progress guard (F-20): a repeated/echoed token would page
+      // forever accumulating duplicates; fail instead of looping.
+      if (continuation === requestedToken || seenContinuationTokens.has(continuation)) {
+        throw new StorageError(
+          's3_error',
+          'S3 list returned a repeated continuation token (no progress)',
+        )
+      }
+      seenContinuationTokens.add(continuation)
     }
     return keys
       .filter((key) => key.startsWith(prefix))

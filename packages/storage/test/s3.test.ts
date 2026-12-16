@@ -32,7 +32,22 @@ function response(
         bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
       ),
     text: () => Promise.resolve(new TextDecoder().decode(bytes)),
-  }
+    // Streaming body like platform fetch (F-19): bounded readers
+    // must never fall back to text() on a non-streaming double.
+    body: {
+      getReader: () => {
+        let sent = false
+        return {
+          read: () => {
+            if (sent) return Promise.resolve({ done: true as const })
+            sent = true
+            return Promise.resolve({ done: false as const, value: bytes })
+          },
+          cancel: () => Promise.resolve(),
+        }
+      },
+    },
+  } as unknown as S3Response
 }
 
 function createFakeS3(): { fetch: S3Fetch; requests: Array<{ method: string; url: string }> } {

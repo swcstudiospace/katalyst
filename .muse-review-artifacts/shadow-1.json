@@ -1,10 +1,10 @@
 {
-  "briefHash": "0c84419cd7c2983227abfd933725167aadce1eff1d16df9c3360f606b6d5b8fe",
+  "briefHash": "e1965e5ced0fce426de3d3068a2f36112ecd5fd9663f0e45258e66711e6c36a2",
   "verdict": {
-    "briefHash": "0c84419cd7c2983227abfd933725167aadce1eff1d16df9c3360f606b6d5b8fe",
+    "briefHash": "e1965e5ced0fce426de3d3068a2f36112ecd5fd9663f0e45258e66711e6c36a2",
     "repo": "swcstudiospace/katalyst",
     "pr": 35,
-    "headSha": "3469a79e31766fa2437b615add372733307db4b1",
+    "headSha": "f643c1bf7123c90a723c551d2be593381825c5dc",
     "round": 1,
     "score": {
       "score": 0,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "3469a79e31766fa2437b615add372733307db4b1",
+        "headSha": "f643c1bf7123c90a723c551d2be593381825c5dc",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "packages/db/src/postgres.ts: toPostgresPlaceholders/isOperandPosition lacks ILIKE (also TO/ESCAPE/BY) in CLAUSE_KEYWORDS, so valid raw SQL such as `WHERE name ILIKE ?` and `... LIKE ? ESCAPE ?` emits ",
-        "body": "packages/db/src/postgres.ts: toPostgresPlaceholders/isOperandPosition lacks ILIKE (also TO/ESCAPE/BY) in CLAUSE_KEYWORDS, so valid raw SQL such as `WHERE name ILIKE ?` and `... LIKE ? ESCAPE ?` emits a literal JSONB ? instead of $1, producing wrong/invalid SQL instead of binding the parameter.",
+        "title": "packages/db/src/postgres.ts: CLAUSE_KEYWORDS in isOperandPosition omits ILIKE, ESCAPE, TO and BY, so toPostgresPlaceholders treats the ? in valid SQL such as WHERE name ILIKE ?, ... LIKE ? ESCAPE ?, a",
+        "body": "packages/db/src/postgres.ts: CLAUSE_KEYWORDS in isOperandPosition omits ILIKE, ESCAPE, TO and BY, so toPostgresPlaceholders treats the ? in valid SQL such as WHERE name ILIKE ?, ... LIKE ? ESCAPE ?, and ORDER BY ? as a literal JSONB ? operator instead of emitting $n; the parameter is never bound and the server receives invalid/wrong SQL.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "3469a79e31766fa2437b615add372733307db4b1",
+        "headSha": "f643c1bf7123c90a723c551d2be593381825c5dc",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "packages/cache/src/redis.ts: #setImpl dead-TTL and maxEntries<=0 branches ignore the boolean result of #remove(key, old) and count expirations/evictions from the stale snapshot; when #remove returns f",
-        "body": "packages/cache/src/redis.ts: #setImpl dead-TTL and maxEntries<=0 branches ignore the boolean result of #remove(key, old) and count expirations/evictions from the stale snapshot; when #remove returns false (CAS mismatch, vanished entry, or EVAL failure) the counted removal did not happen or was already counted, corrupting stats() despite #remove's documented count-only-on-true contract.",
+        "title": "packages/cache/src/redis.ts: #setImpl dead-TTL and maxEntries<=0 branches await #remove(key, old) but ignore its boolean result and count expiration/eviction from the stale pre-read envelope; when #re",
+        "body": "packages/cache/src/redis.ts: #setImpl dead-TTL and maxEntries<=0 branches await #remove(key, old) but ignore its boolean result and count expiration/eviction from the stale pre-read envelope; when #remove returns false (CAS mismatch or EVAL failure) nothing was deleted by this call yet stats() is incremented (and may double-count later), violating #remove's count-only-on-true contract.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "3469a79e31766fa2437b615add372733307db4b1",
+        "headSha": "f643c1bf7123c90a723c551d2be593381825c5dc",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "packages/cache/src/redis.ts: #setImpl eviction loop while ZCARD > maxEntries only breaks when no oldest key exists; on #remove's EVAL-error path (returns false without purging LRU membership) it retri",
-        "body": "packages/cache/src/redis.ts: #setImpl eviction loop while ZCARD > maxEntries only breaks when no oldest key exists; on #remove's EVAL-error path (returns false without purging LRU membership) it retries the same oldest key forever, so set() never settles and blocks the queued #setTail write path.",
+        "title": "packages/cache/src/redis.ts: #setImpl eviction loop breaks only when ZRANGE returns no oldest key; on #remove's EVAL-error path it returns false without purging the key from the LRU sorted set, so the",
+        "body": "packages/cache/src/redis.ts: #setImpl eviction loop breaks only when ZRANGE returns no oldest key; on #remove's EVAL-error path it returns false without purging the key from the LRU sorted set, so the same oldest key is retried forever, set() never settles and the serialized #setTail queue blocks all later writes on the instance.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "3469a79e31766fa2437b615add372733307db4b1",
+        "headSha": "f643c1bf7123c90a723c551d2be593381825c5dc",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "packages/cache/src/redis.ts: expectedReplyBytesAt for * replies returns null when an incomplete element is not the last element, so #onData Buffer.concat/reparses the buffered prefix on every chunk fo",
-        "body": "packages/cache/src/redis.ts: expectedReplyBytesAt for * replies returns null when an incomplete element is not the last element, so #onData Buffer.concat/reparses the buffered prefix on every chunk for multi-element/nested array replies split across chunks (quadratic CPU/copying under a slow or compromised server, despite the F-4/F-7 bounded-streaming caps).",
+        "title": "packages/cache/src/redis.ts: expectedReplyBytesAt returns null for a * reply when an incomplete element is not the last element and when later element headers have not arrived; #onData then Buffer.con",
+        "body": "packages/cache/src/redis.ts: expectedReplyBytesAt returns null for a * reply when an incomplete element is not the last element and when later element headers have not arrived; #onData then Buffer.concat/reparses the whole buffered prefix on every chunk, giving quadratic CPU/copying for multi-element replies (e.g. SMEMBERS/ZRANGE) split across chunks by a slow or hostile server.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "3469a79e31766fa2437b615add372733307db4b1",
+        "headSha": "f643c1bf7123c90a723c551d2be593381825c5dc",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "packages/storage/src/s3.ts: readBodyBounded/readBodyPrefix fall back to response.text() (the only path for S3Response implementations without body.getReader) and list() checks size only after the full",
-        "body": "packages/storage/src/s3.ts: readBodyBounded/readBodyPrefix fall back to response.text() (the only path for S3Response implementations without body.getReader) and list() checks size only after the full string is materialised (with .length in chars, not bytes), so a chunked/undeclared oversize 200 body can exhaust memory before MAX_LIST_RESPONSE_BYTES is enforced.",
+        "title": "packages/storage/src/s3.ts: readBodyPrefix and readBodyBounded fall back to response.text() when body.getReader is unavailable (the only path for S3Response implementations without a stream body); the",
+        "body": "packages/storage/src/s3.ts: readBodyPrefix and readBodyBounded fall back to response.text() when body.getReader is unavailable (the only path for S3Response implementations without a stream body); they materialise the entire body before the byte-length check (the declared-length check is bypassed by chunked/undeclared responses), so the list()/put() size bounds can be defeated and memory exhausted before MAX_LIST_RESPONSE_BYTES is enforced.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,13 +110,13 @@
         "id": "F-6",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "3469a79e31766fa2437b615add372733307db4b1",
+        "headSha": "f643c1bf7123c90a723c551d2be593381825c5dc",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "packages/db/src/postgres.ts",
-          "lineStart": 641,
+          "lineStart": 643,
           "side": "RIGHT"
         },
         "title": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become",
@@ -139,7 +139,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.72"
+        "detail": "score 2 confidence 0.82"
       },
       {
         "stage": "claude",
@@ -268,8 +268,8 @@
         }
       ]
     },
-    "synthesisAt": 1797428005917,
-    "signature": "f7f629365c189d03d50de04489c08affc08eb1c538460023cd3af2df154de367"
+    "synthesisAt": 1797428860917,
+    "signature": "4be6ef7428f7a77e7ef4e0121c930e34b32aa59c58738722a27dce0a36569f12"
   },
   "panelScore": {
     "score": 0,
@@ -286,13 +286,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 4,
-    "openNits": 4,
-    "minorDeduction": 2,
+    "openMajors": 6,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -315,7 +315,7 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
@@ -323,22 +323,20 @@
       "packages/db/src/postgres.ts|security|A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpol"
     ],
     "panelOnly": [
-      "|correctness|packages/cache/src/redis.ts: #setImpl dead-TTL and maxEntries<=0 branches ignore the boolean result of #remove(key, old)",
-      "|correctness|packages/cache/src/redis.ts: #setImpl eviction loop while ZCARD > maxEntries only breaks when no oldest key exists; on #",
-      "|correctness|packages/cache/src/redis.ts: expectedReplyBytesAt for * replies returns null when an incomplete element is not the last ",
-      "|correctness|packages/db/src/postgres.ts: toPostgresPlaceholders/isOperandPosition lacks ILIKE (also TO/ESCAPE/BY) in CLAUSE_KEYWORDS",
-      "|correctness|packages/storage/src/s3.ts: readBodyBounded/readBodyPrefix fall back to response.text() (the only path for S3Response im"
+      "|correctness|packages/cache/src/redis.ts: #setImpl dead-TTL and maxEntries<=0 branches await #remove(key, old) but ignore its boolean",
+      "|correctness|packages/cache/src/redis.ts: #setImpl eviction loop breaks only when ZRANGE returns no oldest key; on #remove's EVAL-err",
+      "|correctness|packages/cache/src/redis.ts: expectedReplyBytesAt returns null for a * reply when an incomplete element is not the last ",
+      "|correctness|packages/db/src/postgres.ts: CLAUSE_KEYWORDS in isOperandPosition omits ILIKE, ESCAPE, TO and BY, so toPostgresPlacehold",
+      "|correctness|packages/storage/src/s3.ts: readBodyPrefix and readBodyBounded fall back to response.text() when body.getReader is unava"
     ],
     "incumbentOnly": [
-      "packages/cache/src/index.ts|correctness|MemoryCache getOrSet waiter catch rethrows leader rejection without deleting inflight (correct, leader finally deletes g",
-      "packages/cache/src/redis.ts|correctness|Redis get() counts a stored undefined as a hit and touches LRU, but returns undefined indistinguishable from miss; contr",
-      "packages/cache/src/redis.ts|runtime|Redis #remove CAS fallback: on EVAL error returns false fail-closed, but callers like delete() expired branch do `if (aw",
-      "packages/cache/src/redis.ts|runtime|TcpRedisExecutor expectedReplyBytesAt for '$' returns afterLine+length+1 (minimum terminator 1). For CRLF servers, when ",
-      "packages/db/src/postgres.ts|correctness|Postgres exec() hasMultipleStatements checked on translated SQL, not original. Translation replaces ? with $n (no semico",
-      "packages/db/src/postgres.ts|correctness|Postgres toPostgresPlaceholders: isOperandPosition checks emitted output, which for '<@ ?' — emitted ends with '<'?? Wai",
-      "packages/db/src/postgres.ts|security|savepointName interpolates validated integer `katalyst_tx_${id}` into SAVEPOINT/RELEASE/ROLLBACK TO SQL via template lit",
-      "packages/storage/src/s3.ts|correctness|S3 put() probes only when looksXml; if server returns 200 Error document with content-type text/html or missing? missing",
-      "packages/storage/src/s3.ts|security|S3 readBodyPrefix/readBodyBounded fallback when body.getReader unavailable calls response.text() unbounded (readBodyBoun"
+      "packages/cache/src/redis.ts|correctness|#setImpl dead-TTL and maxEntries<=0 branches ignore the boolean result of #remove(key, old) and increment expirations/ev",
+      "packages/cache/src/redis.ts|runtime|The #setImpl eviction loop breaks only when ZRANGE returns no oldest key; on #remove's EVAL-error path it returns false ",
+      "packages/cache/src/redis.ts|runtime|expectedReplyBytesAt returns null for * replies when an incomplete element is not the last element, so #onData Buffer.co",
+      "packages/cache/src/redis.ts|security|Redis RESP array replies are reparsed quadratically: expectedReplyBytesAt returns null when the incomplete element is no",
+      "packages/db/src/postgres.ts|correctness|CLAUSE_KEYWORDS used by isOperandPosition lacks operand keywords such as ILIKE, ESCAPE, TO and BY (also DISTINCT, SIMILA",
+      "packages/storage/src/s3.ts|runtime|list() loops while IsTruncated is true with no progress guard: a buggy or compromised endpoint repeatedly returning IsTr",
+      "packages/storage/src/s3.ts|security|readBodyBounded/readBodyPrefix fall back to response.text() when body.getReader is unavailable (permitted by the exporte"
     ]
   },
   "perLens": [
@@ -368,7 +366,7 @@
       "raised": 1,
       "matched": 1,
       "precision": 1,
-      "recall": 0.1
+      "recall": 0.125
     },
     {
       "lens": "adversary",
@@ -379,7 +377,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-35-3469a79e3176",
+    "runId": "ci-swcstudiospace/katalyst-35-f643c1bf7123",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
