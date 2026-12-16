@@ -135,7 +135,7 @@ describe('s3 adapter signing', () => {
     expect(seen[2]).not.toBe(seen[0])
   })
 
-  it('PUT 404 throws and delete does not depend on HEAD (F-7)', async () => {
+  it('PUT 404 throws and delete is HEAD-backed so missing keys return false (F-10)', async () => {
     const notFound: S3Fetch = () => Promise.resolve(response(404, 'NoSuchBucket'))
     const s1 = createS3Storage({
       bucket: 'b',
@@ -145,8 +145,9 @@ describe('s3 adapter signing', () => {
       fetch: notFound,
     })
     await expect(s1.put('x.txt', 'hi')).rejects.toMatchObject({ code: 's3_error' })
-    const headFails: S3Fetch = (_url, init) => {
-      if (init.method === 'HEAD') return Promise.resolve(response(500, 'boom'))
+    // Real S3 DELETE returns 204 even for missing keys; HEAD decides.
+    const missing: S3Fetch = (_url, init) => {
+      if (init.method === 'HEAD') return Promise.resolve(response(404))
       if (init.method === 'DELETE') return Promise.resolve(response(204))
       return Promise.resolve(response(200))
     }
@@ -155,9 +156,48 @@ describe('s3 adapter signing', () => {
       region: 'us-east-1',
       accessKeyId: 'k',
       secretAccessKey: 's',
-      fetch: headFails,
+      fetch: missing,
     })
-    await expect(s2.delete('x.txt')).resolves.toBe(true)
+    await expect(s2.delete('x.txt')).resolves.toBe(false)
+    const present: S3Fetch = (_url, init) => {
+      if (init.method === 'HEAD')
+        return Promise.resolve(response(200, '', { 'content-length': '2' }))
+      if (init.method === 'DELETE') return Promise.resolve(response(204))
+      return Promise.resolve(response(200))
+    }
+    const s3 = createS3Storage({
+      bucket: 'b',
+      region: 'us-east-1',
+      accessKeyId: 'k',
+      secretAccessKey: 's',
+      fetch: present,
+    })
+    await expect(s3.delete('x.txt')).resolves.toBe(true)
+  })
+
+  it('list throws on embedded Error XML and on truncated-without-token (F-9)', async () => {
+    const errorXml: S3Fetch = () =>
+      Promise.resolve(response(200, '<Error><Code>AccessDenied</Code></Error>'))
+    const s1 = createS3Storage({
+      bucket: 'b',
+      region: 'us-east-1',
+      accessKeyId: 'k',
+      secretAccessKey: 's',
+      fetch: errorXml,
+    })
+    await expect(s1.list()).rejects.toMatchObject({ code: 's3_error' })
+    const truncated: S3Fetch = () =>
+      Promise.resolve(
+        response(200, '<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>'),
+      )
+    const s2 = createS3Storage({
+      bucket: 'b',
+      region: 'us-east-1',
+      accessKeyId: 'k',
+      secretAccessKey: 's',
+      fetch: truncated,
+    })
+    await expect(s2.list()).rejects.toMatchObject({ code: 's3_error' })
   })
 
   it('encodes bucket and includes endpoint prefix in signed path (F-8)', async () => {

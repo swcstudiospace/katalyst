@@ -104,17 +104,25 @@ class S3Storage implements StorageAdapter {
   readonly #now: () => Date
   readonly #signer: CapabilitySigner
   readonly #sessionToken: string | undefined
+  readonly #pathPrefix: string
+  readonly #host: string
 
   constructor(options: S3StorageOptions) {
+    // Derive the endpoint base and canonical path prefix once, from the
+    // URL-normalized (percent-encoded) pathname, so the signed canonical
+    // URI is byte-identical to the path actually sent.
+    const endpointUrl = new URL(
+      options.endpoint ?? `https://s3.${options.region}.amazonaws.com`,
+    )
+    const pathPrefix = endpointUrl.pathname.replace(/\/+$/, '')
+    this.#pathPrefix = pathPrefix
+    this.#host = endpointUrl.host
     this.#options = {
       bucket: options.bucket,
       region: options.region,
       accessKeyId: options.accessKeyId,
       secretAccessKey: options.secretAccessKey,
-      endpoint: (options.endpoint ?? `https://s3.${options.region}.amazonaws.com`).replace(
-        /\/$/,
-        '',
-      ),
+      endpoint: `${endpointUrl.origin}${pathPrefix}`,
       fetch: options.fetch ?? ((globalThis as { fetch: S3Fetch }).fetch as S3Fetch),
       now: options.now ?? (() => new Date()),
     }
@@ -130,18 +138,15 @@ class S3Storage implements StorageAdapter {
     options: S3RequestOptions = {},
   ): Promise<S3Response> {
     const { bucket, region, endpoint } = this.#options
-    const endpointUrl = new URL(endpoint)
-    const prefix = endpointUrl.pathname.replace(/\/$/, '')
-    const pathPrefix = prefix === '/' ? '' : prefix
     const urlPath = `/${encodeRfc3986(bucket)}${key === undefined ? '' : `/${encodeKey(key)}`}`
-    const canonicalUri = `${pathPrefix}${urlPath}`
+    const canonicalUri = `${this.#pathPrefix}${urlPath}`
     const query = options.query ?? {}
     const canonicalQuery = Object.keys(query)
       .sort()
       .map((name) => `${encodeRfc3986(name)}=${encodeRfc3986(query[name] ?? '')}`)
       .join('&')
     const url = `${endpoint}${urlPath}${canonicalQuery ? `?${canonicalQuery}` : ''}`
-    const host = endpointUrl.host
+    const host = this.#host
     const body = options.body ?? new Uint8Array(0)
     const payloadHash = sha256Hex(body)
     const { datetime, datestamp } = amzDateTime(this.#now())
@@ -233,10 +238,13 @@ class S3Storage implements StorageAdapter {
 
   async delete(key: string): Promise<boolean> {
     assertValidKey(key)
-    // Direct DELETE (idempotent in S3 terms): no HEAD pre-check,
-    // so no stat/delete race and no HEAD error masking a delete.
-    // Stores returning 404 for a missing key map to false; a
-    // 204/200 means an object was there to remove.
+    // HEAD first: real S3 DELETE is idempotent (204 for a missing
+    // key), so only a HEAD distinguishes "removed" from "never
+    // existed", which the StorageAdapter contract requires.
+    const head = await this.#checked('HEAD', key)
+    if (head.status === 404) {
+      return false
+    }
     const response = await this.#checked('DELETE', key)
     return response.status !== 404
   }
@@ -253,11 +261,20 @@ class S3Storage implements StorageAdapter {
         },
       })
       const xml = await response.text()
+      if (/<Error[\s>]/.test(xml)) {
+        throw new StorageError('s3_error', `S3 list failed: ${xml.slice(0, 200)}`)
+      }
       keys.push(...xmlValues(xml, 'Key'))
       const truncated = xmlValues(xml, 'IsTruncated')[0] === 'true'
       continuation = xmlValues(xml, 'NextContinuationToken')[0]
-      if (!truncated || continuation === undefined) {
+      if (!truncated) {
         break
+      }
+      if (continuation === undefined || continuation === '') {
+        throw new StorageError(
+          's3_error',
+          'S3 list returned IsTruncated=true with no continuation token',
+        )
       }
     }
     return keys.filter((key) => key.startsWith(prefix)).sort()

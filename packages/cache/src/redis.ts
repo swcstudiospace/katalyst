@@ -31,6 +31,8 @@ export interface RedisConnectionOptions {
   password?: string
   database?: number
   tls?: boolean
+  /** Per-command timeout for the built-in TCP executor (default 10s; 0 disables). */
+  commandTimeoutMs?: number
 }
 
 export interface RedisCacheOptions extends MemoryCacheOptions {
@@ -73,6 +75,16 @@ function asArray(value: unknown): Array<string> {
   return Array.isArray(value) ? value.map((item) => asString(item) ?? '') : []
 }
 
+/** Escape a user key/tag for embedding in a Redis key: base64url carries no glob (`*?[]`) or namespace characters, so user input can never collide with the `v:`/`t:`/`lock:` segments or break SCAN MATCH patterns. */
+function encSegment(value: string): string {
+  return Buffer.from(value, 'utf8').toString('base64url')
+}
+
+const LOCK_RELEASE_SCRIPT =
+  "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
+const LOCK_RENEW_SCRIPT =
+  "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end"
+
 class RedisCacheImpl implements RedisCache {
   readonly #executor: RedisExecutor
   readonly #prefix: string
@@ -102,19 +114,20 @@ class RedisCacheImpl implements RedisCache {
   }
 
   #entryKey(key: string): string {
-    return `${this.#prefix}v:${key}`
+    return `${this.#prefix}v:${encSegment(key)}`
   }
 
   #tagKey(tag: string): string {
-    return `${this.#prefix}t:${tag}`
+    return `${this.#prefix}t:${encSegment(tag)}`
   }
 
   get #lruKey(): string {
     return `${this.#prefix}lru:${this.#instanceId}`
   }
 
+  /** Per-instance like the LRU set: sweeping/cleanup on a miss only ever touches expiry membership this instance created, never a foreign instance's shared index entry. */
   get #expKey(): string {
-    return `${this.#prefix}exp`
+    return `${this.#prefix}exp:${this.#instanceId}`
   }
 
   get #seqKey(): string {
@@ -202,7 +215,8 @@ class RedisCacheImpl implements RedisCache {
     if (env === undefined) {
       this.#keys.delete(key)
       // Orphaned index membership (e.g. value expired via PX): drop
-      // LRU/expiry entries so they cannot drive eviction or sweeps.
+      // this instance's own LRU/expiry entries only (both indexes are
+      // per-instance), never a foreign instance's shared accounting.
       await this.#cmd('ZREM', this.#lruKey, key)
       await this.#cmd('ZREM', this.#expKey, key)
       return undefined
@@ -326,8 +340,10 @@ class RedisCacheImpl implements RedisCache {
     }
     this.#keys.add(key)
     await this.#sweepExpired(key)
-    let size = asNumber(await this.#cmd('ZCARD', this.#lruKey))
-    while (size > this.#maxEntries) {
+    // Re-read ZCARD each round: #remove may find the entry already
+    // gone (PX-expired) while concurrent touches change the set, so a
+    // locally decremented size can diverge from the actual count.
+    while (asNumber(await this.#cmd('ZCARD', this.#lruKey)) > this.#maxEntries) {
       const [oldest] = asArray(await this.#cmd('ZRANGE', this.#lruKey, '0', '0'))
       if (oldest === undefined) {
         break
@@ -335,7 +351,6 @@ class RedisCacheImpl implements RedisCache {
       if (await this.#remove(oldest)) {
         this.#evictions += 1
       }
-      size -= 1
     }
   }
 
@@ -351,30 +366,43 @@ class RedisCacheImpl implements RedisCache {
     return (await this.#live(key)) !== undefined
   }
 
+  /** Internal probe: deliberately stat-neutral. The getOrSet facade counts exactly one hit (served from cache) or one miss (factory ran) per call, not one per poll. */
   async #peek<T>(key: string): Promise<{ found: true; value: T } | { found: false }> {
     const env = await this.#live(key)
     if (env === undefined) return { found: false }
-    this.#hits += 1
     await this.#touch(key)
     if (env.u === 1) return { found: true, value: undefined as T }
     try {
       return { found: true, value: JSON.parse(env.v as string) as T }
     } catch {
       await this.#remove(key, env)
-      this.#misses += 1
       return { found: false }
     }
   }
 
   async getOrSet<T>(key: string, factory: () => Promise<T> | T, options?: SetOptions): Promise<T> {
+    let countedHit = false
+    const hit = (value: T): T => {
+      if (!countedHit) {
+        this.#hits += 1
+        countedHit = true
+      }
+      return value
+    }
     const cached = await this.#peek<T>(key)
-    if (cached.found) return cached.value
+    if (cached.found) return hit(cached.value)
     const existing = this.#inflight.get(key)
-    if (existing) return existing as Promise<T>
+    if (existing) {
+      this.#misses += 1
+      return existing as Promise<T>
+    }
     const pending = (async (): Promise<T> => {
-      // Cross-instance leader election: SET NX PX lock in Redis.
-      // Non-leaders poll the entry instead of running factory.
-      const lockKey = `${this.#prefix}lock:${key}`
+      // Cross-instance leader election: SET NX PX lock in Redis,
+      // renewed while the leader works and released with an atomic
+      // Lua compare-and-delete. Non-leaders poll the entry (and the
+      // lock, so a failed leader is retried promptly on release)
+      // instead of running factory.
+      const lockKey = `${this.#prefix}lock:${encSegment(key)}`
       const token =
         (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.() ??
         `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
@@ -383,7 +411,7 @@ class RedisCacheImpl implements RedisCache {
       let acquired = false
       for (;;) {
         const peeked = await this.#peek<T>(key)
-        if (peeked.found) return peeked.value
+        if (peeked.found) return hit(peeked.value)
         try {
           const r = await this.#cmd('SET', lockKey, token, 'NX', 'PX', String(lockMs))
           if (asString(r) === 'OK') {
@@ -397,22 +425,34 @@ class RedisCacheImpl implements RedisCache {
         if (Date.now() > deadline) break
         await new Promise((resolve) => setTimeout(resolve, 5))
         const after = await this.#peek<T>(key)
-        if (after.found) return after.value
+        if (after.found) return hit(after.value)
         const lockAlive = asString(await this.#cmd('GET', lockKey).catch(() => null))
         if (lockAlive === null) continue
       }
       try {
         const peeked = await this.#peek<T>(key)
-        if (peeked.found) return peeked.value
-        const value = await factory()
-        await this.set(key, value, options)
-        return value
+        if (peeked.found) return hit(peeked.value)
+        this.#misses += 1
+        let renewTimer: ReturnType<typeof setInterval> | undefined
+        if (acquired) {
+          renewTimer = setInterval(() => {
+            void this.#cmd('EVAL', LOCK_RENEW_SCRIPT, '1', lockKey, token, String(lockMs)).catch(
+              () => undefined,
+            )
+          }, lockMs / 3)
+          renewTimer.unref?.()
+        }
+        try {
+          const value = await factory()
+          await this.set(key, value, options)
+          return value
+        } finally {
+          if (renewTimer !== undefined) clearInterval(renewTimer)
+        }
       } finally {
         if (acquired) {
           try {
-            if (asString(await this.#cmd('GET', lockKey)) === token) {
-              await this.#cmd('DEL', lockKey)
-            }
+            await this.#cmd('EVAL', LOCK_RELEASE_SCRIPT, '1', lockKey, token)
           } catch {
             // best-effort lock release; PX expiry is the backstop
           }
@@ -448,18 +488,22 @@ class RedisCacheImpl implements RedisCache {
   }
 
   async clear(): Promise<void> {
-    let cursor = '0'
-    do {
-      const result = await this.#cmd('SCAN', cursor, 'MATCH', `${this.#prefix}*`, 'COUNT', '100')
-      if (!Array.isArray(result)) {
-        break
+    // Scoped to keys this instance owns (its touched-key set + its
+    // own LRU members): never DELs another instance's LRU/expiry/seq
+    // or lock keys that merely share the prefix.
+    const owned = new Set<string>([
+      ...this.#keys,
+      ...asArray(await this.#cmd('ZRANGE', this.#lruKey, '0', '-1')),
+    ])
+    for (const key of owned) {
+      const env = await this.#readRaw(key)
+      if (env === undefined) {
+        await this.#purgeStaleMembership(key)
+      } else {
+        await this.#remove(key, env)
       }
-      cursor = asString(result[0]) ?? '0'
-      const keys = asArray(result[1])
-      if (keys.length > 0) {
-        await this.#cmd('DEL', ...keys)
-      }
-    } while (cursor !== '0')
+    }
+    await this.#cmd('DEL', this.#lruKey, this.#expKey)
     this.#keys.clear()
   }
 
@@ -571,6 +615,7 @@ interface ResolvedConnection {
   password?: string
   database: number
   tls: boolean
+  commandTimeoutMs: number
 }
 
 function resolveConnection(options: RedisConnectionOptions): ResolvedConnection {
@@ -593,6 +638,7 @@ function resolveConnection(options: RedisConnectionOptions): ResolvedConnection 
     password: options.password ?? fromUrl.password,
     database: options.database ?? fromUrl.database ?? 0,
     tls: options.tls ?? fromUrl.tls ?? false,
+    commandTimeoutMs: options.commandTimeoutMs ?? 10_000,
   }
 }
 
@@ -656,9 +702,24 @@ class TcpRedisExecutor implements RedisExecutor {
       socket.on('error', (error: Error) => this.#onSocketDown(socket, error))
       socket.on('close', () => this.#onSocketDown(socket, new Error('Redis connection closed')))
       await new Promise<void>((resolve, reject) => {
-        socket.once('connect', resolve)
-        socket.once('error', reject)
-        socket.once('close', () => reject(new Error('Redis connection closed')))
+        const timeoutMs = this.#connection.commandTimeoutMs > 0 ? this.#connection.commandTimeoutMs : 10_000
+        const timer = setTimeout(() => {
+          socket.destroy(new Error('Redis connection timed out'))
+          reject(new Error('Redis connection timed out'))
+        }, timeoutMs)
+        timer.unref?.()
+        socket.once('connect', () => {
+          clearTimeout(timer)
+          resolve()
+        })
+        socket.once('error', (error: Error) => {
+          clearTimeout(timer)
+          reject(error)
+        })
+        socket.once('close', () => {
+          clearTimeout(timer)
+          reject(new Error('Redis connection closed'))
+        })
       })
       if (this.#closed) {
         socket.destroy()
@@ -759,9 +820,11 @@ class TcpRedisExecutor implements RedisExecutor {
     this.#refSocket(socket)
     return new Promise<unknown>((resolvePromise, rejectPromise) => {
       let settled = false
+      let timer: ReturnType<typeof setTimeout> | undefined
       const settle = (fn: (v: never) => void, v: never) => {
         if (settled) return
         settled = true
+        if (timer !== undefined) clearTimeout(timer)
         this.#pending -= 1
         fn(v)
         this.#maybeUnref(socket)
@@ -770,15 +833,39 @@ class TcpRedisExecutor implements RedisExecutor {
         resolve: (value) => settle(resolvePromise as (v: never) => void, value as never),
         reject: (error) => settle(rejectPromise as (v: never) => void, error as never),
       }
-      this.#waiters.push(waiter)
-      try {
-        socket.write(encodeCommand(args))
-      } catch (error) {
+      const fail = (error: Error) => {
         const index = this.#waiters.indexOf(waiter)
         if (index !== -1) {
           this.#waiters.splice(index, 1)
         }
-        waiter.reject(error instanceof Error ? error : new Error(String(error)))
+        waiter.reject(error)
+        // Destroy this generation so later commands reconnect instead of queueing behind a half-open socket.
+        try {
+          socket.destroy(error)
+        } catch {
+          // already destroyed
+        }
+      }
+      this.#waiters.push(waiter)
+      const timeoutMs = this.#connection.commandTimeoutMs
+      if (timeoutMs > 0) {
+        timer = setTimeout(() => {
+          fail(new Error(`Redis command timed out after ${timeoutMs}ms: ${args[0] ?? ''}`))
+        }, timeoutMs)
+        timer.unref?.()
+      }
+      try {
+        const flushed = socket.write(encodeCommand(args), (error?: Error) => {
+          if (error) fail(error)
+        })
+        if (!flushed) {
+          // Backpressure: Node buffers the write and the reply stays
+          // FIFO-ordered; the per-command timeout above bounds a stall
+          // where drain never happens.
+          socket.once('drain', () => undefined)
+        }
+      } catch (error) {
+        fail(error instanceof Error ? error : new Error(String(error)))
       }
     })
   }

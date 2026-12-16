@@ -100,6 +100,17 @@ function createFakeRedis(): RedisExecutor {
           )
           return Promise.resolve(['0', all])
         }
+        case 'EVAL': {
+          // args: EVAL <script> <numkeys> <key> <token> [...]
+          const script = key
+          const lockKey = rest[1] ?? ''
+          const token = rest[2] ?? ''
+          if (strings.get(lockKey) !== token) return Promise.resolve(0)
+          if (script.includes('pexpire')) return Promise.resolve(1)
+          return Promise.resolve(strings.delete(lockKey) ? 1 : 0)
+        }
+        case 'PEXPIRE':
+          return Promise.resolve(strings.has(key) ? 1 : 0)
         default:
           return Promise.reject(new Error(`FakeRedis: unsupported command ${command}`))
       }
@@ -157,6 +168,41 @@ describe('redis getOrSet cross-instance (F-6)', () => {
     await a.getOrSet('u', uFactory)
     await b.getOrSet('u', uFactory)
     expect(uCalls).toBe(1)
+  })
+})
+
+describe('redis review regressions (Round 2)', () => {
+  it('isolates prefix/glob-colliding keys and counts getOrSet stats once', async () => {
+    const executor = createFakeRedis()
+    const cache = createRedisCache({ executor })
+    await cache.set('x', 'ex')
+    await cache.set('lock:x', 'lock-ex')
+    await cache.set('a*b', 'glob')
+    await cache.set('aXb', 'plain')
+    expect(await cache.get('x')).toBe('ex')
+    expect(await cache.get('lock:x')).toBe('lock-ex')
+    expect(await cache.get('a*b')).toBe('glob')
+    expect(await cache.get('aXb')).toBe('plain')
+    let calls = 0
+    const factory = () => {
+      calls += 1
+      return 'computed'
+    }
+    await cache.getOrSet('fresh', factory)
+    await cache.getOrSet('fresh', factory)
+    expect(calls).toBe(1)
+    expect(cache.stats()).toMatchObject({ hits: 5, misses: 1 })
+  })
+
+  it('clear() only removes keys owned by this instance', async () => {
+    const executor = createFakeRedis()
+    const a = createRedisCache({ executor })
+    const b = createRedisCache({ executor })
+    await a.set('a-only', 1)
+    await b.set('b-only', 2)
+    await a.clear()
+    expect(await a.get('a-only')).toBeUndefined()
+    expect(await b.get('b-only')).toBe(2)
   })
 })
 

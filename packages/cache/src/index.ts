@@ -183,8 +183,10 @@ class MemoryCache implements Cache {
     }
     const existing = this.#inflight.get(key)
     if (existing) {
+      this.#misses += 1
       return existing as Promise<T>
     }
+    this.#misses += 1
     const pending = (async () => {
       const value = await factory()
       await this.set(key, value, options)

@@ -15,9 +15,37 @@ import type { ColumnRef, InsertOf, RowOf, TableDef } from './schema'
  * dialect surface (`?` placeholders, quoted identifiers) with
  * the adapter responsible only for placeholder translation.
  */
+/**
+ * A `Condition` is trusted code, not data: only objects minted by the
+ * helpers in this module (`eq`, `and`, `onEq`, …) are accepted by the
+ * statement functions. They carry a non-enumerable Symbol brand that
+ * JSON revival / object spreads cannot forge, so a deserialized or
+ * cast-supplied `{sql, params}` literal is rejected instead of being
+ * interpolated as raw SQL.
+ */
 export interface Condition {
   readonly sql: string
   readonly params: ReadonlyArray<SqlValue>
+}
+
+const CONDITION_BRAND = Symbol('katalyst.condition')
+
+function makeCondition(sql: string, params: ReadonlyArray<SqlValue>): Condition {
+  const condition = { sql, params }
+  Object.defineProperty(condition, CONDITION_BRAND, { value: true, enumerable: false })
+  return condition
+}
+
+function assertCondition(condition: unknown): asserts condition is Condition {
+  const c = condition as { sql?: unknown; params?: unknown } | null
+  if (
+    typeof c !== 'object' || c === null || typeof c.sql !== 'string' ||
+    !Array.isArray(c.params) || (c as Record<symbol, unknown>)[CONDITION_BRAND] !== true
+  ) {
+    throw new Error(
+      'Condition must be created via the eq()/gt()/and()/onEq() helpers; raw {sql, params} objects are not trusted SQL',
+    )
+  }
 }
 
 export interface Statement {
@@ -26,7 +54,7 @@ export interface Statement {
 }
 
 function comparison<T>(ref: ColumnRef<T>, operator: string, value: T): Condition {
-  return { sql: `${ref.qualified} ${operator} ?`, params: [value as SqlValue] }
+  return makeCondition(`${ref.qualified} ${operator} ?`, [value as SqlValue])
 }
 
 export function eq<T>(ref: ColumnRef<T>, value: T): Condition {
@@ -54,31 +82,31 @@ export function lte<T>(ref: ColumnRef<T>, value: T): Condition {
 }
 
 export function like(ref: ColumnRef<string>, pattern: string): Condition {
-  return { sql: `${ref.qualified} LIKE ?`, params: [pattern] }
+  return makeCondition(`${ref.qualified} LIKE ?`, [pattern])
 }
 
 export function isNull<T>(ref: ColumnRef<T>): Condition {
-  return { sql: `${ref.qualified} IS NULL`, params: [] }
+  return makeCondition(`${ref.qualified} IS NULL`, [])
 }
 
 export function isNotNull<T>(ref: ColumnRef<T>): Condition {
-  return { sql: `${ref.qualified} IS NOT NULL`, params: [] }
+  return makeCondition(`${ref.qualified} IS NOT NULL`, [])
 }
 
 /** Membership test. An empty value list matches nothing (`1 = 0`). */
 export function inList<T>(ref: ColumnRef<T>, values: ReadonlyArray<T>): Condition {
   if (values.length === 0) {
-    return { sql: '1 = 0', params: [] }
+    return makeCondition('1 = 0', [])
   }
-  return {
-    sql: `${ref.qualified} IN (${values.map(() => '?').join(', ')})`,
-    params: values.map((value) => value as SqlValue),
-  }
+  return makeCondition(
+    `${ref.qualified} IN (${values.map(() => '?').join(', ')})`,
+    values.map((value) => value as SqlValue),
+  )
 }
 
 /** Column-to-column equality, the usual join predicate: `"a"."x" = "b"."y"`. */
 export function onEq<T>(left: ColumnRef<T>, right: ColumnRef<T>): Condition {
-  return { sql: `${left.qualified} = ${right.qualified}`, params: [] }
+  return makeCondition(`${left.qualified} = ${right.qualified}`, [])
 }
 
 export function and(...conditions: Array<Condition>): Condition {
@@ -90,20 +118,31 @@ export function or(...conditions: Array<Condition>): Condition {
 }
 
 function joinConditions(conditions: Array<Condition>, joiner: string): Condition {
+  for (const condition of conditions) {
+    assertCondition(condition)
+  }
   if (conditions.length === 0) {
-    return { sql: joiner === 'AND' ? '1 = 1' : '1 = 0', params: [] }
+    return makeCondition(joiner === 'AND' ? '1 = 1' : '1 = 0', [])
   }
-  return {
-    sql: conditions.map((condition) => `(${condition.sql})`).join(` ${joiner} `),
-    params: conditions.flatMap((condition) => [...condition.params]),
-  }
+  return makeCondition(
+    conditions.map((condition) => `(${condition.sql})`).join(` ${joiner} `),
+    conditions.flatMap((condition) => [...condition.params]),
+  )
 }
 
 function whereClause(condition: Condition | undefined): { sql: string; params: Array<SqlValue> } {
   if (condition === undefined) {
     return { sql: '', params: [] }
   }
+  assertCondition(condition)
   return { sql: ` WHERE ${condition.sql}`, params: [...condition.params] }
+}
+
+function assertJoin(join: JoinSpec): void {
+  if (join.kind !== 'inner' && join.kind !== 'left') {
+    throw new Error(`Invalid join kind ${JSON.stringify(join.kind)}: expected 'inner' or 'left'`)
+  }
+  assertCondition(join.on)
 }
 
 export interface JoinSpec {
@@ -212,6 +251,9 @@ export function joinedColumns(tables: ReadonlyArray<TableDef>): string {
  * row even when every column is NULL. Without join specs the
  * legacy all-NULL-to-`null` mapping applies.
  */
+/** Re-exported for adapters that bind cursors to a column type. */
+export { cursorExpectedType as _cursorExpectedTypeInternal }
+
 export function unjoinRow(
   tables: ReadonlyArray<TableDef>,
   flat: Record<string, unknown>,
@@ -242,6 +284,7 @@ export function selectStatement(table: TableDef, spec: SelectSpec = {}): Stateme
   let sql = `SELECT ${projection} FROM ${quoteIdentifier(table.name)}`
   const params: Array<SqlValue> = []
   for (const join of joins) {
+    assertJoin(join)
     sql += ` ${join.kind === 'left' ? 'LEFT JOIN' : 'INNER JOIN'} ${quoteIdentifier(join.table.name)} ON ${join.on.sql}`
     params.push(...join.on.params)
   }
@@ -265,6 +308,7 @@ export function countStatement(table: TableDef, spec: SelectSpec = {}): Statemen
   let sql = `SELECT COUNT(*) AS "n" FROM ${quoteIdentifier(table.name)}`
   const params: Array<SqlValue> = []
   for (const join of joins) {
+    assertJoin(join)
     sql += ` ${join.kind === 'left' ? 'LEFT JOIN' : 'INNER JOIN'} ${quoteIdentifier(join.table.name)} ON ${join.on.sql}`
     params.push(...join.on.params)
   }
@@ -321,12 +365,15 @@ export function assertCount(value: number, what: string): number {
   return value
 }
 
-/** Opaque keyset cursor: base64url of `{"v":<last key value>}`. */
+/** Opaque keyset cursor: base64url of `{"v":<last key value>,"t":<typeof value>}`. The type tag binds the cursor to the column type it was minted for. */
 export function encodeCursor(value: SqlValue): string {
-  return Buffer.from(JSON.stringify({ v: value }), 'utf8').toString('base64url')
+  return Buffer.from(JSON.stringify({ v: value, t: typeof value }), 'utf8').toString('base64url')
 }
 
-export function decodeCursor(cursor: string): SqlValue {
+export function decodeCursor(cursor: string, expected?: 'string' | 'number'): SqlValue {
+  if (typeof cursor !== 'string' || !/^[A-Za-z0-9_-]+={0,2}$/.test(cursor)) {
+    throw new Error('Invalid pagination cursor')
+  }
   let parsed: unknown
   try {
     parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'))
@@ -336,11 +383,32 @@ export function decodeCursor(cursor: string): SqlValue {
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed) || !('v' in parsed)) {
     throw new Error('Invalid pagination cursor')
   }
+  if (Object.keys(parsed).some((k) => k !== 'v' && k !== 't')) {
+    throw new Error('Invalid pagination cursor')
+  }
   const v = (parsed as { v: unknown }).v
   if (v !== null && typeof v !== 'string' && !(typeof v === 'number' && Number.isFinite(v))) {
     throw new Error('Invalid pagination cursor')
   }
+  const tagged = (parsed as { t?: unknown }).t
+  if (tagged !== undefined && tagged !== typeof v) {
+    throw new Error('Invalid pagination cursor')
+  }
+  if (expected !== undefined && typeof v !== expected) {
+    throw new Error('Invalid pagination cursor')
+  }
   return v as SqlValue
+}
+
+/** Runtime key type for a column ref, from the table's declared column type. */
+export function cursorExpectedType(
+  table: TableDef,
+  key: ColumnRef<unknown>,
+): 'string' | 'number' | undefined {
+  const sqlType = (table.columns as Record<string, { sqlType?: string }>)[key.name]?.sqlType
+  if (sqlType === 'text') return 'string'
+  if (sqlType === 'integer' || sqlType === 'real') return 'number'
+  return undefined
 }
 
 export interface Page<T> {
@@ -593,7 +661,7 @@ export class SelectBuilder<T extends TableDef> {
     const direction = assertSortDirection(options.direction ?? 'asc')
     let condition = isNotNull(key)
     if (options.after !== undefined) {
-      const last = decodeCursor(options.after) as K
+      const last = decodeCursor(options.after, cursorExpectedType(this.#table, key)) as K
       condition = and(condition, direction === 'asc' ? gt(key, last) : lt(key, last))
     }
     if (this.#condition !== undefined) {

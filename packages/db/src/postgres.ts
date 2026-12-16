@@ -6,6 +6,7 @@ import {
   assertSortDirection,
   type Condition,
   countStatement,
+  cursorExpectedType,
   decodeCursor,
   deleteStatement,
   encodeCursor,
@@ -66,10 +67,24 @@ export interface AsyncDatabase {
  * idiom) are rejected: hosted SQL must be positional so one
  * statement shape serves both adapters.
  */
+const CLAUSE_KEYWORDS = new Set([
+  'SELECT', 'WHERE', 'AND', 'OR', 'NOT', 'WHEN', 'THEN', 'ELSE', 'FROM', 'VALUES', 'SET', 'INTO',
+  'UPDATE', 'DELETE', 'INSERT', 'RETURNING', 'AS', 'ON', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER',
+  'CROSS', 'UNION', 'EXCEPT', 'INTERSECT', 'CASE', 'BETWEEN', 'IS', 'LIKE', 'IN', 'EXISTS', 'ALL', 'ANY',
+])
+
 export function toPostgresPlaceholders(sql: string): string {
   let index = 0
   let out = ''
   let i = 0
+  // Explicit operator context (F-6): a bare `?` is the JSONB existence
+  // operator only when the preceding significant token is a value
+  // (identifier/literal/`)`/`]`/prior placeholder) that is not a clause
+  // keyword, and it is not itself the operand of a JSONB operator. A
+  // `?` after `=`/`(`/`,`/an operator is a positional placeholder even
+  // if a quoted literal follows it.
+  let prevValue = false
+  let prevJsonOperator = false
   while (i < sql.length) {
     const ch = sql[i] as string
     const next = sql[i + 1] ?? ''
@@ -158,32 +173,39 @@ export function toPostgresPlaceholders(sql: string): string {
       }
     }
     if (ch === '?') {
-      // JSONB existence operators (?|, ?&, ?@) and the bare `?`
-      // existence operator pass through untouched. The bare
-      // operator's operand may follow any whitespace (including
-      // none or a newline) and may be a string literal / quoted
-      // identifier (`?'key'`, `? 'key'`, `?\n'key'`) or a bound
-      // key placeholder (`data ? ?`). Every other `?` in code
-      // position is a positional placeholder.
+      let p = i - 1
+      while (p >= 0 && /\s/.test(sql[p] as string)) {
+        p -= 1
+      }
+      let wordStart = p
+      while (wordStart >= 0 && /[A-Za-z0-9_]/.test(sql[wordStart] as string)) {
+        wordStart -= 1
+      }
+      const prevWord = sql.slice(wordStart + 1, p + 1).toUpperCase()
+      const hasValueBefore = prevValue && !CLAUSE_KEYWORDS.has(prevWord)
       let operandAt = i + 1
       while (operandAt < sql.length && /\s/.test(sql[operandAt] as string)) {
         operandAt += 1
       }
       const operand = sql[operandAt] ?? ''
+      const hasOperand =
+        operand === "'" || operand === '"' || operand === '?' || operand === '(' ||
+        /[A-Za-z_$]/.test(operand) || /[0-9]/.test(operand)
       if (
-        next === '|' ||
-        next === '&' ||
-        next === '@' ||
-        operand === "'" ||
-        operand === '"' ||
-        operand === '?'
+        !prevJsonOperator &&
+        hasValueBefore &&
+        ((next === '|' || next === '&' || next === '@') || hasOperand)
       ) {
         out += ch
         i += 1
+        prevValue = true
+        prevJsonOperator = true
         continue
       }
       out += `$${++index}`
       i += 1
+      prevValue = true
+      prevJsonOperator = false
       continue
     }
     if (ch === '@') {
@@ -196,10 +218,16 @@ export function toPostgresPlaceholders(sql: string): string {
       }
       out += ch
       i += 1
+      prevValue = false
+      prevJsonOperator = false
       continue
     }
     out += ch
     i += 1
+    if (!/\s/.test(ch)) {
+      prevValue = /[A-Za-z0-9_")\]]/.test(ch)
+      prevJsonOperator = false
+    }
   }
   return out
 }
@@ -260,9 +288,22 @@ class PostgresDatabase implements AsyncDatabase {
     return this.#client.query(toPostgresPlaceholders(sql), [...params])
   }
 
+  /**
+   * No bind parameters: goes through the same placeholder translation
+   * as run/get/all, and a translated `?` (which would need a bind
+   * parameter exec cannot supply) is rejected here instead of being
+   * sent to the server unbound. Multi-statement strings are passed
+   * through the simple-query protocol, matching SQLite exec.
+   */
   async exec(sql: string): Promise<void> {
     this.#assertUsable()
-    await this.#client.query(sql)
+    const translated = toPostgresPlaceholders(sql)
+    const generated = translated.match(/\$\d+/g)?.length ?? 0
+    const supplied = sql.match(/\$\d+/g)?.length ?? 0
+    if (generated > supplied) {
+      throw new Error('exec() takes no parameters; use run()/get()/all() for ? placeholders')
+    }
+    await this.#client.query(translated)
   }
 
   async run(sql: string, params: ReadonlyArray<SqlValue> = []): Promise<RunResult> {
@@ -337,6 +378,13 @@ class PostgresDatabase implements AsyncDatabase {
           await slot.prior
           if (!this.#isLive(ctx)) {
             continue
+          }
+          if (this.#activeFrame !== ctx) {
+            // A detached/concurrent branch is executing on this session:
+            // issuing a savepoint now would corrupt the savepoint stack.
+            throw new Error(
+              'Concurrent transaction branches on a single Postgres session are not supported; await nested transactions sequentially',
+            )
           }
           const name = savepointName(++this.#savepointSeq)
           await this.#client.query(`SAVEPOINT ${name}`)
@@ -413,6 +461,11 @@ class PostgresDatabase implements AsyncDatabase {
         const nowCtx = this.#als.getStore()
         if (nowCtx !== undefined && this.#isLive(nowCtx)) {
           continue
+        }
+        if (this.#activeFrame !== undefined) {
+          throw new Error(
+            'Concurrent transaction branches on a single Postgres session are not supported; await top-level transactions sequentially',
+          )
         }
         await this.#client.query('BEGIN')
         const frame: TxFrame = {
@@ -612,7 +665,7 @@ export class AsyncSelectBuilder<T extends TableDef> {
     const direction = assertSortDirection(options.direction ?? 'asc')
     let condition: Condition = isNotNull(key)
     if (options.after !== undefined) {
-      const last = decodeCursor(options.after) as K
+      const last = decodeCursor(options.after, cursorExpectedType(this.#table, key)) as K
       condition = and(condition, direction === 'asc' ? gt(key, last) : lt(key, last))
     }
     if (this.#condition !== undefined) {

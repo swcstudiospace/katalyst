@@ -296,6 +296,29 @@ describe('review regressions (Round 1)', () => {
     )
   })
 
+  it('placeholder context: = ? ?| ? keeps numbering, exec rejects ? (F-6/F-7)', async () => {
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a = ? ?| ?')).toBe(
+      'SELECT * FROM t WHERE a = $1 ?| $2',
+    )
+    expect(toPostgresPlaceholders("SELECT f(?, 'x'), ?")).toBe("SELECT f($1, 'x'), $2")
+    const { client, calls } = scriptedClient([])
+    const db = createPostgresDatabase(client)
+    await expect(db.exec('SELECT ?')).rejects.toThrow('exec() takes no parameters')
+    expect(calls).toHaveLength(0)
+  })
+
+  it('rejects raw Condition literals and wrong-type cursors (F-11/F-12)', () => {
+    const { selectStatement } = require('../src/query') as typeof import('../src/query')
+    expect(() =>
+      selectStatement(users, { condition: { sql: '1=1; DROP TABLE users', params: [] } as never }),
+    ).toThrow('not trusted')
+    const wrongType = Buffer.from(JSON.stringify({ v: 'abc' }), 'utf8').toString('base64url')
+    const typed = createAsyncDb(createPostgresDatabase(scriptedClient([]).client))
+    return expect(
+      typed.select(users).paginate(users.c.id, { limit: 1, after: wrongType }),
+    ).rejects.toThrow('Invalid pagination cursor')
+  })
+
   it('does not mistake $ inside an identifier for a dollar quote (F-9)', () => {
     expect(toPostgresPlaceholders('SELECT a$b$c, ?')).toBe('SELECT a$b$c, $1')
     expect(toPostgresPlaceholders('SELECT $tag$?$tag$, ?')).toBe('SELECT $tag$?$tag$, $1')
