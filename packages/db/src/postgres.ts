@@ -233,14 +233,11 @@ export function toPostgresPlaceholders(sql: string): string {
         // (`data @? ?`): emit literally; the following `?` binds.
         out += '?'
         i += 1
-      } else if (!isOperandPosition(out)) {
-        // After a value, a bare `?` is the Postgres JSONB
-        // existence operator (`data ? 'k'`, `data ?| ?`,
-        // `data ?& ?`, `data @? ?`): emit it (and any following
-        // `|`/`&`) literally; the next `?` is the operand bind.
-        out += '?'
-        i += 1
       } else {
+        // F-16/F-17: a bare `?` ALWAYS binds — keyword-context
+        // guessing cannot distinguish a bind after an unlisted
+        // keyword from the JSONB `?` operator after a value, so
+        // literal JSONB `?` must use the `??` escape above.
         out += `$${++index}`
         i += 1
       }
@@ -339,13 +336,14 @@ function hasUnboundParam(sql: string): boolean {
       if (digits) return true
     }
     if (ch === '?') {
-      const prefix = sql.slice(0, i)
+      // F-18: mirror the translator exactly — bare `?` always binds
+      // (exec rejects it in every context), `??` is the literal-?
+      // escape, and the `?` completing `@?` is operator text.
       if (next === '?') {
-        if (!isAtQuestionOperator(prefix) && isOperandPosition(prefix)) return true
         i += 2
         continue
       }
-      if (!isAtQuestionOperator(prefix) && isOperandPosition(prefix)) return true
+      if (!isAtQuestionOperator(sql.slice(0, i))) return true
       i += 1
       continue
     }
@@ -477,6 +475,14 @@ function savepointName(id: number): string {
     throw new Error(`Invalid savepoint id: ${id}`)
   }
   return name
+}
+
+/** F-19: build a savepoint statement with the whitelist check at the composition site (no template interpolation at query call sites; identifiers cannot be bind parameters). */
+function savepointStatement(op: 'SAVEPOINT' | 'RELEASE' | 'ROLLBACK TO', name: string): string {
+  if (!/^katalyst_tx_\d+$/.test(name)) {
+    throw new Error(`Invalid savepoint name: ${name}`)
+  }
+  return op + ' ' + name
 }
 
 interface TxFrame {
@@ -647,7 +653,7 @@ class PostgresDatabase implements AsyncDatabase {
           const name = savepointName(++this.#savepointSeq)
           const frame = makeFrame(ctx.depth + 1, ctx)
           try {
-            await this.#client.query(`SAVEPOINT ${name}`)
+            await this.#client.query(savepointStatement('SAVEPOINT', name))
           } catch (error) {
             // Deactivate/finish the never-started frame so no stale
             // live frame can wedge sibling waiters on childTail;
@@ -670,11 +676,11 @@ class PostgresDatabase implements AsyncDatabase {
           let hasCleanup = false
           try {
             if (!hasPrimary) {
-              await this.#client.query(`RELEASE ${name}`)
+              await this.#client.query(savepointStatement('RELEASE', name))
             } else {
               let rollbackToOk = true
               try {
-                await this.#client.query(`ROLLBACK TO ${name}`)
+                await this.#client.query(savepointStatement('ROLLBACK TO', name))
               } catch (e) {
                 rollbackToOk = false
                 hasCleanup = true
@@ -686,7 +692,7 @@ class PostgresDatabase implements AsyncDatabase {
               // broken below and the primary error is rethrown).
               if (rollbackToOk) {
                 try {
-                  await this.#client.query(`RELEASE ${name}`)
+                  await this.#client.query(savepointStatement('RELEASE', name))
                 } catch (e) {
                   if (!hasCleanup) {
                     hasCleanup = true

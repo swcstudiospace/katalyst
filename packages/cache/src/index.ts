@@ -235,6 +235,9 @@ class MemoryCache implements Cache {
       if (existing) {
         try {
           const waited = (await existing.promise) as T
+          // F-20: exactly one hit/miss per getOrSet call — a waiter
+          // served by the leader counts a hit (leader counted the miss).
+          this.#hits += 1
           // Read-your-write under concurrent invalidation: prefer
           // the currently cached value (a concurrent set may have
           // replaced the leader's) — checked synchronously after
@@ -254,6 +257,7 @@ class MemoryCache implements Cache {
           // exactly as the delete case and the Redis waiter path do.
           return waited
         } catch (error) {
+          this.#misses += 1
           // Share the leader's rejection (F-15): concurrent callers
           // in this cohort must not become a new leader and run the
           // factory a second time. A later sequential call retries.

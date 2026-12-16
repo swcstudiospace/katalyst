@@ -542,10 +542,20 @@ class RedisCacheImpl implements RedisCache {
       if (await this.#remove(oldest)) {
         this.#evictions += 1
       } else {
-        // #remove false without purging (EVAL failure / lost CAS)
-        // must not retry the same oldest key forever (F-17): drop
-        // this instance's stale membership so the loop progresses.
-        await this.#purgeStaleMembership(oldest)
+        // F-22: #remove false may mean the entry was concurrently
+        // replaced (live, CAS mismatch) — never purge a live key's
+        // LRU membership. Re-read and retry once with the current
+        // envelope; purge only when the entry is actually gone.
+        // If both CAS attempts fail (e.g. EVAL unavailable) the
+        // membership stays and the attempted-set guard breaks the
+        // loop, leaving the bound to the next set — not a silent
+        // bound violation by membership loss.
+        const current = await this.#readRawTolerant(oldest)
+        if (current === undefined) {
+          await this.#purgeStaleMembership(oldest)
+        } else if (await this.#remove(oldest, current)) {
+          this.#evictions += 1
+        }
       }
     }
   }
@@ -651,8 +661,11 @@ class RedisCacheImpl implements RedisCache {
           // single miss for this factory run; counting a hit per
           // waiter inflated hits for a concurrent-miss cohort.
           // A later sequential call peeks the cached value and hits.
-          return (await existing) as T
+          const waited = (await existing) as T
+          this.#hits += 1
+          return waited
         } catch (error) {
+          this.#misses += 1
           // Share the leader's rejection (F-15): this cohort must
           // not retry as a new leader. A later sequential call retries.
           // The waiter never deletes #inflight (F-20): the leader's
@@ -714,7 +727,20 @@ class RedisCacheImpl implements RedisCache {
               // released the lock after the post-sleep peek above:
               // re-read the raw envelope before declaring failure.
               const stored = await this.#readRawTolerant(key)
-              if (stored !== undefined && (stored.e === null || stored.e > this.#clock.now())) {
+              // F-21: this cohort's leader is identified by its lock
+              // token (also its store token) — accept its just-stored
+              // value/undefined even if logical expiry was crossed in
+              // the store/release race, mirroring the same-instance
+              // waiter returning the leader's promise value. A later
+              // sequential call still recomputes an expired undefined.
+              if (stored !== undefined && stored.o === seenLockToken) {
+                if (stored.u === 1) return undefined as T
+                try {
+                  return hit(JSON.parse(stored.v as string) as T)
+                } catch {
+                  // Unparseable value: fall through to leader failure.
+                }
+              } else if (stored !== undefined && (stored.e === null || stored.e > this.#clock.now())) {
                 // Leader stored undefined: return it stat-neutrally like
                 // the same-instance waiter (no hit/touch for undefined, F-15/F-17).
                 if (stored.u === 1) return undefined as T

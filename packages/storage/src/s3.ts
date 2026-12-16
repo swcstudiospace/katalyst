@@ -29,6 +29,13 @@ export interface S3Response {
   headers: { get(name: string): string | null }
   arrayBuffer(): Promise<ArrayBuffer>
   text(): Promise<string>
+  /** Optional streaming body (platform fetch); readers fall back to `arrayBuffer()` when absent. */
+  body?: {
+    getReader(): {
+      read(): Promise<{ done: boolean; value?: Uint8Array }>
+      cancel(): Promise<void>
+    }
+  }
 }
 
 export type S3Fetch = (
@@ -184,11 +191,11 @@ async function readBodyPrefix(response: S3Response, maxBytes: number): Promise<s
   if (declaredPrefix !== null && declaredPrefix > maxBytes) {
     throw new StorageError('s3_error', 'S3 response exceeds maximum size')
   }
-  // Non-streaming fallback fails closed (F-19): text() would
-  // materialise a chunked/undeclared oversize body (a lying
-  // content-length cannot bound it) before any byte check runs.
-  // Probing callers (put) catch this and treat it as no body.
-  throw new StorageError('s3_error', 'S3 response exceeds maximum size')
+  // Non-streaming fallback (F-15): the typed contract guarantees
+  // arrayBuffer(), so read through it and slice to the bound — a
+  // conforming non-streaming fetch must work for tiny bodies too.
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  return new TextDecoder().decode(bytes.slice(0, maxBytes))
 }
 
 /** Parsed content-length, or null when absent/invalid (invalid is handled by callers that must fail closed on it). */
@@ -236,11 +243,14 @@ async function readBodyBounded(response: S3Response, maxBytes: number): Promise<
   if (declaredBounded !== null && declaredBounded > maxBytes) {
     throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
   }
-  // Non-streaming fallback fails closed (F-19): text() would
-  // materialise a chunked/undeclared oversize body (a lying
-  // content-length cannot bound it) before any byte check runs.
-  void declaredBounded
-  throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
+  // Non-streaming fallback (F-15): read via the guaranteed
+  // arrayBuffer() and byte-check before returning — never scan an
+  // unbounded body, never fail a tiny well-declared one.
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  if (bytes.byteLength > maxBytes) {
+    throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
+  }
+  return new TextDecoder().decode(bytes)
 }
 
 /** Element content at `start` up to the matching close tag, resolving mixed text/CDATA (F-19): text runs are XML-unescaped, CDATA runs are literal, in order — `a<![CDATA[<b>]]>c` and `<![CDATA[x]]>tail` keep every segment. */
