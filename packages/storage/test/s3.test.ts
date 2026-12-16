@@ -219,6 +219,7 @@ describe('s3 adapter signing', () => {
       Promise.resolve(
         response(200, '<?xml version="1.0"?><Error><Code>AccessDenied</Code></Error>', {
           'content-type': 'application/xml',
+          'content-length': '100',
         }),
       )
     const s2 = createS3Storage({

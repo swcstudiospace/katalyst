@@ -76,7 +76,13 @@ interface Entry {
 class MemoryCache implements Cache {
   readonly #entries = new Map<string, Entry>()
   readonly #tagIndex = new Map<string, Set<string>>()
-  readonly #inflight = new Map<string, Promise<unknown>>()
+  // Inflight carries the leader's SetOptions so a waiter restoring
+  // the leader's value re-stores under the leader's TTL/tags, not
+  // the waiter's own (F-7).
+  readonly #inflight = new Map<
+    string,
+    { promise: Promise<unknown>; options: SetOptions | undefined }
+  >()
   readonly #maxEntries: number
   readonly #defaultTtlMs: number | undefined
   readonly #clock: CacheClock
@@ -227,7 +233,7 @@ class MemoryCache implements Cache {
       const existing = this.#inflight.get(key)
       if (existing) {
         try {
-          const waited = (await existing) as T
+          const waited = (await existing.promise) as T
           // Read-your-write under concurrent invalidation: prefer
           // the currently cached value (a concurrent set may have
           // replaced the leader's) — checked synchronously after
@@ -242,7 +248,7 @@ class MemoryCache implements Cache {
           // (F-2), so restore and return its value instead of
           // recomputing. A leader-produced undefined is the result.
           if (waited === undefined) return waited
-          await this.set(key, waited, options)
+          await this.set(key, waited, existing.options)
           return waited
         } catch {
           if (this.#inflight.get(key) === existing) this.#inflight.delete(key)
@@ -255,7 +261,7 @@ class MemoryCache implements Cache {
         await this.set(key, value, options)
         return value
       })()
-      this.#inflight.set(key, pending)
+      this.#inflight.set(key, { promise: pending, options })
       try {
         const produced = (await pending) as T
         // As the waiter path: return the currently cached value
@@ -273,7 +279,7 @@ class MemoryCache implements Cache {
         await this.set(key, produced, options)
         return produced
       } finally {
-        if (this.#inflight.get(key) === pending) {
+        if (this.#inflight.get(key)?.promise === pending) {
           this.#inflight.delete(key)
         }
       }

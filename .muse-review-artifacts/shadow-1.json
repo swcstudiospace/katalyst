@@ -1,1 +1,419 @@
-{}
+{
+  "briefHash": "1bfd78a971de28812a347554a1ff313fb4b46aacb014951d63d8c6146e11eaa9",
+  "verdict": {
+    "briefHash": "1bfd78a971de28812a347554a1ff313fb4b46aacb014951d63d8c6146e11eaa9",
+    "repo": "swcstudiospace/katalyst",
+    "pr": 35,
+    "headSha": "30fe73b7ebecdd14ffc34a9fb3daf84bb9b244e4",
+    "round": 1,
+    "score": {
+      "score": 0,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 8,
+      "openMinors": 0,
+      "openNits": 0,
+      "minorDeduction": 0,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "30fe73b7ebecdd14ffc34a9fb3daf84bb9b244e4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/db/src/query.ts assertCondition now rejects every structural {sql,params} Condition not in CONDITION_REGISTRY, so existing TS-valid callers constructing Condition literals (previously accepte",
+        "body": "packages/db/src/query.ts assertCondition now rejects every structural {sql,params} Condition not in CONDITION_REGISTRY, so existing TS-valid callers constructing Condition literals (previously accepted by builders/and/or) throw at runtime; the diff contains no package-version bump for this break.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "30fe73b7ebecdd14ffc34a9fb3daf84bb9b244e4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/cache/src/index.ts Cache.getOrSet doc still promises factory runs once for concurrent callers, but MemoryCache.getOrSet (and Redis getOrSet) catch a leader rejection and loop, letting a waite",
+        "body": "packages/cache/src/index.ts Cache.getOrSet doc still promises factory runs once for concurrent callers, but MemoryCache.getOrSet (and Redis getOrSet) catch a leader rejection and loop, letting a waiter become a new leader and run factory again (the Redis test expects calls=2); non-idempotent factories can execute multiple times for one concurrent cohort.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "30fe73b7ebecdd14ffc34a9fb3daf84bb9b244e4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/cache/src/redis.ts #live/#sweepExpired read an expired envelope then call #remove(key, env), which unconditionally DELs the entry key with no re-check that the current value is still that env",
+        "body": "packages/cache/src/redis.ts #live/#sweepExpired read an expired envelope then call #remove(key, env), which unconditionally DELs the entry key with no re-check that the current value is still that envelope; a concurrent cross-instance re-set landing between the read and the DEL is deleted and counted as an expiration.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "30fe73b7ebecdd14ffc34a9fb3daf84bb9b244e4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/cache/src/redis.ts #sweepExpired leaves a per-instance exp member in place when the current envelope has e=null (another instance overwrote the key with no expiry, and its ZREM only touches i",
+        "body": "packages/cache/src/redis.ts #sweepExpired leaves a per-instance exp member in place when the current envelope has e=null (another instance overwrote the key with no expiry, and its ZREM only touches its own exp key); sweepExpired does nothing in that branch, so the stale member is returned by ZRANGEBYSCORE and re-read on every subsequent sweep until this instance deletes/clears/re-sets that key.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "30fe73b7ebecdd14ffc34a9fb3daf84bb9b244e4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/db/src/postgres.ts toPostgresPlaceholders treats any '@?' as the jsonpath operator, so a bind placeholder immediately following a containment/text-search operator ('<@?', '@@?') is consumed a",
+        "body": "packages/db/src/postgres.ts toPostgresPlaceholders treats any '@?' as the jsonpath operator, so a bind placeholder immediately following a containment/text-search operator ('<@?', '@@?') is consumed as operator text and lost, producing a parameter-count mismatch instead of '$n'.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "30fe73b7ebecdd14ffc34a9fb3daf84bb9b244e4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/cache/src/index.ts MemoryCache.getOrSet calls #liveTouch before checking for a cached undefined, moving the entry to MRU even though cached-undefined is a miss and the recomputing factory the",
+        "body": "packages/cache/src/index.ts MemoryCache.getOrSet calls #liveTouch before checking for a cached undefined, moving the entry to MRU even though cached-undefined is a miss and the recomputing factory then fails; Redis #peek deliberately avoids this touch (F-7), so eviction order diverges between adapters on a failed recompute.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "30fe73b7ebecdd14ffc34a9fb3daf84bb9b244e4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/storage/src/s3.ts xmlValues/xmlValuesOutsideCdata only handle CDATA when the whole value starts with a CDATA section; mixed text+CDATA content (valid XML, e.g. a Key of 'a<![CDATA[<b>]]>c') i",
+        "body": "packages/storage/src/s3.ts xmlValues/xmlValuesOutsideCdata only handle CDATA when the whole value starts with a CDATA section; mixed text+CDATA content (valid XML, e.g. a Key of 'a<![CDATA[<b>]]>c') is returned with literal '<![CDATA[...]]>' markers, corrupting the key and likewise IsTruncated/continuation-token values.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "30fe73b7ebecdd14ffc34a9fb3daf84bb9b244e4",
+        "kind": "security",
+        "severity": "major",
+        "provenance": "panel:security",
+        "location": {
+          "path": "packages/db/src/postgres.ts",
+          "lineStart": 617,
+          "side": "RIGHT"
+        },
+        "title": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become",
+        "body": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become SQL text.\n\nMatched line: `await this.#client.query(`SAVEPOINT ${name}`)`",
+        "evidence": "Opengrep 2.1.0, rule corpus v1; CWE-89: Improper Neutralization of Special Elements used in an SQL Command",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "4 parts across 14 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 3 confidence 0.66"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: ‘claude’: No such file or directory"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "4 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "4 finding(s) from 4 match(es) on added lines (14 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "0 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/katalyst/katalyst (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nrun ended with Failed: model did not reach a terminal state within 1 step(s))"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797424346845,
+    "signature": "30178b2be5ed1f78ee189e24209977fd3480878d9cafd4e1be41cf9f682b6997"
+  },
+  "panelScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 8,
+    "openMinors": 0,
+    "openNits": 0,
+    "minorDeduction": 0,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 5,
+    "openMinors": 1,
+    "openNits": 1,
+    "minorDeduction": 0.5,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "4 finding(s) from 4 match(es) on added lines (14 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "0 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [
+      "packages/db/src/postgres.ts|security|A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpol"
+    ],
+    "panelOnly": [
+      "|correctness|packages/cache/src/index.ts Cache.getOrSet doc still promises factory runs once for concurrent callers, but MemoryCache.",
+      "|correctness|packages/cache/src/index.ts MemoryCache.getOrSet calls #liveTouch before checking for a cached undefined, moving the ent",
+      "|correctness|packages/cache/src/redis.ts #live/#sweepExpired read an expired envelope then call #remove(key, env), which unconditiona",
+      "|correctness|packages/cache/src/redis.ts #sweepExpired leaves a per-instance exp member in place when the current envelope has e=null",
+      "|correctness|packages/db/src/postgres.ts toPostgresPlaceholders treats any '@?' as the jsonpath operator, so a bind placeholder immed",
+      "|correctness|packages/db/src/query.ts assertCondition now rejects every structural {sql,params} Condition not in CONDITION_REGISTRY, ",
+      "|correctness|packages/storage/src/s3.ts xmlValues/xmlValuesOutsideCdata only handle CDATA when the whole value starts with a CDATA se"
+    ],
+    "incumbentOnly": [
+      "packages/cache/src/index.ts|correctness|MemoryCache getOrSet waiter path: when leader succeeds but a concurrent set(key, undefined) replaced store, waiter resto",
+      "packages/cache/src/redis.ts|correctness|Redis TcpRedisExecutor #onData: when parseResp returns protocol error for one reply, it rejects all waiters on socket an",
+      "packages/cache/src/redis.ts|correctness|Redis get() on a corrupt envelope calls #live which calls #remove; #remove re-reads via #readRawTolerant and then DELs, ",
+      "packages/db/src/postgres.ts|correctness|Postgres toPostgresPlaceholders: bare '?' always treated as bind placeholder ($n) except '??' escape and '?|'/'?&'/'?@' ",
+      "packages/db/src/query.ts|correctness|Condition branding is a breaking change: existing callers passing structural {sql, params} literals (previously valid pe",
+      "packages/storage/src/s3.ts|security|S3 put() probes response body with response.text() when content-length missing or <=64k and content-type looks XML. Real"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 7,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 1,
+      "precision": 1,
+      "recall": 0.14285714285714285
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/katalyst-35-30fe73b7ebec",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

@@ -255,10 +255,38 @@ export function toPostgresPlaceholders(sql: string): string {
         prevWasPlaceholder = false
         continue
       }
-      // F-8: a bare `?` is always a bind placeholder. The JSONB
-      // existence operator must be written with the `??` escape
-      // above, so a caller porting SQLite `?` binds (e.g.
-      // `WHERE data ? ?`) never silently loses a parameter.
+      // F-8: a bare `?` in operator position (preceding token is a
+      // value — identifier/literal/`)`/`]` — that is not a clause
+      // keyword, and not a placeholder/JSONB operand) is the legacy
+      // JSONB existence operator, e.g. `data ? 'key'` / `data ? ?`
+      // (bound key). Everywhere else it is a positional bind.
+      {
+        let pw = out.length - 1
+        while (pw >= 0 && /\s/.test(out[pw] as string)) pw -= 1
+        let ws = pw
+        while (ws >= 0 && /[A-Za-z0-9_]/.test(out[ws] as string)) ws -= 1
+        const prevWord = out.slice(ws + 1, pw + 1).toUpperCase()
+        const prevCh = pw >= 0 ? (out[pw] as string) : ''
+        const prevIsValue =
+          !prevJsonOperator &&
+          !prevWasPlaceholder &&
+          pw >= 0 &&
+          !CLAUSE_KEYWORDS.has(prevWord) &&
+          /[A-Za-z0-9_")\]]/.test(prevCh)
+        if (prevIsValue) {
+          if (next === '|' || next === '&' || next === '@') {
+            out += `?${next}`
+            i += 2
+          } else {
+            out += '?'
+            i += 1
+          }
+          prevValue = true
+          prevJsonOperator = true
+          prevWasPlaceholder = false
+          continue
+        }
+      }
       // Placeholder immediately followed by a JSONB suffix (`?|`, `?&`, `?@`):
       // the `?` is a bind placeholder and the suffix completes the operator
       // after it, e.g. `? ?| ?` -> `$1 $2 ?| $3` (F-2).

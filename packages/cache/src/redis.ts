@@ -252,10 +252,18 @@ class RedisCacheImpl implements RedisCache {
     // in #live). Its tags are unknown, so only the always-DEL +
     // own-index cleanup below applies.
     const env = envelope ?? (await this.#readRawTolerant(key))
+    // SREM (F-6) before DEL: DEL-first left a window where a
+    // concurrent re-set SADDs its tag membership and the post-DEL
+    // re-read/SREM then strips that live membership. SREM-first
+    // errs the other way — a re-set racing the DEL may leave stale
+    // membership for a gone entry, which invalidateTag re-reads
+    // and purges lazily.
+    for (const tag of env?.t ?? []) {
+      await this.#cmd('SREM', this.#tagKey(tag), key)
+    }
     const deleted = asNumber(await this.#cmd('DEL', this.#entryKey(key))) > 0
     await this.#cmd('ZREM', this.#lruKey, key)
     await this.#cmd('ZREM', this.#expKey, key)
-    await this.#dropStaleTagMembership(key, env?.t ?? [])
     this.#keys.delete(key)
     return deleted
   }

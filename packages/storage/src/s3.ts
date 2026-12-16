@@ -502,12 +502,21 @@ class S3Storage implements StorageAdapter {
       putContentType === null ||
       putContentType.trim() === '' ||
       putContentType.toLowerCase().includes('xml')
-    const declaredLength = Number(response.headers.get('content-length'))
-    const bodyTooLargeToProbe = Number.isFinite(declaredLength) && declaredLength > 64 * 1024
+    const lengthHeader = response.headers.get('content-length')
+    const declaredLength =
+      lengthHeader === null || lengthHeader.trim() === ''
+        ? Number.NaN
+        : Number(lengthHeader)
+    // F-10: probe only under a finite declared bound (chunked/
+    // absent length reads nothing), and discard an over-bound
+    // actual body even if the declared length lied small.
+    const bodyTooLargeToProbe =
+      !Number.isFinite(declaredLength) || declaredLength < 0 || declaredLength > 64 * 1024
     if (looksXml && !bodyTooLargeToProbe) {
       let putBody: string | undefined
       try {
-        putBody = await response.text()
+        const read = await response.text()
+        putBody = read.length > 64 * 1024 ? undefined : read
       } catch {
         putBody = undefined
       }

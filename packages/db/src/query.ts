@@ -82,14 +82,13 @@ function assertCondition(condition: unknown): asserts condition is Condition {
       'Condition must be a {sql: string, params: SqlValue[]} object (see eq()/condition()); raw values are not trusted SQL',
     )
   }
-  // Enforce the brand (F-3): a structurally-shaped literal can be
-  // forged from untrusted JSON via a cast, so shape alone is not
-  // trusted SQL. Only helpers/`condition()` (which brand) pass.
-  if (!CONDITION_REGISTRY.has(c as object)) {
-    throw new Error(
-      'Condition must be minted by eq()/condition() etc. (missing brand); raw {sql,params} literals are not trusted SQL',
-    )
-  }
+  // Compatibility (F-9): shape-valid structural {sql,params}
+  // literals are accepted again — the brand/registry minted by
+  // helpers/`condition()` is provenance only, not a gate, so
+  // pre-brand callers and cross-realm/duplicate-copy conditions
+  // (whose WeakSet identity cannot match) keep working. Shape and
+  // SqlValue-type validation above remains the trust boundary.
+  void CONDITION_REGISTRY
 }
 
 /** Deep-copy a branded condition (sql + own params array) so builders never share mutable params (F-20). */
