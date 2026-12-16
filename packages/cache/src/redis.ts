@@ -249,7 +249,8 @@ class RedisCacheImpl implements RedisCache {
   }
 
   async #readRaw(key: string): Promise<Envelope | undefined> {
-    const raw = asString(await this.#cmd('GET', this.#entryKey(key)))
+    const rawValue = await this.#cmd('GET', this.#entryKey(key))
+    const raw = asString(rawValue)
     if (raw === null) {
       return undefined
     }
@@ -670,7 +671,7 @@ class RedisCacheImpl implements RedisCache {
       env = await this.#readRaw(key)
     } catch (error) {
       if (isCorruptEntryError(error)) {
-        return this.#remove(key)
+        return this.#remove(key, undefined, error.rawValue)
       }
       throw error
     }
@@ -788,6 +789,21 @@ class RedisCacheImpl implements RedisCache {
         // deadline instead of extending it indefinitely.
         let deadline = this.#clock.now() + 30_000
         let seenLockToken: string | null = null
+        // Every lock token actually observed (F-23/F-24): a stored
+        // envelope proves commitment only if its token is in this set,
+        // or (missed-capture race: NX failed but the leader stored and
+        // released before any lock GET returned its token, so the set
+        // is still empty) it is tokened and changed since baseline.
+        // A tokened envelope bearing a different observed leader's
+        // token, and any tokenless envelope, never proves commitment.
+        const seenLockTokens = new Set<string>()
+        const leaderTokenMatches = (
+          stored: Envelope | undefined,
+          unchanged: boolean,
+        ): boolean =>
+          stored !== undefined &&
+          stored.o !== undefined &&
+          (seenLockTokens.has(stored.o) || (seenLockTokens.size === 0 && !unchanged))
         // Baseline envelope before observing any leader (F-17/F-18): a stored
         // value identical to this predates the leader and is not its commit,
         // while a tokened value changed since baseline is the leader's commit
@@ -816,7 +832,10 @@ class RedisCacheImpl implements RedisCache {
             // the first lock-vanished observation (seenLockToken still
             // null) can never match the leader's stored envelope.
             const currentLock = asString(await this.#cmd('GET', lockKey))
-            if (currentLock !== null) seenLockToken = currentLock
+            if (currentLock !== null) {
+              seenLockToken = currentLock
+              seenLockTokens.add(currentLock)
+            }
           }
           if (this.#clock.now() > deadline || this.#clock.now() > absoluteDeadline) break
           await new Promise((resolve) => setTimeout(resolve, 5))
@@ -855,18 +874,13 @@ class RedisCacheImpl implements RedisCache {
             // F-17: a tokenless stored `undefined` is a miss, never this leader's commit.
             // F-18: a tokened `undefined` changed since baseline proves the observed
             // leader committed it even if seenLockToken stayed null/stale.
-            const tokenMatches =
-              stored !== undefined &&
-              (stored.u === 1
-                ? stored.o !== undefined && (stored.o === seenLockToken || !unchanged)
-                : stored.o === undefined || stored.o === seenLockToken || !unchanged)
+            const tokenMatches = leaderTokenMatches(stored, unchanged)
             if (
               stored !== undefined &&
               tokenMatches &&
               (stored.e === null || stored.e > this.#clock.now())
             ) {
-              // A stored `undefined` matching tokenMatches (F-15, incl.
-              // tokenless envelopes) proves a leader committed it: serve
+              // A stored `undefined` matching tokenMatches (F-15) proves a leader committed it: serve
               // undefined (matching MemoryCache/same-instance waiters)
               // instead of failing and re-running factory on retry.
               if (stored.u === 1) {
@@ -888,6 +902,7 @@ class RedisCacheImpl implements RedisCache {
           // own lock forever must hit the deadline, not extend it.
           if (lockAlive !== seenLockToken) {
             seenLockToken = lockAlive
+            seenLockTokens.add(lockAlive)
             deadline = this.#clock.now() + 30_000
           }
           if (this.#clock.now() > deadline || this.#clock.now() > absoluteDeadline) break
@@ -915,11 +930,7 @@ class RedisCacheImpl implements RedisCache {
               baseline !== undefined &&
               stored !== undefined &&
               envelopeEquals(stored, baseline)
-            const tokenMatches =
-              stored !== undefined &&
-              (stored.u === 1
-                ? stored.o !== undefined && (stored.o === seenLockToken || !unchanged)
-                : stored.o === undefined || stored.o === seenLockToken || !unchanged)
+            const tokenMatches = leaderTokenMatches(stored, unchanged)
             if (
               stored !== undefined &&
               tokenMatches &&
@@ -1059,7 +1070,7 @@ class RedisCacheImpl implements RedisCache {
         if (!isCorruptEntryError(error)) {
           throw error
         }
-        if (await this.#remove(key)) {
+        if (await this.#remove(key, undefined, error.rawValue)) {
           removed += 1
           // The corrupt envelope's tags are unknown, so #remove could
           // not SREM this tag (F-7): drop its membership explicitly.
@@ -1119,7 +1130,7 @@ class RedisCacheImpl implements RedisCache {
         if (!isCorruptEntryError(error)) {
           throw error
         }
-        await this.#remove(key)
+        await this.#remove(key, undefined, error.rawValue)
         continue
       }
       if (env === undefined) {

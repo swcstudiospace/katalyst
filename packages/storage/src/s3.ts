@@ -657,22 +657,27 @@ class S3Storage implements StorageAdapter {
           listTruncationKnown = true
         }
       } else {
-        xml = await response.textUpTo(maxListBytes)
-        if (xml !== undefined) {
-          try {
-            const wider = await response.textUpTo(maxListBytes + 4)
-            if (wider !== undefined) {
-              listTruncated = wider !== xml
-              listTruncationKnown = true
-            }
-          } catch {
-            // Fall through to the re-encoded-length heuristic below.
-          }
+        // F-26: string-comparison/re-encoded-length probes are unsound
+        // (lossy decoding can make truncated and wider reads identical,
+        // and misjudge exact-size/invalid-UTF8 bodies). Injected doubles
+        // repeatably expose the full bytes via arrayBuffer(), giving a
+        // bytes-accurate length; only if that fails do we fall back to
+        // textUpTo, failing closed at the cap (>=) rather than trusting
+        // a re-encoded length.
+        try {
+          const bytes = new Uint8Array(await response.arrayBuffer())
+          listTruncationKnown = true
+          listTruncated = bytes.byteLength > maxListBytes
+          xml = listTruncated
+            ? new TextDecoder().decode(bytes.subarray(0, maxListBytes))
+            : new TextDecoder().decode(bytes)
+        } catch {
+          xml = await response.textUpTo(maxListBytes)
         }
       }
       if (
         xml === undefined ||
-        (listTruncationKnown ? listTruncated : Buffer.byteLength(xml, 'utf8') > maxListBytes)
+        (listTruncationKnown ? listTruncated : Buffer.byteLength(xml, 'utf8') >= maxListBytes)
       ) {
         throw new StorageError('s3_error', 'S3 list failed: response too large')
       }

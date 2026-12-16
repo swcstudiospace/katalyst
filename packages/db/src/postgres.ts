@@ -240,8 +240,12 @@ export function toPostgresPlaceholders(sql: string): string {
       // following '?' then binds normally. Excludes '@@'/'<@',
       // whose following '?' is a bind operand.
       const trimmedOut = out.trimEnd()
+      // F-28: '#?' is a single operator token — require '#' immediately
+      // adjacent to this '?' (no intervening space), excluding '##';
+      // a spaced bare '#' (`arr # ?`) is a bind operand, and '#>'/'#>>'
+      // already fail the adjacency test because out ends with '>'.
       if (
-        trimmedOut.endsWith('#') ||
+        (out.endsWith('#') && !out.endsWith('##')) ||
         (trimmedOut.endsWith('@') &&
           !trimmedOut.endsWith('@@') &&
           !trimmedOut.endsWith('<@'))
