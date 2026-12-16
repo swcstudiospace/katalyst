@@ -149,9 +149,36 @@ class MemoryCache implements Cache {
 
   set<T>(key: string, value: T, options?: SetOptions): Promise<void> {
     const ttlMs = options?.ttlMs ?? this.#defaultTtlMs
+    // Align with the Redis adapter (F-1/F-12): positive fractional
+    // ttls round up (0.5 -> 1ms, never a dead truncate); a ttl
+    // rounding to <=0 or non-finite is already dead — remove any
+    // prior entry, store nothing, and count an expiration only if
+    // that prior entry was itself expired.
+    if (ttlMs !== undefined) {
+      const px = Math.ceil(ttlMs)
+      if (!Number.isFinite(px) || px <= 0) {
+        const old = this.#entries.get(key)
+        const wasExpired = old !== undefined && old.expiresAt <= this.#clock.now()
+        this.#remove(key)
+        if (wasExpired) {
+          this.#expirations += 1
+        }
+        return Promise.resolve()
+      }
+    }
+    if (this.#maxEntries <= 0) {
+      const old = this.#entries.get(key)
+      const wasExpired = old !== undefined && old.expiresAt <= this.#clock.now()
+      this.#remove(key)
+      if (wasExpired) {
+        this.#expirations += 1
+      }
+      return Promise.resolve()
+    }
     const entry: Entry = {
       value,
-      expiresAt: ttlMs === undefined ? Number.POSITIVE_INFINITY : this.#clock.now() + ttlMs,
+      expiresAt:
+        ttlMs === undefined ? Number.POSITIVE_INFINITY : this.#clock.now() + Math.ceil(ttlMs),
       tags: options?.tags ?? [],
     }
     this.#remove(key)

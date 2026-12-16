@@ -430,6 +430,28 @@ describe('review regressions (Round 1)', () => {
     expect(calls.filter((t) => t === 'BEGIN')).toHaveLength(1)
   })
 
+  it('nested success aborts at boundary when session broke inside (F-4); bare ? ambiguity documented (F-8)', async () => {
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ? 'key' AND a = ?")).toBe("SELECT * FROM t WHERE data ? 'key' AND a = $1")
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ? ?')).toBe('SELECT * FROM t WHERE data ? $1')
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a ? b AND c = ?')).toBe('SELECT * FROM t WHERE a ? b AND c = $1')
+    const calls: Array<string> = []
+    const client: PostgresClient = {
+      query: (text) => {
+        calls.push(text)
+        if (text.startsWith('ROLLBACK TO')) return Promise.reject(new Error('cleanup boom'))
+        return Promise.resolve({ rows: [], rowCount: 0 })
+      },
+    }
+    const db = createPostgresDatabase(client)
+    // Inner cleanup fails (broken) but outer fn swallows it and
+    // returns normally: nested boundary must throw broken, not
+    // return success to the outer transaction.
+    await expect(db.transaction(async () => {
+      await db.transaction(async () => { throw new Error('inner primary') }).catch(() => undefined)
+      return 'outer-ok'
+    })).rejects.toThrow('broken')
+  })
+
   it('insertStatement returns DEFAULT VALUES rows and validates columns', () => {
     expect(insertStatement(users, {}, true).sql).toContain('DEFAULT VALUES RETURNING *')
     // Unknown columns are rejected before any SQL is built.

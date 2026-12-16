@@ -219,7 +219,11 @@ class RedisCacheImpl implements RedisCache {
   }
 
   async #remove(key: string, envelope?: Envelope): Promise<boolean> {
-    const env = envelope ?? (await this.#readRaw(key))
+    // Corrupt-tolerant (F-7): a corrupt envelope must still be
+    // DEL-able (clear()/delete()/invalidateTag), even though reads
+    // (#live/get/has) surface the corruption. Its tags are unknown,
+    // so only the always-DEL + own-index cleanup below applies.
+    const env = envelope ?? (await this.#readRaw(key).catch(() => undefined))
     const deleted = asNumber(await this.#cmd('DEL', this.#entryKey(key))) > 0
     await this.#cmd('ZREM', this.#lruKey, key)
     await this.#cmd('ZREM', this.#expKey, key)
@@ -251,7 +255,12 @@ class RedisCacheImpl implements RedisCache {
       if (key === except) {
         continue
       }
-      const env = await this.#readRaw(key)
+      // Corrupt entries are DELeted here too (F-7) so one bad key
+      // cannot abort the whole sweep/set path.
+      const env = await this.#readRaw(key).catch(async () => {
+        await this.#remove(key)
+        return undefined
+      })
       if (env !== undefined && env.e !== null && env.e <= now) {
         await this.#remove(key, env)
         this.#expirations += 1
@@ -313,20 +322,25 @@ class RedisCacheImpl implements RedisCache {
     storeToken?: string,
   ): Promise<void> {
     const ttlMs = options?.ttlMs ?? this.#defaultTtlMs
-    // Single truncated snapshot drives both the envelope expiry
-    // and the PX argument, so they cannot diverge; a fractional
-    // ttl truncating to <=0 (or non-finite) is already dead and
-    // must never be sent as PX 0/Infinity, which Redis rejects.
-    const px = ttlMs === undefined ? undefined : Math.trunc(ttlMs)
+    // Single rounded-up snapshot drives both the envelope expiry
+    // and the PX argument, so they cannot diverge (F-12: a positive
+    // fractional ttl such as 0.5 rounds up to 1ms instead of
+    // truncating to a dead 0 that silently deletes a live entry;
+    // MemoryCache rounds up identically). A ttl rounding to <=0 (or
+    // non-finite) is already dead and must never be sent as
+    // PX 0/Infinity, which Redis rejects.
+    const px = ttlMs === undefined ? undefined : Math.ceil(ttlMs)
     if (px !== undefined && (!Number.isFinite(px) || px <= 0)) {
       // Already dead: checked before serialising, and never store a
       // persistent string (PX 0 is also rejected by Redis) or count
-      // it in LRU/expiry indexes.
-      const old = await this.#readRaw(key)
+      // it in LRU/expiry indexes. Count an expiration only when the
+      // prior entry was itself already expired (F-1): removing a
+      // live entry via an explicit dead set is a delete, not an expiry.
+      const old = await this.#readRaw(key).catch(() => undefined)
       await this.#remove(key, old)
       if (old === undefined) {
         await this.#purgeStaleMembership(key)
-      } else {
+      } else if (old.e !== null && old.e <= this.#clock.now()) {
         this.#expirations += 1
       }
       return
@@ -347,7 +361,7 @@ class RedisCacheImpl implements RedisCache {
       t: tags,
       ...(storeToken !== undefined ? { o: storeToken } : {}),
     }
-    const old = await this.#readRaw(key)
+    const old = await this.#readRaw(key).catch(() => undefined)
     if (this.#maxEntries <= 0) {
       // Capacity zero stores nothing: reuse the already-read envelope (F-2).
       await this.#remove(key, old)
@@ -393,7 +407,12 @@ class RedisCacheImpl implements RedisCache {
   }
 
   async delete(key: string): Promise<boolean> {
-    const env = await this.#live(key)
+    // Explicit removal DELs a corrupt entry (F-7) even though
+    // reads surface its corruption.
+    const env = await this.#live(key).catch(() => null)
+    if (env === null) {
+      return this.#remove(key)
+    }
     if (env === undefined) {
       return false
     }
@@ -454,9 +473,12 @@ class RedisCacheImpl implements RedisCache {
     const existing = this.#inflight.get(key)
     if (existing) {
       try {
-        // Waiter counts/touches for its own call (F-4), not just
-        // the pending owner's hit closure.
-        return hit((await existing) as T)
+        // Waiter on a same-instance leader: no hit counted (F-5),
+        // matching MemoryCache — the leader already counted the
+        // single miss for this factory run; counting a hit per
+        // waiter inflated hits for a concurrent-miss cohort.
+        // A later sequential call peeks the cached value and hits.
+        return (await existing) as T
       } catch {
         if (this.#inflight.get(key) === existing) this.#inflight.delete(key)
         continue
@@ -616,7 +638,20 @@ class RedisCacheImpl implements RedisCache {
     const keys = asArray(await this.#cmd('SMEMBERS', this.#tagKey(tag)))
     let removed = 0
     for (const key of keys) {
-      const env = await this.#readRaw(key)
+      // Corrupt entry (F-7): DEL it and drop this tag's membership
+      // instead of aborting invalidateTag on the first bad key.
+      const env = await this.#readRaw(key).catch(async () => {
+        if (await this.#remove(key)) {
+          removed += 1
+        } else {
+          await this.#cmd('SREM', this.#tagKey(tag), key)
+          await this.#purgeStaleMembership(key)
+        }
+        return null
+      })
+      if (env === null) {
+        continue
+      }
       if (env?.t.includes(tag)) {
         if (await this.#remove(key, env)) {
           removed += 1
@@ -644,7 +679,15 @@ class RedisCacheImpl implements RedisCache {
       ...asArray(await this.#cmd('ZRANGE', this.#lruKey, '0', '-1')),
     ])
     for (const key of owned) {
-      const env = await this.#readRaw(key)
+      // Corrupt entry (F-7): DEL it and keep clearing the rest —
+      // one bad key must not abort clear() midway.
+      const env = await this.#readRaw(key).catch(async () => {
+        await this.#remove(key)
+        return null
+      })
+      if (env === null) {
+        continue
+      }
       if (env === undefined) {
         await this.#purgeStaleMembership(key)
       } else {
@@ -832,8 +875,17 @@ function expectedReplyBytes(buffer: Buffer, start: number): number | null {
   const afterLine = le.afterLine - start
   if (type === '+' || type === '-' || type === ':') return afterLine
   if (type === '$') {
-    const length = Number.parseInt(buffer.toString('utf8', start + 1, le.lineEnd), 10)
-    if (Number.isInteger(length) && length >= 0) return afterLine + length + 2
+    // Validate exactly like parseResp (F-2): parseInt acceptance of
+    // trailing junk ('12x') or huge/negative lengths would pin
+    // `expected` out of reach, suppressing concat/reparse and
+    // walking to MAX_BUFFERED instead of the prompt protocol
+    // error parseResp raises. Invalid -> null forces reparse.
+    const line = buffer.toString('utf8', start + 1, le.lineEnd)
+    if (!/^-?\d+$/.test(line)) return null
+    const length = Number(line)
+    if (length === -1) return afterLine
+    if (length < -1 || length > MAX_RESP_BULK_BYTES) return null
+    return afterLine + length + 2
   }
   return null
 }
@@ -1055,6 +1107,17 @@ class TcpRedisExecutor implements RedisExecutor {
     }
   }
 
+  /** Reject only this generation's waiters now (F-6), without the generation-pointer check #onSocketDown applies. */
+  #rejectSocketWaiters(socket: Socket, error: Error): void {
+    for (let i = this.#waiters.length - 1; i >= 0; i -= 1) {
+      const waiter = this.#waiters[i] as Waiter
+      if (waiter.socket === socket) {
+        this.#waiters.splice(i, 1)
+        waiter.reject(error)
+      }
+    }
+  }
+
   #onSocketDown(socket: Socket, error: Error): void {
     // Also handle a socket still handshaking (AUTH/SELECT pending,
     // not yet published as #socket): rejecting its waiters is what
@@ -1097,7 +1160,9 @@ class TcpRedisExecutor implements RedisExecutor {
     state.length += chunk.length
     if (state.length > MAX_BUFFERED_BYTES) {
       this.#buffers.delete(socket)
-      socket.destroy(new Error('Redis protocol error: buffered reply exceeds maximum size'))
+      const overflow = new Error('Redis protocol error: buffered reply exceeds maximum size')
+      this.#rejectSocketWaiters(socket, overflow)
+      socket.destroy(overflow)
       return
     }
     // Known-incomplete reply: wait for the rest without any
@@ -1129,6 +1194,12 @@ class TcpRedisExecutor implements RedisExecutor {
           parsed.value.message.startsWith('Unknown RESP'))
       ) {
         this.#buffers.delete(socket)
+        // Reject this generation's waiters synchronously (F-6):
+        // destroy() emits 'close' asynchronously, and by then a
+        // new socket generation may be published, making
+        // #onSocketDown's generation check drop the rejection and
+        // strand old waiters until their per-command timeout.
+        this.#rejectSocketWaiters(socket, parsed.value)
         socket.destroy(parsed.value)
         return
       }

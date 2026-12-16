@@ -200,6 +200,21 @@ describe('s3 adapter signing', () => {
     await expect(s2.list()).rejects.toMatchObject({ code: 's3_error' })
   })
 
+  it('put/list anchored error-document checks (F-3/F-13)', async () => {
+    const okXmlBody: S3Fetch = () => Promise.resolve(response(200, '<Result><Error>not an s3 error</Error></Result>', { 'content-type': 'application/xml' }))
+    const s1 = createS3Storage({ bucket: 'b', region: 'us-east-1', accessKeyId: 'k', secretAccessKey: 's', fetch: okXmlBody })
+    await expect(s1.put('x.txt', 'hi')).resolves.toMatchObject({ key: 'x.txt' })
+    const errDoc: S3Fetch = () => Promise.resolve(response(200, '<?xml version="1.0"?><Error><Code>AccessDenied</Code></Error>', { 'content-type': 'application/xml' }))
+    const s2 = createS3Storage({ bucket: 'b', region: 'us-east-1', accessKeyId: 'k', secretAccessKey: 's', fetch: errDoc })
+    await expect(s2.put('x.txt', 'hi')).rejects.toMatchObject({ code: 's3_error' })
+    const cdataKey: S3Fetch = () => Promise.resolve(response(200, '<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key><![CDATA[<Error>x]]></Key></Contents></ListBucketResult>', { 'content-type': 'application/xml' }))
+    const s3 = createS3Storage({ bucket: 'b', region: 'us-east-1', accessKeyId: 'k', secretAccessKey: 's', fetch: cdataKey })
+    await expect(s3.list()).resolves.toEqual(['<Error>x'])
+    const noTruncated: S3Fetch = () => Promise.resolve(response(200, '<ListBucketResult><Contents><Key>a</Key></Contents></ListBucketResult>', { 'content-type': 'application/xml' }))
+    const s4 = createS3Storage({ bucket: 'b', region: 'us-east-1', accessKeyId: 'k', secretAccessKey: 's', fetch: noTruncated })
+    await expect(s4.list()).rejects.toMatchObject({ code: 's3_error' })
+  })
+
   it('encodes bucket and includes endpoint prefix in signed path (F-8)', async () => {
     const seen: Array<string> = []
     const capture: S3Fetch = (url) => {

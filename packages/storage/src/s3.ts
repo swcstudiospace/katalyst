@@ -112,6 +112,29 @@ function assertValidPrefix(prefix: string): void {
   }
 }
 
+const NS_PREFIX = String.raw`(?:[A-Za-z_][\w.-]*:)?`
+
+/**
+ * True only for an S3 error *document* (F-3/F-13): an XML
+ * declaration followed by `<Error>`, or `<Error><Code>` at the
+ * very start of the (trimmed) body — never a `<Error>` occurring
+ * later in a legitimate payload (echoed XML, a CDATA key). A
+ * present non-XML content-type also rules it out, so binary /
+ * non-XML 200 bodies are never misclassified (callers should
+ * skip reading those bodies entirely).
+ */
+function isS3ErrorDocument(body: string, contentType: string | null): boolean {
+  if (contentType !== null && contentType.trim() !== '' && !contentType.toLowerCase().includes('xml')) {
+    return false
+  }
+  const trimmed = body.replace(/^﻿/, '').trimStart()
+  const errorOpen = String.raw`<${NS_PREFIX}Error(?:\s[^>]*)?>`
+  if (new RegExp(String.raw`^<\?xml[^>]*\?>\s*${errorOpen}`).test(trimmed)) {
+    return true
+  }
+  return new RegExp(String.raw`^${errorOpen}\s*<${NS_PREFIX}Code(?:\s[^>]*)?>`).test(trimmed)
+}
+
 function xmlValues(xmlIn: string, tag: string): Array<string> {
   // Scanner (not one regex): attributes may contain quoted '>',
   // and a key containing ']]>' arrives as split CDATA sections
@@ -312,11 +335,21 @@ class S3Storage implements StorageAdapter {
       headers: options?.contentType ? { 'content-type': options.contentType } : {},
     })
     // Some S3-compatible stores return 200 with an <Error> body on PUT (F-20).
+    // Only an anchored S3 error document counts (F-3): a legitimate
+    // XML/binary 200 body mentioning <Error> anywhere is a success,
+    // and a non-XML content-type body is never read as text at all.
     // A failed body read surfaces as an error, never as an
     // empty body that would report a 200-with-<Error> PUT success.
-    const putBody = await response.text()
-    if (/<Error[\s>]/.test(putBody)) {
-      throw new StorageError('s3_error', `S3 PUT ${key} failed: ${putBody.slice(0, 200)}`)
+    const putContentType = response.headers.get('content-type')
+    const looksXml =
+      putContentType === null ||
+      putContentType.trim() === '' ||
+      putContentType.toLowerCase().includes('xml')
+    if (looksXml) {
+      const putBody = await response.text()
+      if (isS3ErrorDocument(putBody, putContentType)) {
+        throw new StorageError('s3_error', `S3 PUT ${key} failed: ${putBody.slice(0, 200)}`)
+      }
     }
     // Prefer server timestamps when the store sends them (F-19);
     // otherwise fall back to the client clock.
@@ -367,11 +400,24 @@ class S3Storage implements StorageAdapter {
         },
       })
       const xml = await response.text()
-      if (/<Error[\s>]/.test(xml)) {
+      if (isS3ErrorDocument(xml, response.headers.get('content-type'))) {
         throw new StorageError('s3_error', `S3 list failed: ${xml.slice(0, 200)}`)
       }
+      // A ListObjectsV2 reply must carry the ListBucketResult root
+      // and an IsTruncated element (F-13): truncated/malformed XML
+      // missing either is an error, never a silent partial listing.
+      // (A CDATA key literally containing '<Error>' is fine here:
+      // the anchored check above and the root check do not fire.)
+      const rootTrimmed = xml.replace(/^﻿/, '').trimStart()
+      if (!new RegExp(String.raw`^(<\?xml[^>]*\?>\s*)?<${NS_PREFIX}ListBucketResult(?:\s[^>]*)?>`).test(rootTrimmed)) {
+        throw new StorageError('s3_error', `S3 list failed: malformed ListBucketResult: ${xml.slice(0, 200)}`)
+      }
+      const isTruncatedValues = xmlValues(xml, 'IsTruncated')
+      if (isTruncatedValues.length === 0) {
+        throw new StorageError('s3_error', 'S3 list returned a ListBucketResult without IsTruncated')
+      }
       keys.push(...xmlValues(xml, 'Key'))
-      const truncated = xmlValues(xml, 'IsTruncated')[0]?.trim() === 'true'
+      const truncated = isTruncatedValues[0]?.trim() === 'true'
       continuation = xmlValues(xml, 'NextContinuationToken')[0]?.trim()
       if (!truncated) {
         break

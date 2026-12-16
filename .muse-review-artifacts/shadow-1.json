@@ -1,10 +1,10 @@
 {
-  "briefHash": "8f51ff086c3ed30a8b9c4cfe49e103529974b40d85d0536f21226636caad388f",
+  "briefHash": "06eab363a0ade51af46aa3fd90340da431b51bc8c75d4964c0145365af12fa16",
   "verdict": {
-    "briefHash": "8f51ff086c3ed30a8b9c4cfe49e103529974b40d85d0536f21226636caad388f",
+    "briefHash": "06eab363a0ade51af46aa3fd90340da431b51bc8c75d4964c0145365af12fa16",
     "repo": "swcstudiospace/katalyst",
     "pr": 35,
-    "headSha": "1ecc4c6d7a997b4ba82d92631a021fd600b6ccce",
+    "headSha": "297ee6294ce5ae2dfc48f9654b83c3971009fdcc",
     "round": 1,
     "score": {
       "score": 4,
@@ -25,7 +25,7 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "1ecc4c6d7a997b4ba82d92631a021fd600b6ccce",
+        "headSha": "297ee6294ce5ae2dfc48f9654b83c3971009fdcc",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
@@ -183,8 +183,8 @@
         }
       ]
     },
-    "synthesisAt": 1797415911292,
-    "signature": "a487267802c4d3568ef89feae12776cf0cf5b348e95190757e75370aeaaea58a"
+    "synthesisAt": 1797416392316,
+    "signature": "779c24ef13dee759c74553a429faaf58756f472adcc323e5cf5a226e67ea436c"
   },
   "panelScore": {
     "score": 4,
@@ -201,13 +201,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 1,
-    "openNits": 1,
-    "minorDeduction": 0.5,
+    "openMajors": 8,
+    "openMinors": 4,
+    "openNits": 2,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -239,10 +239,19 @@
     ],
     "panelOnly": [],
     "incumbentOnly": [
-      "packages/cache/src/redis.ts|correctness|Dead-TTL set path unconditionally increments expirations even when no prior entry existed (old === undefined after #read",
-      "packages/cache/src/redis.ts|runtime|expectedReplyBytes() references an undefined `lineEnd` variable when handling $-prefixed bulk replies (it destructures o",
-      "packages/db/src/postgres.ts|correctness|Top-level transaction success path: when the session was marked broken during fn but fn swallowed the error and returned",
-      "packages/storage/src/s3.ts|correctness|get() on a 200 response sniffs the first 512 bytes for `<?xml...?><Error>` and throws s3_error. A legitimately stored ob"
+      "packages/cache/src/index.ts|test-quality|MemoryCache getOrSet loop: after leader produces value, waiter checks liveNow; if liveNow is cached-undefined and waited",
+      "packages/cache/src/redis.ts|correctness|Dead-TTL / zero-capacity set path in #setImpl increments #expirations when a prior entry existed but was not expired (or",
+      "packages/cache/src/redis.ts|correctness|Redis #setImpl dead-TTL path checks px<=0/non-finite before JSON.stringify — good (avoids storing Infinity). But ttlMs f",
+      "packages/cache/src/redis.ts|correctness|Redis getOrSet(): waiter path `return hit((await existing) as T)` counts a hit and touches even when leader's value was ",
+      "packages/cache/src/redis.ts|runtime|Redis #readRaw throws on corrupt envelope, but #live(), get(), has(), delete() propagate throw; #dropStaleTagMembership ",
+      "packages/cache/src/redis.ts|runtime|TcpRedisExecutor.#onData: when parseResp returns protocol error it destroys socket but does NOT reject waiters synchrono",
+      "packages/cache/src/redis.ts|runtime|expectedReplyBytes() for '$' bulk replies: it parses length via parseInt without validating the header line, and uncondi",
+      "packages/db/src/postgres.ts|correctness|Postgres top-level transaction success path: if #broken was set during fn (nested cleanup failure) but fn caught/swallow",
+      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders JSONB heuristic is unsound: `data ? key` where operand is unquoted identifier `b` (test expects `",
+      "packages/db/src/postgres.ts|security|Postgres savepointName interpolation is validated (/^katalyst_tx_\\d+$/) — panel security finding F-1 is false positive h",
+      "packages/storage/src/s3.ts|correctness|S3 list(): xmlValues(xml,'Key') also matches <Key> inside error/extension elements and does not verify ListBucketResult ",
+      "packages/storage/src/s3.ts|correctness|S3 put(): reads full response.text() and tests /<Error[\\s>]/ on any 200 body and throws. A successful PUT whose body is ",
+      "packages/storage/src/s3.ts|pattern-consistency|S3 #request(): headers lowercased from options.headers, but `content-type` value not trimmed at transmit time? It is tri"
     ]
   },
   "perLens": [
@@ -272,7 +281,7 @@
       "raised": 1,
       "matched": 1,
       "precision": 1,
-      "recall": 0.2
+      "recall": 0.07142857142857142
     },
     {
       "lens": "adversary",
@@ -283,7 +292,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-35-1ecc4c6d7a99",
+    "runId": "ci-swcstudiospace/katalyst-35-297ee6294ce5",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

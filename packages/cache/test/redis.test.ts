@@ -297,6 +297,22 @@ describe('tcp redis executor close during connect', () => {
   })
 })
 
+describe('redis corrupt entries (F-7)', () => {
+  const entryKey = (key: string) => `katalyst:cache:v:${Buffer.from(key, 'utf8').toString('base64url')}`
+  it('clear() DELs a corrupt entry without aborting; delete() DELs one directly', async () => {
+    const executor = createFakeRedis()
+    const cache = createRedisCache({ executor })
+    await cache.set('good', 1)
+    await executor.execute(['SET', entryKey('good'), 'not-json{'])
+    await cache.clear()
+    expect(await executor.execute(['GET', entryKey('good')])).toBeNull()
+    expect(cache.stats().size).toBe(0)
+    await executor.execute(['SET', entryKey('bad'), 'not-json{'])
+    await expect(cache.delete('bad')).resolves.toBe(true)
+    expect(await executor.execute(['GET', entryKey('bad')])).toBeNull()
+  })
+})
+
 describe('fake redis EVAL generic KEYS/ARGV (F-9)', () => {
   it('renew extends expiry; wrong or swapped token fails', async () => {
     const fake = createFakeRedis()

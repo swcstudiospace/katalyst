@@ -124,6 +124,50 @@ export function describeCacheContract(
       expect(s.expirations).toBeLessThanOrEqual(1)
     })
 
+    it('concurrent getOrSet counts one miss and no waiter hits (F-5)', async () => {
+      const { cache } = make()
+      let calls = 0
+      const factory = async () => {
+        calls += 1
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        return 'computed'
+      }
+      await Promise.all([cache.getOrSet('k', factory), cache.getOrSet('k', factory), cache.getOrSet('k', factory)])
+      expect(calls).toBe(1)
+      expect(cache.stats()).toMatchObject({ misses: 1, hits: 0 })
+      expect(await cache.getOrSet('k', factory)).toBe('computed')
+      expect(cache.stats()).toMatchObject({ misses: 1, hits: 1 })
+    })
+
+    it('concurrent delete/set-undefined during getOrSet still runs factory once (F-11)', async () => {
+      const { cache } = make()
+      let calls = 0
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      const factory = async () => { calls += 1; await gate; return 'computed' }
+      const pending = Promise.all([cache.getOrSet('k', factory), cache.getOrSet('k', factory)])
+      await new Promise((r) => setTimeout(r, 5))
+      expect(await cache.delete('k')).toBe(false)
+      await cache.set('k', undefined)
+      release()
+      expect(await pending).toEqual(['computed', 'computed'])
+      expect(calls).toBe(1)
+      expect(await cache.get('k')).toBe('computed')
+    })
+
+    it('fractional ttl rounds up; dead set counts expiration only for expired prior (F-1/F-12)', async () => {
+      const { cache, clock } = make()
+      await cache.set('frac', 'v', { ttlMs: 0.5 })
+      expect(await cache.get('frac')).toBe('v')
+      clock.advance(1)
+      expect(await cache.get('frac')).toBeUndefined()
+      const before = cache.stats().expirations
+      await cache.set('live', 'x')
+      await cache.set('live', 'y', { ttlMs: 0 })
+      expect(cache.stats().expirations).toBe(before)
+      expect(await cache.get('live')).toBeUndefined()
+    })
+
     it('getOrSet caches nothing when the factory rejects', async () => {
       const { cache } = make()
       await expect(

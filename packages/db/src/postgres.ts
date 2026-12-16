@@ -648,6 +648,12 @@ class PostgresDatabase implements AsyncDatabase {
           if (hasPrimary) {
             throw primary
           }
+          // Broken during fn but swallowed by it (F-4): abort at
+          // the nested boundary instead of letting the outer fn
+          // continue and fail opaquely on its next query.
+          if (this.#broken !== undefined) {
+            throw this.#broken
+          }
           return result as T
         } finally {
           slot.release()
