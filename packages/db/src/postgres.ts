@@ -988,6 +988,9 @@ export class AsyncSelectBuilder<T extends TableDef> {
     },
   ): Promise<Page<RowOf<T>>> {
     const limit = assertCount(options.limit, 'limit')
+    if (limit === 0) {
+      throw new Error('paginate() limit must be a positive integer, got 0')
+    }
     const direction = assertSortDirection(options.direction ?? 'asc')
     assertPaginableKey(this.#table, key)
     let condition: Condition = isNotNull(key)

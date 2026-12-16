@@ -559,6 +559,9 @@ export function encodeCursor(value: SqlValue, secret?: string): string {
   // HMAC-tagged (`<payload>.<sig>`) and forged ones are rejected
   // by decodeCursor; without one the legacy unsigned format is
   // kept for backward compatibility (see security note above).
+  if (secret === '') {
+    throw new Error('Invalid pagination cursor: cursorSecret must not be empty')
+  }
   return secret ? `${payload}.${cursorSignature(payload, secret)}` : payload
 }
 
@@ -569,6 +572,9 @@ export function decodeCursor(
 ): SqlValue {
   // F-26: when a secret is configured, require and verify the
   // HMAC tag in constant time; unsigned/forged cursors reject.
+  if (secret === '') {
+    throw new Error('Invalid pagination cursor: cursorSecret must not be empty')
+  }
   if (secret) {
     const dot = typeof cursor === 'string' ? cursor.lastIndexOf('.') : -1
     if (dot <= 0) throw new Error('Invalid pagination cursor')
@@ -960,6 +966,9 @@ export class SelectBuilder<T extends TableDef> {
     },
   ): Page<RowOf<T>> {
     const limit = assertCount(options.limit, 'limit')
+    if (limit === 0) {
+      throw new Error('paginate() limit must be a positive integer, got 0')
+    }
     const direction = assertSortDirection(options.direction ?? 'asc')
     assertPaginableKey(this.#table, key)
     let condition = isNotNull(key)

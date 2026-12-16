@@ -837,13 +837,22 @@ class RedisCacheImpl implements RedisCache {
             if (
               stored !== undefined &&
               tokenMatches &&
-              stored.u !== 1 &&
               (stored.e === null || stored.e > this.#clock.now())
             ) {
-              try {
-                return hit(JSON.parse(stored.v as string) as T)
-              } catch {
-                // Unparseable value: fall through to leader failure.
+              // A stored `undefined` bearing the captured leader's token
+              // (F-15) proves that leader committed it: serve undefined
+              // (matching MemoryCache/same-instance waiters) instead of
+              // failing and re-running factory on retry.
+              if (stored.u === 1) {
+                if (seenLockToken !== null && stored.o === seenLockToken) {
+                  return hit(undefined as T)
+                }
+              } else {
+                try {
+                  return hit(JSON.parse(stored.v as string) as T)
+                } catch {
+                  // Unparseable value: fall through to leader failure.
+                }
               }
             }
             throw new Error(

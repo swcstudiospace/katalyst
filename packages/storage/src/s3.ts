@@ -522,7 +522,7 @@ class S3Storage implements StorageAdapter {
     // start of an error document (whitespace/BOM padding, an xml decl,
     // or an `<Error>` open whose `<Code>` lies past the bound) is
     // inconclusive — fail closed instead of passing it as success.
-    if (putBody !== undefined && putBody.length >= probeLimit) {
+    if (putBody !== undefined && Buffer.byteLength(putBody, 'utf8') >= probeLimit) {
       const trimmed = putBody.replace(/^﻿/, '').trimStart()
       const inconclusive =
         trimmed === '' ||
@@ -601,7 +601,7 @@ class S3Storage implements StorageAdapter {
       // body reaching the cap is truncated/error, surfaced as such.
       const maxListBytes = 16 * 1024 * 1024
       const xml = await response.textUpTo(maxListBytes)
-      if (xml === undefined || xml.length >= maxListBytes) {
+      if (xml === undefined || Buffer.byteLength(xml, 'utf8') >= maxListBytes) {
         throw new StorageError('s3_error', 'S3 list failed: response too large')
       }
       if (isS3ErrorDocument(xml)) {
