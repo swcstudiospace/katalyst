@@ -68,17 +68,12 @@ const INK = {
 export const FIELD_SCALE = 0.9
 
 /**
- * BREAKING in v0.5.1: `spikes` and `rotorSegments` were REMOVED
- * (not repurposed) when `shellVertices`/`coreNodes` were added.
- * Keeping them with lattice values silently broke consumers that
- * sized or copied from the old crown/ring counts. Removal is the
- * guard: TS consumers get a compile error, JS consumers get
- * `undefined` instead of a wrong number. Migrate: thread-core
- * nodes → `coreNodes`, shell vertices → `shellVertices`.
- * Internal-only contract: no in-repo caller reads `counts`
- * (verified at the v0.5.1 removal), so no runtime shim is kept —
- * an external JS reader fails loudly on the missing value
- * rather than silently sizing from a repurposed lattice count.
+ * v0.5.1 replaced the old crown/ring counts with the lattice
+ * counts. The old names stay at runtime as deprecated aliases
+ * (below) so untyped JavaScript consumers keep getting a number
+ * instead of `undefined`; they are slated for removal in the
+ * next major. Migrate: thread-core nodes → `coreNodes`, shell
+ * vertices → `shellVertices`.
  */
 export interface SceneCounts {
   /** Physics cubes in the field (instanced). */
@@ -91,6 +86,10 @@ export interface SceneCounts {
   shellVertices: number
   /** Thread-core nodes lit by pool load (outer-shell vertices). */
   coreNodes: number
+  /** @deprecated Alias of `coreNodes`; removed in the next major. */
+  spikes?: number
+  /** @deprecated Alias of `shellVertices`; removed in the next major. */
+  rotorSegments?: number
 }
 
 /** One named model anchor projected to canvas CSS pixels. */
@@ -540,11 +539,26 @@ export async function createShowcaseScene(
   // A lost context draws nothing until the browser restores it; the
   // default action would forbid the restore, so cancel it and let
   // the mount show its fallback meanwhile (Spectrum viewport pattern).
+  // Notifications are deferred until creation settles (below):
+  // a loss during the compileAsync/prewarm await must still be
+  // cancelled so the context CAN restore, but must not reach the
+  // mount before the rig exists. The failure path drops the
+  // pending flag with the listeners and never forwards it.
+  let creationSettled = false
+  let pendingContextLost = false
   const onContextLost = (event: Event): void => {
     event.preventDefault()
+    if (!creationSettled) {
+      pendingContextLost = true
+      return
+    }
     options.onContextLost?.()
   }
   const onContextRestored = (): void => {
+    if (!creationSettled) {
+      pendingContextLost = false
+      return
+    }
     options.onContextRestored?.()
   }
   canvas.addEventListener('webglcontextlost', onContextLost)
@@ -664,12 +678,26 @@ export async function createShowcaseScene(
     // Creation failed after the listeners below were armed
     // (context + density): remove them and dispose the renderer
     // so no live listener bound to the mount leaks on remount.
+    // A pending context loss is dropped, never forwarded: no
+    // rig exists for the mount to fall back from.
+    pendingContextLost = false
     canvas.removeEventListener('webglcontextlost', onContextLost)
     canvas.removeEventListener('webglcontextrestored', onContextRestored)
     window.removeEventListener('resize', onDensityChange)
     densityQuery?.removeEventListener('change', onDensityChange)
     renderer.dispose()
     throw error
+  }
+  // Creation settled: forward a loss that landed during the
+  // await (and is still in effect) exactly once, now that the
+  // rig exists. A loss that already restored needs no notice —
+  // the mount never heard about it.
+  creationSettled = true
+  if (pendingContextLost) {
+    pendingContextLost = false
+    if (gl.isContextLost()) {
+      options.onContextLost?.()
+    }
   }
   ping.visible = false
 
@@ -747,7 +775,11 @@ export async function createShowcaseScene(
     ping.position.copy(hit)
     pingStartAmbient = ambient
   }
-  canvas.addEventListener('pointerdown', onCanvasPointer)
+  // No listener at all under reduced motion: pointer-down can
+  // neither set burst nor drop a ping into a still repaint.
+  if (!prefersReducedMotion) {
+    canvas.addEventListener('pointerdown', onCanvasPointer)
+  }
   const nodeDummy = new THREE.Object3D()
   const nodeLoad = new Float32Array(CORE_NODE_POSITIONS.length)
   const scratchLoad: number[] = new Array(CORE_NODE_POSITIONS.length).fill(0)
@@ -805,6 +837,9 @@ export async function createShowcaseScene(
     cubes: cubeCount,
     shellVertices: rig.shells.length * 8,
     coreNodes: CORE_NODE_POSITIONS.length,
+    // Runtime shim for untyped JS consumers of the old names.
+    spikes: CORE_NODE_POSITIONS.length,
+    rotorSegments: rig.shells.length * 8,
   }
 
   return {
@@ -853,6 +888,9 @@ export async function createShowcaseScene(
       applyVertexLoad(load)
     },
     pulse(): void {
+      if (prefersReducedMotion) {
+        return
+      }
       burst = 1
     },
     pickFieldPoint(nx: number, ny: number): [number, number, number] | null {
