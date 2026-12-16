@@ -234,11 +234,17 @@ export function toPostgresPlaceholders(sql: string): string {
       continue
     }
     if (ch === '?') {
-      // F-25: '@?' is the jsonpath-exists operator — in '@??' the
-      // first '?' belongs to '@?' and the second is a bind
-      // placeholder, not a '??' JDBC escape consumed as one unit.
+      // F-25/F-15: '@?' is the jsonpath-exists operator — its '?'
+      // is literal whether the operand is an adjacent bind ('@??'),
+      // a spaced bind ('@? ?'), or a literal ("@? '$.a'"); the
+      // following '?' then binds normally. Excludes '@@'/'<@',
+      // whose following '?' is a bind operand.
       const trimmedOut = out.trimEnd()
-      if (next === '?' && trimmedOut.endsWith('@') && !trimmedOut.endsWith('@@')) {
+      if (
+        trimmedOut.endsWith('@') &&
+        !trimmedOut.endsWith('@@') &&
+        !trimmedOut.endsWith('<@')
+      ) {
         out += '?'
         i += 1
       } else if (next === '?') {

@@ -253,6 +253,50 @@ describe('redis getOrSet cross-instance (F-6)', () => {
     releaseFactory()
     await expect(leader).rejects.toThrow()
   })
+
+  it('waiter acquiring lock after leader stored undefined serves it, not leader-failed (F-16)', async () => {
+    const fake = createFakeRedis()
+    const a = createRedisCache({ executor: fake })
+    const lockKey = `katalyst:cache:lock:${Buffer.from('tu2', 'utf8').toString('base64url')}`
+    let leaderToken: string | null = null
+    let lieAboutLock = false
+    // Force the acquired-lock path: after the leader releases, the
+    // waiter's post-sleep GET still reports the leader token, so it
+    // loops to SET NX (which succeeds on the real fake) instead of
+    // taking the lock-vanished branch.
+    const bExecutor: RedisExecutor = {
+      execute(args) {
+        if (lieAboutLock && args[0] === 'GET' && args[1] === lockKey && leaderToken !== null) {
+          return Promise.resolve(leaderToken)
+        }
+        return fake.execute(args)
+      },
+    }
+    const b = createRedisCache({ executor: bExecutor })
+    let releaseFactory!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseFactory = resolve
+    })
+    const leader = a.getOrSet('tu2', async () => {
+      await gate
+      return undefined as unknown as string
+    })
+    leader.catch(() => undefined)
+    let waiterFactoryCalls = 0
+    const waiter = b.getOrSet('tu2', () => {
+      waiterFactoryCalls += 1
+      return undefined as unknown as string
+    })
+    waiter.catch(() => undefined)
+    await new Promise((r) => setTimeout(r, 30))
+    leaderToken = (await fake.execute(['GET', lockKey])) as string | null
+    expect(leaderToken).not.toBeNull()
+    lieAboutLock = true
+    releaseFactory()
+    await expect(waiter).resolves.toBeUndefined()
+    expect(waiterFactoryCalls).toBe(0)
+    await expect(leader).resolves.toBeUndefined()
+  })
 })
 
 describe('redis review regressions (Round 2)', () => {

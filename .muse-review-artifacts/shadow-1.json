@@ -1,16 +1,16 @@
 {
-  "briefHash": "edf67af482d17a0b0fe2387c3d975486dda9a1d033852c7e26c8dd294898b9f9",
+  "briefHash": "58fb8fb61d56f94e1436c215d8d664d02f987231ab19321ede25093c52abd0e4",
   "verdict": {
-    "briefHash": "edf67af482d17a0b0fe2387c3d975486dda9a1d033852c7e26c8dd294898b9f9",
+    "briefHash": "58fb8fb61d56f94e1436c215d8d664d02f987231ab19321ede25093c52abd0e4",
     "repo": "swcstudiospace/katalyst",
     "pr": 35,
-    "headSha": "6caec43a0b1a8fd45b9ed6b5bd19071d7470c112",
+    "headSha": "6064bdcb2f7721951c1082f87cb02d6e480b26a6",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 1,
+      "openMajors": 6,
       "openMinors": 0,
       "openNits": 0,
       "minorDeduction": 0,
@@ -25,7 +25,92 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "6caec43a0b1a8fd45b9ed6b5bd19071d7470c112",
+        "headSha": "6064bdcb2f7721951c1082f87cb02d6e480b26a6",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/cache/src/redis.ts RedisCacheImpl.getOrSet lock-vanished branch: tokenMatches accepts any tokenless stored envelope (stored.o === undefined). A pre-existing tokenless cached undefined is a mi",
+        "body": "packages/cache/src/redis.ts RedisCacheImpl.getOrSet lock-vanished branch: tokenMatches accepts any tokenless stored envelope (stored.o === undefined). A pre-existing tokenless cached undefined is a miss for #peek, survives a cross-instance leader whose factory throws and releases the lock, and is then served to the waiter via hit(undefined) with a hit counted, while the leader rejects and the waiter's factory never runs. That splits the cohort and serves a stale cached-undefined instead of failing closed like the same-instance waiter sharing the leader rejection.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "6064bdcb2f7721951c1082f87cb02d6e480b26a6",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/cache/src/redis.ts RedisCacheImpl.getOrSet lock-vanished branch: seenLockToken is set only if the GET after a failed SET NX returns non-null, and the post-sleep #peek/lock GET sequence is not",
+        "body": "packages/cache/src/redis.ts RedisCacheImpl.getOrSet lock-vanished branch: seenLockToken is set only if the GET after a failed SET NX returns non-null, and the post-sleep #peek/lock GET sequence is not atomic. If the leader stores and releases between SET NX and that GET (or between the post-sleep peek and the lock GET), seenLockToken stays null or stale, a tokened committed value including a legitimately stored undefined fails tokenMatches, and the waiter throws 'leader failed' despite the leader having committed.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "6064bdcb2f7721951c1082f87cb02d6e480b26a6",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/cache/src/redis.ts RedisCacheImpl.#live corrupt path calls #remove(key) without the originally read raw bytes; #remove then re-GETs and CAS-deletes whatever is current. A valid cross-instance",
+        "body": "packages/cache/src/redis.ts RedisCacheImpl.#live corrupt path calls #remove(key) without the originally read raw bytes; #remove then re-GETs and CAS-deletes whatever is current. A valid cross-instance re-set landing between the corrupt read and #remove's GET is deleted and get() returns a miss, losing a successfully completed set(). The CAS must be against the corrupt bytes actually read, not a re-read.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "6064bdcb2f7721951c1082f87cb02d6e480b26a6",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/storage/src/s3.ts S3Storage.list uses Buffer.byteLength(await response.textUpTo(maxListBytes)) >= maxListBytes on the re-encoded string, with no detailed/wider probe like put(). A complete va",
+        "body": "packages/storage/src/s3.ts S3Storage.list uses Buffer.byteLength(await response.textUpTo(maxListBytes)) >= maxListBytes on the re-encoded string, with no detailed/wider probe like put(). A complete valid response of exactly 16MiB is falsely rejected as too large, and lossy decoding can also inflate a smaller invalid body past the cap.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "6064bdcb2f7721951c1082f87cb02d6e480b26a6",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": ".muse-review-artifacts/shadow-1.json committed in this PR is a generated review artifact for old head 6caec43a0b1a8fd45b9ed6b5bd19071d7470c112, not reviewed head 6064bdcb2f7721951c1082f87cb02d6e480b26",
+        "body": ".muse-review-artifacts/shadow-1.json committed in this PR is a generated review artifact for old head 6caec43a0b1a8fd45b9ed6b5bd19071d7470c112, not reviewed head 6064bdcb2f7721951c1082f87cb02d6e480b26a6, with a stale verdict, score and stage results that can be mistaken for current gate evidence.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "6064bdcb2f7721951c1082f87cb02d6e480b26a6",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
@@ -53,8 +138,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/katalyst/katalyst (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nrun ended with Failed: model did not reach a terminal state within 1 step(s))"
+        "status": "ran",
+        "detail": "score 3 confidence 0.74"
       },
       {
         "stage": "claude",
@@ -183,14 +268,14 @@
         }
       ]
     },
-    "synthesisAt": 1797453693370,
-    "signature": "0e932222008dff88dff73b52bb5dc9b099ce27da6a1a27c3ca43ffd9172645b8"
+    "synthesisAt": 1797454304328,
+    "signature": "23f8ca92335b4269b06c9ae28b8f7884266a7f14c650ce52e9e4fdf6e41a1b4f"
   },
   "panelScore": {
-    "score": 4,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
+    "openMajors": 6,
     "openMinors": 0,
     "openNits": 0,
     "minorDeduction": 0,
@@ -201,13 +286,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 2.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 2,
-    "openMinors": 2,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -237,11 +322,16 @@
     "agreed": [
       "packages/db/src/postgres.ts|security|A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpol"
     ],
-    "panelOnly": [],
+    "panelOnly": [
+      "|correctness|.muse-review-artifacts/shadow-1.json committed in this PR is a generated review artifact for old head 6caec43a0b1a8fd45b",
+      "|correctness|packages/cache/src/redis.ts RedisCacheImpl.#live corrupt path calls #remove(key) without the originally read raw bytes; ",
+      "|correctness|packages/cache/src/redis.ts RedisCacheImpl.getOrSet lock-vanished branch: seenLockToken is set only if the GET after a f",
+      "|correctness|packages/cache/src/redis.ts RedisCacheImpl.getOrSet lock-vanished branch: tokenMatches accepts any tokenless stored enve",
+      "|correctness|packages/storage/src/s3.ts S3Storage.list uses Buffer.byteLength(await response.textUpTo(maxListBytes)) >= maxListBytes "
+    ],
     "incumbentOnly": [
-      "packages/cache/src/redis.ts|correctness|Redis getOrSet waiters throw 'leader failed' when the leader legitimately returns undefined: the lock-vanished branch on",
-      "packages/db/src/query.ts|correctness|encodeCursor/decodeCursor empty-string secret handling: encodeCursor throws on secret==='' but decodeCursor checks secre",
-      "packages/storage/src/s3.ts|correctness|S3 put() truncation check uses Buffer.byteLength(putBody,'utf8')>=65536 against probeLimit, but textUpTo returns a strin"
+      "packages/cache/src/redis.ts|correctness|Cross-instance getOrSet: a waiter that observed a leader (sawLeader) but then acquires the lock after that leader stored",
+      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders mistranslates the spaced Postgres jsonpath-exists operator: in `data @? ?` (or `data @? '$.a'`) t"
     ]
   },
   "perLens": [
@@ -254,9 +344,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 5,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -271,7 +361,7 @@
       "raised": 1,
       "matched": 1,
       "precision": 1,
-      "recall": 0.25
+      "recall": 0.3333333333333333
     },
     {
       "lens": "adversary",
@@ -282,7 +372,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-35-6caec43a0b1a",
+    "runId": "ci-swcstudiospace/katalyst-35-6064bdcb2f77",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

@@ -74,6 +74,17 @@ describe('postgres placeholders', () => {
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE data @?? ?')).toBe(
       'SELECT * FROM t WHERE data @?$1 $2',
     )
+    // F-15: spaced '@?' operator — its '?' stays literal; only the
+    // operand binds (no numbering shift), literal operand untouched.
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data @? ?')).toBe(
+      'SELECT * FROM t WHERE data @? $1',
+    )
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data @? '$.a'")).toBe(
+      "SELECT * FROM t WHERE data @? '$.a'",
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a = ? AND data @? ?')).toBe(
+      'SELECT * FROM t WHERE a = $1 AND data @? $2',
+    )
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE a = ? ??| ?')).toBe(
       'SELECT * FROM t WHERE a = $1 ?| $2',
     )

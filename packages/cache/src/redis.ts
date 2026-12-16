@@ -874,6 +874,31 @@ class RedisCacheImpl implements RedisCache {
           // now with no stored value: that leader failed. Fail closed (the lock is
           // released by the outer finally) rather than run factory a second time.
           if (sawLeader) {
+            // F-16: #peek reports a stored `undefined` as a miss, so
+            // reaching here after acquiring the lock does not prove
+            // the leader failed — it may have stored undefined and
+            // released before we acquired. Re-read like the
+            // lock-vanished branch and serve a token-matched stored
+            // value (incl. undefined) instead of throwing.
+            const stored = await this.#readRawTolerant(key)
+            const tokenMatches =
+              stored !== undefined &&
+              (stored.o === undefined || (seenLockToken !== null && stored.o === seenLockToken))
+            if (
+              stored !== undefined &&
+              tokenMatches &&
+              (stored.e === null || stored.e > this.#clock.now())
+            ) {
+              if (stored.u === 1) {
+                return hit(undefined as T)
+              } else {
+                try {
+                  return hit(JSON.parse(stored.v as string) as T)
+                } catch {
+                  // Unparseable value: fall through to leader failure.
+                }
+              }
+            }
             throw new Error(
               `Cache leader for "${key}" failed without storing a value; retry the call`,
             )
