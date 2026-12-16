@@ -150,12 +150,14 @@ export function toPostgresPlaceholders(sql: string): string {
     }
     if (ch === '?') {
       // JSONB existence operators (?|, ?&, ?@) and the bare `?`
-      // existence operator (whose operand is a string literal or
-      // quoted identifier, never a bare placeholder followed by a
-      // string) pass through untouched; every other `?` in code
+      // existence operator pass through untouched. The bare
+      // operator's operand may follow any whitespace (including
+      // none or a newline) and may be a string literal / quoted
+      // identifier (`?'key'`, `? 'key'`, `?\n'key'`) or a bound
+      // key placeholder (`data ? ?`). Every other `?` in code
       // position is a positional placeholder.
       let operandAt = i + 1
-      while (sql[operandAt] === ' ' || sql[operandAt] === '\t') {
+      while (operandAt < sql.length && /\s/.test(sql[operandAt] as string)) {
         operandAt += 1
       }
       const operand = sql[operandAt] ?? ''
@@ -163,7 +165,9 @@ export function toPostgresPlaceholders(sql: string): string {
         next === '|' ||
         next === '&' ||
         next === '@' ||
-        ((next === ' ' || next === '\t') && (operand === "'" || operand === '"'))
+        operand === "'" ||
+        operand === '"' ||
+        operand === '?'
       ) {
         out += ch
         i += 1
@@ -204,11 +208,19 @@ function savepointName(id: number): string {
   return `katalyst_tx_${id}`
 }
 
+interface TxFrame {
+  depth: number
+  active: boolean
+  parent: TxFrame | undefined
+  childTail: Promise<void>
+}
+
 class PostgresDatabase implements AsyncDatabase {
   readonly #client: PostgresClient
   readonly #onClose: (() => Promise<void>) | undefined
-  readonly #als = new AsyncLocalStorage<number>()
+  readonly #als = new AsyncLocalStorage<TxFrame>()
   #txTail: Promise<void> = Promise.resolve()
+  #activeFrame: TxFrame | undefined
   #savepointSeq = 0
 
   constructor(client: PostgresClient, onClose?: () => Promise<void>) {
@@ -245,46 +257,118 @@ class PostgresDatabase implements AsyncDatabase {
     return result.rows as Array<T>
   }
 
-  async transaction<T>(fn: () => Promise<T>): Promise<T> {
-    const depth = this.#als.getStore() ?? 0
-    if (depth > 0) {
-      // Depth (from AsyncLocalStorage) only decides nesting; the
-      // savepoint name uses a fresh counter value per invocation so
-      // concurrent sibling nested transactions never share (and
-      // shadow) the same savepoint. savepointName() validates the
-      // integer before it reaches SQL text.
-      const name = savepointName(++this.#savepointSeq)
-      await this.#client.query(`SAVEPOINT ${name}`)
-      try {
-        const result = await this.#als.run(depth + 1, fn)
-        await this.#client.query(`RELEASE ${name}`)
-        return result
-      } catch (error) {
-        await this.#client.query(`ROLLBACK TO ${name}`)
-        await this.#client.query(`RELEASE ${name}`)
-        throw error
-      }
+  /**
+   * A frame is live only while it is active and is the executing
+   * frame (or an ancestor of it) on this session. Async work that
+   * outlives its transaction retains the dead frame in its
+   * AsyncLocalStorage context, but the `active` flag (cleared when
+   * the frame's fn settles) and the executing-frame check keep it
+   * from issuing a SAVEPOINT with no (or a victim) transaction:
+   * such calls queue as fresh top-level transactions instead.
+   */
+  #isLive(frame: TxFrame): boolean {
+    if (!frame.active) {
+      return false
     }
-    // Serialize top-level transactions on this single session client;
-    // AsyncLocalStorage scopes nesting depth per call chain.
-    const prior = this.#txTail
+    let current = this.#activeFrame
+    while (current !== undefined) {
+      if (current === frame) {
+        return true
+      }
+      current = current.parent
+    }
+    return false
+  }
+
+  #enqueue(tail: Promise<void>): { prior: Promise<void>; current: Promise<void>; release: () => void } {
     let release: () => void = () => undefined
-    this.#txTail = new Promise<void>((resolve) => {
+    const current = new Promise<void>((resolve) => {
       release = resolve
     })
-    await prior
-    try {
-      await this.#client.query('BEGIN')
-      try {
-        const result = await this.#als.run(1, fn)
-        await this.#client.query('COMMIT')
-        return result
-      } catch (error) {
-        await this.#client.query('ROLLBACK')
-        throw error
+    return { prior: tail, current, release }
+  }
+
+  async transaction<T>(fn: () => Promise<T>): Promise<T> {
+    for (;;) {
+      const ctx = this.#als.getStore()
+      if (ctx !== undefined && this.#isLive(ctx)) {
+        // Serialize sibling nested transactions on the parent
+        // frame: RELEASE / ROLLBACK TO a savepoint destroys every
+        // savepoint created after it, so concurrent nested branches
+        // on this single session must run one at a time despite
+        // having distinct savepoint names.
+        const slot = this.#enqueue(ctx.childTail)
+        ctx.childTail = slot.current
+        try {
+          await slot.prior
+          if (!this.#isLive(ctx)) {
+            continue
+          }
+          const name = savepointName(++this.#savepointSeq)
+          await this.#client.query(`SAVEPOINT ${name}`)
+          const frame: TxFrame = {
+            depth: ctx.depth + 1,
+            active: true,
+            parent: ctx,
+            childTail: Promise.resolve(),
+          }
+          const prevActive = this.#activeFrame
+          this.#activeFrame = frame
+          try {
+            const result = await this.#als.run(frame, fn)
+            frame.active = false
+            this.#activeFrame = prevActive
+            await this.#client.query(`RELEASE ${name}`)
+            return result
+          } catch (error) {
+            frame.active = false
+            this.#activeFrame = prevActive
+            await this.#client.query(`ROLLBACK TO ${name}`)
+            await this.#client.query(`RELEASE ${name}`)
+            throw error
+          }
+        } finally {
+          slot.release()
+        }
       }
-    } finally {
-      release()
+      // Serialize top-level transactions on this single session
+      // client; AsyncLocalStorage scopes the live frame per call
+      // chain. Anything without a live frame — including work
+      // spawned inside a since-finished transaction — starts a
+      // fresh transaction here rather than joining a dead or
+      // unrelated one.
+      const slot = this.#enqueue(this.#txTail)
+      this.#txTail = slot.current
+      try {
+        await slot.prior
+        const nowCtx = this.#als.getStore()
+        if (nowCtx !== undefined && this.#isLive(nowCtx)) {
+          continue
+        }
+        await this.#client.query('BEGIN')
+        const frame: TxFrame = {
+          depth: 1,
+          active: true,
+          parent: undefined,
+          childTail: Promise.resolve(),
+        }
+        const prevActive = this.#activeFrame
+        this.#activeFrame = frame
+        try {
+          const result = await this.#als.run(frame, fn)
+          frame.active = false
+          this.#activeFrame = prevActive
+          await this.#client.query('COMMIT')
+          return result
+        } catch (error) {
+          frame.active = false
+          this.#activeFrame = prevActive
+          await this.#client.query('ROLLBACK')
+          throw error
+        }
+      } finally {
+        slot.release()
+      }
     }
   }
 

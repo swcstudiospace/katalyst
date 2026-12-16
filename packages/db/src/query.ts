@@ -359,11 +359,22 @@ export class JoinedSelectBuilder<A extends TableDef, B extends TableDef> {
   #limit: number | undefined
   #offset: number | undefined
 
-  constructor(db: Database, base: A, joins: Array<JoinSpec>, condition?: Condition) {
+  constructor(
+    db: Database,
+    base: A,
+    joins: Array<JoinSpec>,
+    condition?: Condition,
+    order?: string,
+    limit?: number,
+    offset?: number,
+  ) {
     this.#db = db
     this.#base = base
     this.#joins = joins
     this.#condition = condition
+    this.#order = order
+    this.#limit = limit
+    this.#offset = offset
   }
 
   where(condition: Condition): this {
@@ -467,6 +478,9 @@ export class SelectBuilder<T extends TableDef> {
       this.#table,
       [{ table, kind: 'inner', on }],
       this.#condition,
+      this.#order,
+      this.#limit,
+      this.#offset,
     )
   }
 
@@ -476,6 +490,9 @@ export class SelectBuilder<T extends TableDef> {
       this.#table,
       [{ table, kind: 'left', on }],
       this.#condition,
+      this.#order,
+      this.#limit,
+      this.#offset,
     )
   }
 

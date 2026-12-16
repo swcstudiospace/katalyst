@@ -555,6 +555,9 @@ class TcpRedisExecutor implements RedisExecutor {
   }
 
   async #ensure(): Promise<Socket> {
+    if (this.#closed) {
+      throw new Error('Redis executor is closed')
+    }
     if (this.#socket) {
       return this.#socket
     }
@@ -566,6 +569,10 @@ class TcpRedisExecutor implements RedisExecutor {
       const socket: Socket = tls
         ? (await import('node:tls')).connect({ host, port, servername: host })
         : (await import('node:net')).connect({ host, port })
+      if (this.#closed) {
+        socket.destroy()
+        throw new Error('Redis executor is closed')
+      }
       socket.unref()
       this.#connectingSocket = socket
       socket.on('data', (chunk: Buffer) => this.#onData(chunk))
@@ -574,7 +581,12 @@ class TcpRedisExecutor implements RedisExecutor {
       await new Promise<void>((resolve, reject) => {
         socket.once('connect', resolve)
         socket.once('error', reject)
+        socket.once('close', () => reject(new Error('Redis connection closed')))
       })
+      if (this.#closed) {
+        socket.destroy()
+        throw new Error('Redis executor is closed')
+      }
       // Authenticate/select on the local socket first; only publish
       // it as #socket once ready, so a failure cannot leave an
       // unauthenticated socket cached for later commands. Handshake
@@ -597,6 +609,10 @@ class TcpRedisExecutor implements RedisExecutor {
       } catch (error) {
         socket.destroy()
         throw error
+      }
+      if (this.#closed) {
+        socket.destroy()
+        throw new Error('Redis executor is closed')
       }
       this.#connectingSocket = undefined
       this.#socket = socket

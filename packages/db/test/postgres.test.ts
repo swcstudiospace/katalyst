@@ -129,6 +129,21 @@ describe('review regressions (Round 1)', () => {
     expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ? 'key' AND a = ?")).toBe(
       "SELECT * FROM t WHERE data ? 'key' AND a = $1",
     )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ? ?')).toBe(
+      'SELECT * FROM t WHERE data ? $1',
+    )
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data?'key' AND a = ?")).toBe(
+      "SELECT * FROM t WHERE data?'key' AND a = $1",
+    )
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ?\n'key' AND a = ?")).toBe(
+      "SELECT * FROM t WHERE data ?\n'key' AND a = $1",
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ?\n?')).toBe(
+      'SELECT * FROM t WHERE data ?\n$1',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a = ?\nAND b = ?')).toBe(
+      'SELECT * FROM t WHERE a = $1\nAND b = $2',
+    )
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ?@ ?')).toBe(
       'SELECT * FROM t WHERE data ?@ $1',
     )
@@ -157,6 +172,65 @@ describe('review regressions (Round 1)', () => {
     for (const name of savepoints) {
       expect(name).toMatch(/^SAVEPOINT katalyst_tx_\d+$/)
     }
+  })
+
+  it('serializes concurrent sibling nested transactions so savepoints cannot destroy each other', async () => {
+    const { client, calls } = scriptedClient(
+      Array.from({ length: 12 }, () => ({ rows: [], rowCount: 0 })),
+    )
+    const db = createPostgresDatabase(client)
+    await db.transaction(async () => {
+      await Promise.all([
+        db.transaction(async () => {
+          await db.run('INSERT INTO t VALUES (?)', [1])
+        }),
+        db.transaction(async () => {
+          await db.run('INSERT INTO t VALUES (?)', [2])
+        }),
+      ])
+    })
+    expect(calls.map((c) => c.text)).toEqual([
+      'BEGIN',
+      'SAVEPOINT katalyst_tx_1',
+      'INSERT INTO t VALUES ($1)',
+      'RELEASE katalyst_tx_1',
+      'SAVEPOINT katalyst_tx_2',
+      'INSERT INTO t VALUES ($1)',
+      'RELEASE katalyst_tx_2',
+      'COMMIT',
+    ])
+    expect(calls.filter((c) => c.text.includes('INSERT')).map((c) => c.params)).toEqual([[1], [2]])
+  })
+
+  it('starts a fresh transaction for async work that outlives its transaction', async () => {
+    const { client, calls } = scriptedClient(
+      Array.from({ length: 12 }, () => ({ rows: [], rowCount: 0 })),
+    )
+    const db = createPostgresDatabase(client)
+    let openGate: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      openGate = resolve
+    })
+    let leaked!: Promise<void>
+    await db.transaction(async () => {
+      leaked = (async () => {
+        await gate
+        await db.transaction(async () => {
+          await db.run('INSERT INTO t VALUES (?)', [9])
+          throw new Error('leaked boom')
+        })
+      })()
+      leaked.catch(() => undefined)
+    })
+    openGate()
+    await expect(leaked).rejects.toThrow('leaked boom')
+    expect(calls.map((c) => c.text)).toEqual([
+      'BEGIN',
+      'COMMIT',
+      'BEGIN',
+      'INSERT INTO t VALUES ($1)',
+      'ROLLBACK',
+    ])
   })
 
   it('serializes concurrent top-level transactions on one client', async () => {

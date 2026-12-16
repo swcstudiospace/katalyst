@@ -1,4 +1,4 @@
-import { createRedisCache, type RedisExecutor } from '../src/index'
+import { createRedisCache, createRedisExecutor, type RedisExecutor } from '../src/index'
 import { createFakeClock, describeCacheContract } from './contract'
 
 /**
@@ -128,5 +128,16 @@ describe('redis per-instance eviction (review F-9)', () => {
     expect(await a.get('a2')).toBe(2)
     expect(await b.get('b1')).toBeUndefined()
     expect(await b.get('b3')).toBe(5)
+  })
+})
+
+describe('tcp redis executor close during connect', () => {
+  it('rejects a command pending on an in-flight connection when closed', async () => {
+    const executor = createRedisExecutor({ host: '192.0.2.1', port: 6399 })
+    const pending = executor.execute(['PING'])
+    pending.catch(() => undefined)
+    await executor.close()
+    await expect(pending).rejects.toThrow(/closed/)
+    await expect(executor.execute(['PING'])).rejects.toThrow(/closed/)
   })
 })
