@@ -3,6 +3,7 @@ import { JobError } from './errors'
 
 export { type CronSchedule, nextCronTime, parseCron } from './cron'
 export { JobError } from './errors'
+export { createSqliteJobQueue, type PersistentJobQueue } from './persistent'
 
 /**
  * Background jobs (SPE-47629). The embedded adapter is an
@@ -14,11 +15,12 @@ export { JobError } from './errors'
  * shutdown use) and `start()` (a timer that pumps on an interval).
  *
  * Time comes from an injectable clock, so delay/backoff/cron
- * behaviour is testable without real waiting. External queue
- * adapters (a broker, a hosted queue) implement the same
- * `JobQueue` surface; ordering promises here are the embedded
- * adapter's: FIFO among jobs due at the same time, serial
- * execution.
+ * behaviour is testable without real waiting. The persistent
+ * adapter (`./persistent`, v0.5.0) implements the same
+ * `JobQueue` surface over SQLite so queued work survives
+ * restarts; broker/hosted adapters implement the same surface;
+ * ordering promises here are the embedded adapter's: FIFO among
+ * jobs due at the same time, serial execution.
  */
 
 export interface Clock {
@@ -120,6 +122,10 @@ interface ScheduleEntry {
 }
 
 const DRAIN_EXECUTION_LIMIT = 10_000
+const MAX_CRON_CATCHUP_ITERATIONS = 10_000
+// At most this many most-recent missed occurrences are replayed per schedule
+// per drain; older misses are coalesced away instead of a thundering herd.
+const MAX_CRON_CATCHUP_REPLAY = 10
 
 class InProcessJobQueue implements JobQueue {
   readonly #handlers = new Map<string, JobHandler>()
@@ -136,6 +142,7 @@ class InProcessJobQueue implements JobQueue {
   #timer: ReturnType<typeof setInterval> | undefined
   #pumping: Promise<void> | undefined
   #closed = false
+  #closing = false
 
   constructor(options: JobQueueOptions) {
     this.#clock = options.clock ?? systemClock
@@ -224,21 +231,29 @@ class InProcessJobQueue implements JobQueue {
 
   async close(options?: { timeoutMs?: number }): Promise<void> {
     this.#closed = true
+    this.#closing = true
     if (this.#timer !== undefined) {
       clearInterval(this.#timer)
       this.#timer = undefined
     }
-    const timeoutMs = options?.timeoutMs ?? 5000
-    const deadline = Date.now() + timeoutMs
-    for (;;) {
-      await this.drain()
-      if (this.#active === 0 && !this.#entries.some((entry) => entry.runAt <= this.#clock.now())) {
-        return
+    try {
+      const timeoutMs = options?.timeoutMs ?? 5000
+      const deadline = Date.now() + timeoutMs
+      for (;;) {
+        await this.drain()
+        if (
+          this.#active === 0 &&
+          !this.#entries.some((entry) => entry.runAt <= this.#clock.now())
+        ) {
+          return
+        }
+        if (Date.now() >= deadline) {
+          return
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5))
       }
-      if (Date.now() >= deadline) {
-        return
-      }
-      await new Promise((resolve) => setTimeout(resolve, 5))
+    } finally {
+      this.#closing = false
     }
   }
 
@@ -268,14 +283,31 @@ class InProcessJobQueue implements JobQueue {
 
   /** Fire any cron schedules whose minute has arrived, enqueueing their jobs. */
   #fireSchedules(): void {
-    if (this.#closed) {
+    if (this.#closed && !this.#closing) {
       return
     }
     const now = this.#clock.now()
     for (const entry of this.#schedules) {
+      const fireAts: Array<number> = []
+      let missed = 0
       while (entry.nextAt <= now) {
-        const fireAt = entry.nextAt
-        entry.nextAt = nextCronTime(entry.schedule, new Date(fireAt)).getTime()
+        fireAts.push(entry.nextAt)
+        if (fireAts.length > MAX_CRON_CATCHUP_REPLAY) {
+          fireAts.shift()
+        }
+        missed += 1
+        if (missed > MAX_CRON_CATCHUP_ITERATIONS) {
+          // Long outage: fast-forward with a single job at `now`
+          // instead of enqueuing an unbounded catch-up backlog.
+          fireAts.length = 0
+          fireAts.push(now)
+          entry.nextAt = nextCronTime(entry.schedule, new Date(now)).getTime()
+          break
+        }
+        entry.nextAt = nextCronTime(entry.schedule, new Date(entry.nextAt)).getTime()
+      }
+      // One job per missed occurrence, each stamped at its own fire time.
+      for (const fireAt of fireAts) {
         this.#counter += 1
         this.#seq += 1
         this.#entries.push({

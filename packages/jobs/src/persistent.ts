@@ -1,0 +1,703 @@
+import { DatabaseSync } from 'node:sqlite'
+import { type CronSchedule, nextCronTime, parseCron } from './cron'
+import { JobError } from './errors'
+import type {
+  DeadLetter,
+  EnqueueOptions,
+  JobHandler,
+  JobQueue,
+  JobQueueOptions,
+  QueueStats,
+} from './index'
+
+/**
+ * Persistent queue (v0.5.0): the same `JobQueue` surface and
+ * semantics as the in-process adapter — serial execution in due
+ * order, exponential backoff, dead letters, cron schedules,
+ * graceful close — with jobs, schedules, dead letters and
+ * counters stored in SQLite (`node:sqlite`, no dependency), so
+ * enqueued work survives process restarts.
+ *
+ * The one deliberate contract difference: job data crosses a
+ * JSON boundary. Data must be JSON-serialisable (enqueue
+ * rejects with `unserializable_data` otherwise) and handlers
+ * receive a parsed copy, never the caller's reference.
+ *
+ * Claiming is a lease (a visibility timeout), not a delete: the
+ * claimed row stays in the table, stamped invisible until
+ * CLAIM_LEASE_MS, and is deleted only when its outcome is
+ * recorded. A claimant that crashes mid-handler therefore loses
+ * nothing - the job resurfaces when the lease lapses and runs
+ * again (at-least-once delivery). A handler that runs longer
+ * than the lease may be executed again by another process
+ * sharing the file, so handlers must tolerate duplicates.
+ */
+
+export interface PersistentJobQueue extends JobQueue {
+  /** Close the underlying SQLite handle (queued data persists on disk). */
+  dispose(): void
+}
+
+const DRAIN_EXECUTION_LIMIT = 10_000
+const MAX_CRON_CATCHUP_ITERATIONS = 10_000
+// At most this many most-recent missed occurrences are replayed per schedule
+// per drain; older misses are coalesced away instead of a thundering herd.
+const MAX_CRON_CATCHUP_REPLAY = 10
+// How long a claimed job stays invisible to other claimants while
+// its handler runs (the claim lease; see the header note).
+const CLAIM_LEASE_MS = 30_000
+
+interface JobRow {
+  id: string
+  name: string
+  data: string
+  attempts: number
+  max_attempts: number
+  backoff_ms: number
+  run_at: number
+  seq: number
+  enqueued_at: number
+}
+
+interface ScheduleRow {
+  n: number
+  name: string
+  expression: string
+  data: string
+  options: string | null
+  next_at: number
+}
+
+function serialize(data: unknown, name: string): string {
+  // JSON.stringify silently DROPS function/symbol values and
+  // rewrites Dates/bigints, so a structured walk rejects the
+  // non-JSON types up front instead of persisting a mutilated
+  // copy. Circular structures throw in stringify below.
+  const reject = (): never => {
+    throw new JobError(
+      'unserializable_data',
+      `Job "${name}" data must be JSON-serialisable for the persistent queue`,
+    )
+  }
+  const seen = new Set<object>()
+  const walk = (value: unknown, root = false): void => {
+    const kind = typeof value
+    if (
+      kind === 'function' ||
+      kind === 'symbol' ||
+      kind === 'bigint' ||
+      (kind === 'undefined' && !root)
+    ) {
+      reject()
+    }
+    if (kind === 'number' && !Number.isFinite(value as number)) {
+      reject()
+    }
+    if (typeof value === 'object' && value !== null) {
+      if (seen.has(value)) {
+        reject()
+      }
+      const isArray = Array.isArray(value)
+      const proto = Object.getPrototypeOf(value)
+      if (!isArray && proto !== Object.prototype && proto !== null) {
+        reject()
+      }
+      seen.add(value)
+      try {
+        if (isArray) {
+          // Extra own properties on an array are silently dropped by
+          // JSON.stringify — reject instead of persisting a mutilated copy.
+          if (Object.keys(value).length !== (value as unknown[]).length) {
+            reject()
+          }
+          for (let i = 0; i < (value as unknown[]).length; i += 1) {
+            walk((value as unknown[])[i])
+          }
+        } else {
+          for (const child of Object.values(value as Record<string, unknown>)) {
+            walk(child)
+          }
+        }
+      } finally {
+        seen.delete(value)
+      }
+    }
+  }
+  try {
+    walk(data, true)
+  } catch (error) {
+    if (error instanceof JobError) throw error
+    reject()
+  }
+  let text: string | undefined
+  try {
+    text = JSON.stringify(data)
+  } catch {
+    text = undefined
+  }
+  if (text === undefined && data !== undefined) {
+    reject()
+  }
+  return text ?? 'null'
+}
+
+class SqliteJobQueue implements PersistentJobQueue {
+  readonly #db: DatabaseSync
+  readonly #handlers = new Map<string, JobHandler>()
+  readonly #clock: { now(): number }
+  readonly #pollMs: number
+  readonly #onDeadLetter: ((letter: DeadLetter) => void) | undefined
+  #active = 0
+  #timer: ReturnType<typeof setInterval> | undefined
+  #pumping: Promise<void> | undefined
+  #closed = false
+  #closing = false
+  #disposed = false
+
+  constructor(path: string, options: JobQueueOptions) {
+    this.#db = new DatabaseSync(path)
+    this.#db.exec('PRAGMA foreign_keys = ON')
+    this.#db.exec('PRAGMA busy_timeout = 5000')
+    if (path !== ':memory:') {
+      this.#db.exec('PRAGMA journal_mode = WAL')
+    }
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS katalyst_jobs (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, data TEXT NOT NULL,
+      attempts INTEGER NOT NULL, max_attempts INTEGER NOT NULL,
+      backoff_ms INTEGER NOT NULL, run_at INTEGER NOT NULL,
+      seq INTEGER NOT NULL, enqueued_at INTEGER NOT NULL)`)
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS katalyst_dead_letters (
+      n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, name TEXT NOT NULL,
+      data TEXT NOT NULL, attempts INTEGER NOT NULL,
+      error_name TEXT NOT NULL, error_message TEXT NOT NULL,
+      enqueued_at INTEGER NOT NULL, failed_at INTEGER NOT NULL)`)
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS katalyst_schedules (
+      n INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+      expression TEXT NOT NULL, data TEXT NOT NULL,
+      options TEXT, next_at INTEGER NOT NULL)`)
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS katalyst_counters (
+      name TEXT PRIMARY KEY, value INTEGER NOT NULL)`)
+    this.#db.exec(
+      `INSERT OR IGNORE INTO katalyst_counters (name, value) VALUES ('seq', 0), ('counter', 0), ('completed', 0)`,
+    )
+    this.#clock = options.clock ?? { now: () => Date.now() }
+    this.#pollMs = options.pollMs ?? 250
+    this.#onDeadLetter = options.onDeadLetter
+  }
+
+  #nextCounter(name: 'seq' | 'counter' | 'completed'): number {
+    // Single-statement UPDATE ... RETURNING: increment-and-read is
+    // atomic, so two processes sharing the file cannot both read
+    // back the same incremented value (duplicate job ids/seq).
+    const row = this.#db
+      .prepare('UPDATE katalyst_counters SET value = value + 1 WHERE name = ? RETURNING value')
+      .get(name) as { value: number } | undefined
+    return Number(row?.value ?? 0)
+  }
+
+  #counter(name: 'completed'): number {
+    const row = this.#db.prepare('SELECT value FROM katalyst_counters WHERE name = ?').get(name) as
+      | { value: number }
+      | undefined
+    return Number(row?.value ?? 0)
+  }
+
+  #insertJob(fields: {
+    name: string
+    dataText: string
+    attempts: number
+    maxAttempts: number
+    backoffMs: number
+    runAt: number
+    enqueuedAt: number
+    id?: string
+    seq?: number
+  }): string {
+    // Counter allocation + insert in one immediate transaction, so
+    // two processes sharing the file cannot interleave id/seq
+    // allocation with another process's insert.
+    this.#db.exec('BEGIN IMMEDIATE')
+    try {
+      const id = this.#insertJobRow(fields)
+      this.#db.exec('COMMIT')
+      return id
+    } catch (error) {
+      try {
+        this.#db.exec('ROLLBACK')
+      } catch {
+        // No transaction was active (e.g. COMMIT already landed).
+      }
+      throw error
+    }
+  }
+
+  /** Counter allocation + INSERT only; the caller must hold a transaction. */
+  #insertJobRow(fields: {
+    name: string
+    dataText: string
+    attempts: number
+    maxAttempts: number
+    backoffMs: number
+    runAt: number
+    enqueuedAt: number
+    id?: string
+    seq?: number
+  }): string {
+    const id = fields.id ?? `job-${this.#nextCounter('counter')}`
+    const seq = fields.seq ?? this.#nextCounter('seq')
+    this.#db
+      .prepare(
+        'INSERT INTO katalyst_jobs (id, name, data, attempts, max_attempts, backoff_ms, run_at, seq, enqueued_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        id,
+        fields.name,
+        fields.dataText,
+        fields.attempts,
+        fields.maxAttempts,
+        fields.backoffMs,
+        fields.runAt,
+        seq,
+        fields.enqueuedAt,
+      )
+    return id
+  }
+
+  register<TData>(name: string, handler: JobHandler<TData>): void {
+    if (this.#handlers.has(name)) {
+      throw new JobError('duplicate_handler', `A handler is already registered for "${name}"`)
+    }
+    this.#handlers.set(name, handler as JobHandler)
+  }
+
+  enqueue<TData>(name: string, data: TData, options?: EnqueueOptions): Promise<string> {
+    if (this.#closed) {
+      return Promise.reject(new JobError('queue_closed', 'The queue is closed'))
+    }
+    if (!this.#handlers.has(name)) {
+      return Promise.reject(new JobError('unknown_job', `No handler registered for job "${name}"`))
+    }
+    let dataText: string
+    try {
+      dataText = serialize(data, name)
+    } catch (error) {
+      return Promise.reject(error as Error)
+    }
+    const now = this.#clock.now()
+    const id = this.#insertJob({
+      name,
+      dataText,
+      attempts: 0,
+      maxAttempts: options?.maxAttempts ?? 3,
+      backoffMs: options?.backoffMs ?? 1000,
+      runAt: now + (options?.delayMs ?? 0),
+      enqueuedAt: now,
+    })
+    return Promise.resolve(id)
+  }
+
+  schedule<TData>(
+    name: string,
+    expression: string | CronSchedule,
+    data: TData,
+    options?: EnqueueOptions,
+  ): void {
+    if (this.#closed) {
+      throw new JobError('queue_closed', 'The queue is closed')
+    }
+    if (!this.#handlers.has(name)) {
+      throw new JobError('unknown_job', `No handler registered for job "${name}"`)
+    }
+    const parsed = typeof expression === 'string' ? parseCron(expression) : expression
+    const dataText = serialize(data, name)
+    this.#db
+      .prepare(
+        'INSERT INTO katalyst_schedules (name, expression, data, options, next_at) VALUES (?, ?, ?, ?, ?)',
+      )
+      .run(
+        name,
+        parsed.expression,
+        dataText,
+        options === undefined ? null : JSON.stringify(options),
+        nextCronTime(parsed, new Date(this.#clock.now())).getTime(),
+      )
+  }
+
+  async drain(): Promise<void> {
+    if (this.#pumping) {
+      return this.#pumping
+    }
+    const pump = this.#pump()
+    this.#pumping = pump
+    try {
+      await pump
+    } finally {
+      if (this.#pumping === pump) {
+        this.#pumping = undefined
+      }
+    }
+  }
+
+  start(): void {
+    if (this.#timer !== undefined || this.#closed) {
+      return
+    }
+    this.#timer = setInterval(() => {
+      void this.drain().catch(() => {
+        // The pump records failures on the jobs themselves; a
+        // timer tick has nowhere useful to throw to.
+      })
+    }, this.#pollMs)
+    this.#timer.unref?.()
+  }
+
+  async close(options?: { timeoutMs?: number }): Promise<void> {
+    this.#closed = true
+    this.#closing = true
+    if (this.#timer !== undefined) {
+      clearInterval(this.#timer)
+      this.#timer = undefined
+    }
+    if (this.#disposed) {
+      this.#closing = false
+      return
+    }
+    try {
+      const timeoutMs = options?.timeoutMs ?? 5000
+      const deadline = Date.now() + timeoutMs
+      for (;;) {
+        if (this.#disposed) {
+          return
+        }
+        try {
+          await this.drain()
+        } catch (error) {
+          if (this.#disposed) {
+            return
+          }
+          throw error
+        }
+        if (this.#disposed) {
+          return
+        }
+        // Only due rows this process can run count towards draining;
+        // orphan rows for unregistered handlers stay for a future process.
+        const names = [...this.#handlers.keys()]
+        let dueCount = 0
+        if (names.length > 0) {
+          const placeholders = names.map(() => '?').join(', ')
+          const due = this.#db
+            .prepare(
+              `SELECT COUNT(*) AS n FROM katalyst_jobs WHERE run_at <= ? AND name IN (${placeholders})`,
+            )
+            .get(this.#clock.now(), ...names) as { n: number }
+          dueCount = Number(due.n)
+        }
+        if (this.#active === 0 && dueCount === 0) {
+          return
+        }
+        if (Date.now() >= deadline) {
+          return
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+    } finally {
+      this.#closing = false
+    }
+  }
+
+  deadLetters(): Array<DeadLetter> {
+    if (this.#disposed) {
+      throw new JobError('queue_closed', 'The queue is closed')
+    }
+    const rows = this.#db
+      .prepare(
+        'SELECT id, name, data, attempts, error_name, error_message, enqueued_at, failed_at FROM katalyst_dead_letters ORDER BY n',
+      )
+      .all() as Array<{
+      id: string
+      name: string
+      data: string
+      attempts: number
+      error_name: string
+      error_message: string
+      enqueued_at: number
+      failed_at: number
+    }>
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      data: JSON.parse(row.data) as unknown,
+      attempts: row.attempts,
+      error: { name: row.error_name, message: row.error_message },
+      enqueuedAt: row.enqueued_at,
+      failedAt: row.failed_at,
+    }))
+  }
+
+  stats(): QueueStats {
+    if (this.#disposed) {
+      throw new JobError('queue_closed', 'The queue is closed')
+    }
+    const now = this.#clock.now()
+    const counts = this.#db
+      .prepare(
+        'SELECT COALESCE(SUM(CASE WHEN run_at <= ? THEN 1 ELSE 0 END), 0) AS due, COALESCE(SUM(CASE WHEN run_at > ? THEN 1 ELSE 0 END), 0) AS waiting FROM katalyst_jobs',
+      )
+      .get(now, now) as { due: number; waiting: number }
+    const dead = this.#db.prepare('SELECT COUNT(*) AS n FROM katalyst_dead_letters').get() as {
+      n: number
+    }
+    return {
+      waiting: Number(counts.waiting),
+      due: Number(counts.due),
+      active: this.#active,
+      completed: this.#counter('completed'),
+      deadLettered: Number(dead.n),
+    }
+  }
+
+  dispose(): void {
+    this.#closed = true
+    if (this.#timer !== undefined) {
+      clearInterval(this.#timer)
+      this.#timer = undefined
+    }
+    if (!this.#disposed) {
+      this.#disposed = true
+      this.#db.close()
+    }
+  }
+
+  #fireSchedules(): void {
+    if (this.#closed && !this.#closing) {
+      return
+    }
+    const now = this.#clock.now()
+    // The whole pass is one immediate transaction: due-schedule read,
+    // job inserts, and next_at advance commit or roll back together.
+    // A second process sharing the file blocks on the write lock
+    // (busy_timeout) and then reads the advanced next_at, so due
+    // occurrences are claimed exactly once across processes; a crash
+    // mid-pass leaves no partial inserts behind to duplicate on the
+    // next pass.
+    this.#db.exec('BEGIN IMMEDIATE')
+    try {
+      const rows = this.#db
+        .prepare(
+          'SELECT n, name, expression, data, options, next_at FROM katalyst_schedules WHERE next_at <= ? ORDER BY n',
+        )
+        .all(now) as unknown as Array<ScheduleRow>
+      for (const row of rows) {
+        // No handler in this process: leave next_at untouched so no
+        // orphan jobs accumulate; a later registration coalesces misses.
+        if (!this.#handlers.has(row.name)) {
+          continue
+        }
+        const schedule = parseCron(row.expression)
+        const options =
+          row.options === null ? undefined : (JSON.parse(row.options) as EnqueueOptions)
+        let nextAt = row.next_at
+        const fireAts: Array<number> = []
+        let missed = 0
+        while (nextAt <= now) {
+          fireAts.push(nextAt)
+          // Bound replay to the most recent occurrences (see constant).
+          if (fireAts.length > MAX_CRON_CATCHUP_REPLAY) {
+            fireAts.shift()
+          }
+          missed += 1
+          if (missed > MAX_CRON_CATCHUP_ITERATIONS) {
+            // Long outage/clock jump: fast-forward to the next
+            // occurrence after now with a single job at `now`
+            // instead of enqueuing an unbounded catch-up backlog.
+            fireAts.length = 0
+            fireAts.push(now)
+            nextAt = nextCronTime(schedule, new Date(now)).getTime()
+            break
+          }
+          nextAt = nextCronTime(schedule, new Date(nextAt)).getTime()
+        }
+        // One job per missed occurrence, each stamped at its own fire time.
+        for (const fireAt of fireAts) {
+          this.#insertJobRow({
+            name: row.name,
+            dataText: row.data,
+            attempts: 0,
+            maxAttempts: options?.maxAttempts ?? 3,
+            backoffMs: options?.backoffMs ?? 1000,
+            runAt: fireAt,
+            enqueuedAt: fireAt,
+          })
+        }
+        this.#db.prepare('UPDATE katalyst_schedules SET next_at = ? WHERE n = ?').run(nextAt, row.n)
+      }
+      this.#db.exec('COMMIT')
+    } catch (error) {
+      try {
+        this.#db.exec('ROLLBACK')
+      } catch {
+        // No transaction was active (e.g. COMMIT already landed).
+      }
+      throw error
+    }
+  }
+
+  async #pump(): Promise<void> {
+    let executions = 0
+    for (;;) {
+      if (this.#disposed) {
+        return
+      }
+      this.#fireSchedules()
+      const now = this.#clock.now()
+      // Skip due rows whose handler is not registered here (left
+      // queued untouched for a future process) instead of letting
+      // the earliest such row head-of-line block every later job.
+      const names = [...this.#handlers.keys()]
+      if (names.length === 0) {
+        return
+      }
+      const placeholders = names.map(() => '?').join(', ')
+      // Transactional claim: SELECT + DELETE under BEGIN IMMEDIATE
+      // so two processes sharing the file cannot both select the
+      // same row and execute it twice (a plain SELECT then DELETE
+      // interleaves freely between processes).
+      this.#db.exec('BEGIN IMMEDIATE')
+      let row: JobRow | undefined
+      try {
+        row = this.#db
+          .prepare(
+            `SELECT id, name, data, attempts, max_attempts, backoff_ms, run_at, seq, enqueued_at FROM katalyst_jobs WHERE run_at <= ? AND name IN (${placeholders}) ORDER BY run_at, seq LIMIT 1`,
+          )
+          .get(now, ...names) as unknown as JobRow | undefined
+        if (row === undefined) {
+          this.#db.exec('COMMIT')
+          return
+        }
+        executions += 1
+        if (executions > DRAIN_EXECUTION_LIMIT) {
+          this.#db.exec('COMMIT')
+          throw new JobError(
+            'drain_limit_exceeded',
+            `drain() stopped after ${DRAIN_EXECUTION_LIMIT} executions — a handler is likely enqueueing itself unconditionally`,
+          )
+        }
+        // Lease, not delete: stamp the row invisible-until so a
+        // crash before the outcome is recorded cannot lose it.
+        this.#db
+          .prepare('UPDATE katalyst_jobs SET run_at = ? WHERE id = ?')
+          .run(now + CLAIM_LEASE_MS, row.id)
+        this.#db.exec('COMMIT')
+      } catch (error) {
+        if (error instanceof JobError) {
+          throw error
+        }
+        try {
+          this.#db.exec('ROLLBACK')
+        } catch {
+          // No transaction was active (e.g. COMMIT already landed).
+        }
+        throw error
+      }
+      await this.#execute(row)
+    }
+  }
+
+  async #execute(row: JobRow): Promise<void> {
+    const handler = this.#handlers.get(row.name)
+    if (handler === undefined) {
+      // The claim only selects registered names, so this is a
+      // belt-and-braces path: release the lease by restoring the
+      // original due time and leave the row for a future claimant.
+      this.#db.prepare('UPDATE katalyst_jobs SET run_at = ? WHERE id = ?').run(row.run_at, row.id)
+      return
+    }
+    const attempt = row.attempts + 1
+    this.#active += 1
+    try {
+      await handler(JSON.parse(row.data) as unknown, {
+        id: row.id,
+        name: row.name,
+        attempt,
+        scheduledFor: row.run_at,
+      })
+      // dispose() during the handler closed the DB: skip the
+      // completed-counter write instead of throwing on it and
+      // falling into the failure path with a dead handle.
+      if (this.#disposed) {
+        return
+      }
+      this.#db.prepare('DELETE FROM katalyst_jobs WHERE id = ?').run(row.id)
+      this.#nextCounter('completed')
+    } catch (error) {
+      if (this.#disposed) {
+        return
+      }
+      if (attempt >= row.max_attempts) {
+        const letter: DeadLetter = {
+          id: row.id,
+          name: row.name,
+          data: JSON.parse(row.data) as unknown,
+          attempts: attempt,
+          error: {
+            name: error instanceof Error ? error.name : 'Error',
+            message: error instanceof Error ? error.message : String(error),
+          },
+          enqueuedAt: row.enqueued_at,
+          failedAt: this.#clock.now(),
+        }
+        // Letter insert + row delete commit together: a crash
+        // between them must neither lose nor duplicate the letter.
+        this.#db.exec('BEGIN IMMEDIATE')
+        try {
+          this.#db
+            .prepare(
+              'INSERT INTO katalyst_dead_letters (id, name, data, attempts, error_name, error_message, enqueued_at, failed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            )
+            .run(
+              letter.id,
+              letter.name,
+              row.data,
+              letter.attempts,
+              letter.error.name,
+              letter.error.message,
+              letter.enqueuedAt,
+              letter.failedAt,
+            )
+          this.#db.prepare('DELETE FROM katalyst_jobs WHERE id = ?').run(row.id)
+          this.#db.exec('COMMIT')
+        } catch (error) {
+          try {
+            this.#db.exec('ROLLBACK')
+          } catch {
+            // No transaction was active (e.g. COMMIT already landed).
+          }
+          throw error
+        }
+        this.#onDeadLetter?.(letter)
+      } else {
+        // Reschedule the leased row in place: same id and seq,
+        // bumped attempt count, backoff from now.
+        this.#db
+          .prepare('UPDATE katalyst_jobs SET attempts = ?, run_at = ? WHERE id = ?')
+          .run(attempt, this.#clock.now() + row.backoff_ms * 2 ** (attempt - 1), row.id)
+      }
+    } finally {
+      this.#active -= 1
+    }
+  }
+}
+
+/**
+ * Open (or create) a persistent job queue at `path` — a file
+ * path, or `:memory:` for an ephemeral queue with identical
+ * semantics. Reopening the same file resumes queued jobs,
+ * schedules, dead letters and counters.
+ */
+export function createSqliteJobQueue(
+  path = ':memory:',
+  options: JobQueueOptions = {},
+): PersistentJobQueue {
+  return new SqliteJobQueue(path, options)
+}
