@@ -72,6 +72,16 @@ class Protection implements CsrfProtection {
     if (options.secret === '') {
       throw new AuthError('csrf_secret_required', 'CSRF protection needs a non-empty secret')
     }
+    // The secret keys every token's HMAC, and an attacker can obtain
+    // validly-signed tokens for a session key they control - a short
+    // secret is then brute-forceable offline from that known plaintext,
+    // after which tokens can be forged for any session.
+    if (options.secret.length < 16) {
+      throw new AuthError(
+        'csrf_secret_required',
+        'CSRF secret must be at least 16 characters (use 32+ random bytes in production)',
+      )
+    }
     this.#secret = options.secret
     this.#ttlMs = options.ttlMs ?? 24 * 60 * 60 * 1000
     this.#now = options.now ?? (() => new Date())

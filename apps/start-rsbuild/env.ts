@@ -21,7 +21,7 @@ export const serverEnvSchema = v.object({
   // schema and crash boot inside createCsrfProtection instead of
   // failing here with a named env error.
   CSRF_SECRET: v.optional(
-    v.pipe(v.string(), v.minLength(1, 'CSRF_SECRET must be non-empty when set')),
+    v.pipe(v.string(), v.minLength(16, 'CSRF_SECRET must be at least 16 characters when set')),
   ),
   RATE_LIMIT_PER_MINUTE: v.optional(
     v.pipe(

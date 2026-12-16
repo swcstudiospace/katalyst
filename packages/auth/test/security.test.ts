@@ -14,7 +14,7 @@ import {
  */
 
 describe('csrf protection', () => {
-  const protection = createCsrfProtection({ secret: 'test-secret' })
+  const protection = createCsrfProtection({ secret: 'test-secret-0123456789' })
 
   it('issues tokens that verify only for their session key', () => {
     const token = protection.issue('session-a')
@@ -49,7 +49,11 @@ describe('csrf protection', () => {
 
   it('expires tokens by the injected clock and parses cookie headers', () => {
     let now = new Date('2026-12-14T00:00:00Z')
-    const timed = createCsrfProtection({ secret: 's', ttlMs: 1000, now: () => now })
+    const timed = createCsrfProtection({
+      secret: 'timed-test-secret-01',
+      ttlMs: 1000,
+      now: () => now,
+    })
     const token = timed.issue('k')
     expect(timed.verify(token, 'k')).toBe(true)
     // Non-canonical expiry/signature forms the issuer never emits.
@@ -61,6 +65,27 @@ describe('csrf protection', () => {
     expect(readCookie('a=1; katalyst-csrf=tok%20en; b=2', 'katalyst-csrf')).toBe('tok en')
     expect(readCookie(undefined, 'katalyst-csrf')).toBeUndefined()
     expect(readCookie('katalyst-csrf=%E0%A4%A', 'katalyst-csrf')).toBeUndefined()
+  })
+
+  it('rejects weak secrets at construction', () => {
+    expect(() => createCsrfProtection({ secret: '' })).toThrow(
+      expect.objectContaining({ code: 'csrf_secret_required' }),
+    )
+    expect(() => createCsrfProtection({ secret: 'short' })).toThrow(
+      expect.objectContaining({ code: 'csrf_secret_required' }),
+    )
+  })
+
+  it('rejects canonical-form tampering through the HMAC check', () => {
+    const token = protection.issue('session-a')
+    const [nonce = '', expiry = '', signature = ''] = token.split('.')
+    // Flip one expiry digit, keeping the canonical decimal form the
+    // format checks accept: only the HMAC comparison can catch this.
+    const flippedExpiry = `${expiry.slice(0, -1)}${expiry.endsWith('0') ? '1' : '0'}`
+    expect(protection.verify(`${nonce}.${flippedExpiry}.${signature}`, 'session-a')).toBe(false)
+    // Flip one nonce character, keeping the base64url alphabet.
+    const flippedNonce = `${nonce.startsWith('A') ? 'B' : 'A'}${nonce.slice(1)}`
+    expect(protection.verify(`${flippedNonce}.${expiry}.${signature}`, 'session-a')).toBe(false)
   })
 })
 
@@ -150,5 +175,20 @@ describe('rate limiter', () => {
     const limiter = createRateLimiter({ limit: 1, windowMs: 1000 })
     await limiter.assert('k')
     await expect(limiter.assert('k')).rejects.toMatchObject({ code: 'rate_limited' })
+  })
+
+  it('fails closed when the store throws', async () => {
+    const limiter = createRateLimiter({
+      limit: 5,
+      windowMs: 60_000,
+      store: {
+        get: () => Promise.resolve(undefined),
+        set: () => Promise.resolve(),
+        increment: () => Promise.reject(new Error('store down')),
+      },
+    })
+    const result = await limiter.check('ip:9')
+    expect(result.allowed).toBe(false)
+    expect(result.remaining).toBe(0)
   })
 })

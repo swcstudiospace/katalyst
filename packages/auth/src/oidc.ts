@@ -68,7 +68,13 @@ export interface OidcVerifierOptions {
 }
 
 export interface OidcVerifier {
-  verifyIdToken(token: string): Promise<OidcIdentity>
+  /**
+   * Verify an ID token. Pass `expectedNonce` when the authentication
+   * request carried a nonce: the token's `nonce` claim must then match
+   * it exactly, which binds the token to that one transaction and
+   * defeats replay of a captured token.
+   */
+  verifyIdToken(token: string, options?: { expectedNonce?: string }): Promise<OidcIdentity>
 }
 
 interface Jwk extends Record<string, unknown> {
@@ -76,6 +82,31 @@ interface Jwk extends Record<string, unknown> {
   kty?: string
   alg?: string
   use?: string
+}
+
+/**
+ * Key material is fetched from the issuer and its discovery document,
+ * so both URLs must be https - a cleartext endpoint lets an on-path
+ * attacker substitute the JWKS and forge ID tokens. http is allowed
+ * only for localhost development issuers.
+ */
+function assertSecureFetchUrl(url: string, what: string): void {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    throw new OidcError('oidc_insecure_url', `${what} is not a valid URL`)
+  }
+  const isLocalhost =
+    parsed.hostname === 'localhost' ||
+    parsed.hostname === '127.0.0.1' ||
+    parsed.hostname === '[::1]'
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocalhost)) {
+    throw new OidcError(
+      'oidc_insecure_url',
+      `${what} must use https (http is allowed only for localhost development issuers)`,
+    )
+  }
 }
 
 function normalizeIssuer(issuer: string): string {
@@ -114,6 +145,10 @@ class Verifier implements OidcVerifier {
   readonly #fetchTimeoutMs: number
 
   constructor(options: OidcVerifierOptions) {
+    assertSecureFetchUrl(options.issuer, 'OIDC issuer')
+    if (options.jwksUri !== undefined) {
+      assertSecureFetchUrl(options.jwksUri, 'OIDC jwksUri')
+    }
     this.#issuer = normalizeIssuer(options.issuer)
     this.#audience = options.audience
     this.#jwksUri = options.jwksUri
@@ -237,6 +272,7 @@ class Verifier implements OidcVerifier {
     if (typeof config.jwks_uri !== 'string') {
       throw new OidcError('oidc_discovery_failed', 'OIDC discovery document has no jwks_uri')
     }
+    assertSecureFetchUrl(config.jwks_uri, 'OIDC discovery jwks_uri')
     this.#jwksUri = config.jwks_uri
     return this.#jwksUri
   }
@@ -316,12 +352,19 @@ class Verifier implements OidcVerifier {
           'ID token header has no kid and no single kid-less JWKS key exists',
         )
       }
-      throw new OidcError('oidc_unknown_kid', `No JWKS key with kid "${kid}"`)
+      // The kid is attacker-controlled: never interpolate it into a
+      // message callers may log (log forging / reflection).
+      throw new OidcError('oidc_unknown_kid', 'No JWKS key matches the ID token kid')
     }
     return key
   }
 
-  async verifyIdToken(token: string): Promise<OidcIdentity> {
+  async verifyIdToken(token: string, options?: { expectedNonce?: string }): Promise<OidcIdentity> {
+    // Bound the input before any decoding work: a compact JWS ID
+    // token is a few KB at most; anything larger is not one.
+    if (token.length > 16_384) {
+      throw new OidcError('oidc_malformed_token', 'ID token exceeds the maximum size')
+    }
     const parts = token.split('.')
     if (parts.length !== 3) {
       throw new OidcError('oidc_malformed_token', 'ID token is not a compact JWS')
@@ -329,9 +372,14 @@ class Verifier implements OidcVerifier {
     const [encodedHeader = '', encodedClaims = '', signatureSegment = ''] = parts
     const header = decodeJsonSegment(encodedHeader, 'header')
     const claims = decodeJsonSegment(encodedClaims, 'claims') as OidcClaims
+    // Only ID tokens are accepted here: a JWT minted for another
+    // purpose (e.g. an at+jwt access token) must not pass as one.
+    if (header.typ !== undefined && header.typ !== 'JWT') {
+      throw new OidcError('oidc_malformed_token', 'ID token typ header is not "JWT"')
+    }
     const alg = header.alg
     if (alg !== 'RS256' && alg !== 'ES256') {
-      throw new OidcError('oidc_unsupported_alg', `Unsupported ID token alg: ${String(alg)}`)
+      throw new OidcError('oidc_unsupported_alg', 'Unsupported ID token alg')
     }
     const kid = typeof header.kid === 'string' ? header.kid : ''
     const jwk = await this.#keyFor(kid)
@@ -413,10 +461,12 @@ class Verifier implements OidcVerifier {
     if (typeof claims.nbf === 'number' && nowSec + tolerance < claims.nbf) {
       throw new OidcError('oidc_not_yet_valid', 'ID token is not yet valid')
     }
-    if (
-      claims.iat !== undefined &&
-      (typeof claims.iat !== 'number' || !Number.isFinite(claims.iat))
-    ) {
+    // iat is a required ID-token claim (OIDC Core section 2): a token
+    // without it carries no issuance-time anchor at all.
+    if (claims.iat === undefined) {
+      throw new OidcError('oidc_missing_iat', 'ID token has no iat claim')
+    }
+    if (typeof claims.iat !== 'number' || !Number.isFinite(claims.iat)) {
       throw new OidcError('oidc_issued_in_future', 'ID token iat is in the future')
     }
     if (typeof claims.iat === 'number' && nowSec + tolerance < claims.iat) {
@@ -424,6 +474,9 @@ class Verifier implements OidcVerifier {
     }
     if (typeof claims.sub !== 'string' || claims.sub === '') {
       throw new OidcError('oidc_missing_sub', 'ID token has no subject')
+    }
+    if (options?.expectedNonce !== undefined && claims.nonce !== options.expectedNonce) {
+      throw new OidcError('oidc_bad_nonce', 'ID token nonce does not match the expected nonce')
     }
     return {
       subject: claims.sub,

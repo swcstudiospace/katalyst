@@ -164,18 +164,22 @@ class AuthorizerImpl implements Authorizer {
     }
     if (resource !== undefined) {
       const policy = this.#policies.get(resource.type)
-      if (policy !== undefined) {
-        // `can` never throws: a buggy policy fails closed (deny)
-        // instead of crashing the guarded handler.
-        let allowedByPolicy: boolean
-        try {
-          allowedByPolicy = policy({ principal, permission, resource })
-        } catch {
-          return false
-        }
-        if (!allowedByPolicy) {
-          return false
-        }
+      if (policy === undefined) {
+        // Fail closed: the caller supplied a resource expecting its
+        // policy to run. An unregistered (or mistyped) resource type
+        // must not silently degrade to the bare permission check.
+        return false
+      }
+      // `can` never throws: a buggy policy fails closed (deny)
+      // instead of crashing the guarded handler.
+      let allowedByPolicy: boolean
+      try {
+        allowedByPolicy = policy({ principal, permission, resource })
+      } catch {
+        return false
+      }
+      if (!allowedByPolicy) {
+        return false
       }
     }
     return true
@@ -215,5 +219,7 @@ export const ownerPolicy: Policy = ({ principal, resource }) =>
 
 /** Adapt an authenticated user + their app-assigned roles to a Principal. */
 export function toPrincipal(user: PublicUser, roles: ReadonlyArray<string>): Principal {
-  return { userId: user.id, roles }
+  // Copy the roles: aliasing the caller's array would let a later
+  // mutation of it silently change this principal's grants.
+  return { userId: user.id, roles: [...roles] }
 }

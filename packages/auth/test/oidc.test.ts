@@ -140,17 +140,106 @@ describe('oidc verifier', () => {
     })
   })
 
-  it('requires azp when aud has multiple values and wraps crypto failures as AuthError', async () => {
+  it('requires azp when aud has multiple values and rejects alg/key mismatch as a bad key', async () => {
     await expect(
       verifier().verifyIdToken(makeToken(validClaims({ aud: [AUDIENCE, 'other'] }))),
     ).rejects.toMatchObject({ code: 'oidc_bad_azp' })
     await expect(
       verifier().verifyIdToken(makeToken(validClaims({ aud: [AUDIENCE, 'other'], azp: AUDIENCE }))),
     ).resolves.toMatchObject({ subject: 'subject-123' })
-    // ES256 verify against an RSA key throws in node:crypto; must surface as AuthError.
+    // The JWKS key declares alg RS256, so an ES256 header is rejected
+    // by the alg/key-type binding as a bad key, before signature work.
+    // (Genuine signature failures are pinned by the tampered-token test
+    // above: they surface as oidc_bad_signature.)
     await expect(
       verifier().verifyIdToken(makeToken(validClaims(), { alg: 'ES256' })),
-    ).rejects.toMatchObject({ code: 'oidc_bad_signature' })
+    ).rejects.toMatchObject({ code: 'oidc_bad_key' })
+  })
+
+  it('verifies a genuine ES256 token against an EC JWKS key and rejects HS256', async () => {
+    const ec = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+    const ecJwk = ec.publicKey.export({ format: 'jwk' }) as Record<string, unknown>
+    const ecFetch: OidcFetch = (url) => {
+      if (url === `${ISSUER}/.well-known/openid-configuration`) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({ issuer: ISSUER, jwks_uri: `${ISSUER}/jwks.json` }),
+        })
+      }
+      if (url === `${ISSUER}/jwks.json`) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () =>
+            Promise.resolve({ keys: [{ ...ecJwk, kid: 'test-key-ec', use: 'sig', alg: 'ES256' }] }),
+        })
+      }
+      return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) })
+    }
+    const ecVerifier = createOidcVerifier({
+      issuer: ISSUER,
+      audience: AUDIENCE,
+      fetch: ecFetch,
+      now: () => NOW,
+    })
+    const header = { alg: 'ES256', kid: 'test-key-ec', typ: 'JWT' }
+    const signingInput = `${base64url(header)}.${base64url(validClaims())}`
+    const signature = cryptoSign('SHA256', Buffer.from(signingInput, 'utf8'), {
+      key: ec.privateKey,
+      dsaEncoding: 'ieee-p1363',
+    })
+    const identity = await ecVerifier.verifyIdToken(
+      `${signingInput}.${signature.toString('base64url')}`,
+    )
+    expect(identity.subject).toBe('subject-123')
+    // HS256 (public-key-as-HMAC-secret confusion) is not in the allowlist.
+    await expect(
+      verifier().verifyIdToken(makeToken(validClaims(), { alg: 'HS256' })),
+    ).rejects.toMatchObject({ code: 'oidc_unsupported_alg' })
+  })
+
+  it('enforces the nonce when the caller supplies the expected value', async () => {
+    const withNonce = makeToken(validClaims({ nonce: 'nonce-abc' }))
+    await expect(
+      verifier().verifyIdToken(withNonce, { expectedNonce: 'nonce-abc' }),
+    ).resolves.toMatchObject({ subject: 'subject-123' })
+    await expect(
+      verifier().verifyIdToken(withNonce, { expectedNonce: 'nonce-other' }),
+    ).rejects.toMatchObject({ code: 'oidc_bad_nonce' })
+    // A token with no nonce claim cannot satisfy an expected nonce.
+    await expect(
+      verifier().verifyIdToken(makeToken(validClaims()), { expectedNonce: 'nonce-abc' }),
+    ).rejects.toMatchObject({ code: 'oidc_bad_nonce' })
+    // Without an expectation the claim is not required.
+    await expect(verifier().verifyIdToken(makeToken(validClaims()))).resolves.toMatchObject({
+      subject: 'subject-123',
+    })
+  })
+
+  it('rejects non-JWT typ, a missing iat, oversized tokens, and cleartext issuers', async () => {
+    await expect(
+      verifier().verifyIdToken(makeToken(validClaims(), { typ: 'at+jwt' })),
+    ).rejects.toMatchObject({ code: 'oidc_malformed_token' })
+    const noIat = validClaims()
+    delete noIat.iat
+    await expect(verifier().verifyIdToken(makeToken(noIat))).rejects.toMatchObject({
+      code: 'oidc_missing_iat',
+    })
+    await expect(verifier().verifyIdToken('a'.repeat(16_385))).rejects.toMatchObject({
+      code: 'oidc_malformed_token',
+    })
+    expect(() =>
+      createOidcVerifier({
+        issuer: 'http://issuer.example.test',
+        audience: AUDIENCE,
+        fetch: fakeFetch,
+      }),
+    ).toThrow(expect.objectContaining({ code: 'oidc_insecure_url' }))
+    // http stays available for localhost development issuers.
+    expect(() =>
+      createOidcVerifier({ issuer: 'http://localhost:8080', audience: AUDIENCE, fetch: fakeFetch }),
+    ).not.toThrow()
   })
 
   it('does not refetch JWKS for every unknown kid', async () => {

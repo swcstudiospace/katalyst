@@ -42,6 +42,21 @@ describe('rbac authorizer', () => {
     expect(() => authorizer.assertCan(editor, 'notes:read')).not.toThrow()
   })
 
+  it('fails closed when a resource type has no registered policy', () => {
+    const editor = { userId: 'u1', roles: ['editor'] }
+    // 'Note' (capitalised) is not the registered 'note' type: the
+    // ownership policy must not be silently skipped, even for the owner.
+    expect(authorizer.can(editor, 'notes:update', { type: 'Note', ownerId: 'u1' })).toBe(false)
+    expect(authorizer.can(editor, 'notes:update', { type: 'document', ownerId: 'u1' })).toBe(false)
+  })
+
+  it('copies the roles array when adapting a user to a principal', () => {
+    const roles = ['viewer']
+    const principal = toPrincipal({ id: 'u9', email: 'x@y.z', createdAt: new Date(0) }, roles)
+    roles.push('admin')
+    expect(principal.roles).toEqual(['viewer'])
+  })
+
   it('validates the role graph eagerly and adapts users to principals', () => {
     expect(() => createAuthorizer({ broken: { inherits: ['ghost'], permissions: [] } })).toThrow(
       /inherits undefined role/,
