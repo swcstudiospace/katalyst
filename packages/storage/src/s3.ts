@@ -227,34 +227,11 @@ function readElementValue(
   throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
 }
 
-function xmlValues(xmlIn: string, tag: string): Array<string> {
-  // Scanner (not one regex): attributes may contain quoted '>',
-  // and a key containing ']]>' arrives as split CDATA sections
-  // (`]]]]><![CDATA[>`) that must be concatenated, not truncated.
-  // Prefixed tags (`<s3:Key>`) are accepted in the open pattern.
-  const ns = `(?:[A-Za-z_][\\w.-]*:)?`
-  const values: Array<string> = []
-  const openRe = new RegExp(
-    `<${ns}${tag}(?:\\s+[A-Za-z_:][\\w:.-]*(?:\\s*=\\s*(?:"[^"]*"|'[^']*'))?)*\\s*(/?)>`,
-    'g',
-  )
-  for (let match = openRe.exec(xmlIn); match !== null; match = openRe.exec(xmlIn)) {
-    if (match[1] === '/') {
-      values.push('')
-      continue
-    }
-    const { value, after } = readElementValue(xmlIn, openRe.lastIndex, tag)
-    values.push(value)
-    openRe.lastIndex = after
-  }
-  return values
-}
-
 /**
  * Values of `tag` found outside CDATA sections only: a key carried
  * as CDATA may legitimately contain literal element text such as
  * `<NextContinuationToken>fake</NextContinuationToken>`, which the
- * raw scan in xmlValues would match before the real element (F-8).
+ * a raw scan would match before the real element (F-8).
  * CDATA sections are skipped while searching; a value may itself
  * be CDATA. A missing close tag (or unterminated CDATA) is a
  * malformed response, never a silently dropped value (F-9).
@@ -343,7 +320,6 @@ class S3Storage implements StorageAdapter {
   readonly #now: () => Date
   readonly #signer: CapabilitySigner
   readonly #sessionToken: string | undefined
-  readonly #pathPrefix: string
   readonly #host: string
 
   constructor(options: S3StorageOptions) {
@@ -366,7 +342,6 @@ class S3Storage implements StorageAdapter {
     // URI is byte-identical to the path actually sent.
     const endpointUrl = new URL(options.endpoint ?? `https://s3.${options.region}.amazonaws.com`)
     const pathPrefix = endpointUrl.pathname.replace(/\/+$/, '')
-    this.#pathPrefix = pathPrefix
     // Preserve an explicitly-written default port (F-15): URL.host
     // normalizes `:443` away, but fetch sends that Host when the
     // URL carries it — sign exactly the authority transmitted.
@@ -428,9 +403,7 @@ class S3Storage implements StorageAdapter {
     // dot-segments (`%2e%2e`) or an encoded slash, signing the
     // raw concatenated prefix could sign one path and send
     // another. Signing the parsed pathname makes signed == sent
-    // by construction. (#pathPrefix is retained from the
-    // constructor's one-time endpoint normalization; the parsed
-    // pathname already includes it in normalized form.)
+    // by construction. (The endpoint path prefix is folded in at construction from the one-time endpoint normalization; the parsed pathname already includes it in normalized form.)
     const parsedUrl = new URL(`${endpoint}${urlPath}${canonicalQuery ? `?${canonicalQuery}` : ''}`)
     const canonicalUri = parsedUrl.pathname
     const url = parsedUrl.href

@@ -523,16 +523,16 @@ describe('S3 PUT error-document probe with unknown length (F-14)', () => {
           'content-type': 'text/plain',
         }),
       )
-    await expect(createS3Storage({ ...base, fetch: padded }).put('x.txt', 'hi')).rejects.toMatchObject(
-      { code: 's3_error' },
-    )
+    await expect(
+      createS3Storage({ ...base, fetch: padded }).put('x.txt', 'hi'),
+    ).rejects.toMatchObject({ code: 's3_error' })
     // Probe bound lands inside the '<Code' tag after the padding.
     const partial: S3Fetch = () =>
       Promise.resolve(
         response(200, `<Error>${' '.repeat(65_526)}<Code>AccessDenied</Code></Error>`),
       )
-    await expect(createS3Storage({ ...base, fetch: partial }).put('x.txt', 'hi')).rejects.toMatchObject(
-      { code: 's3_error' },
-    )
+    await expect(
+      createS3Storage({ ...base, fetch: partial }).put('x.txt', 'hi'),
+    ).rejects.toMatchObject({ code: 's3_error' })
   })
 })
