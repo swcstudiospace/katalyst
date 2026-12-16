@@ -367,21 +367,19 @@ describe('redis corrupt entries (F-7)', () => {
     const raw = (await executor.execute(['GET', entryKey('cv')])) as string | null
     void raw
     await cache.set('cv', 'x')
-    const env = JSON.parse(
-      (await executor.execute(['GET', entryKey('cv')])) as string,
-    ) as Record<string, unknown>
+    const env = JSON.parse((await executor.execute(['GET', entryKey('cv')])) as string) as Record<
+      string,
+      unknown
+    >
     env.v = 'not-json{'
     await executor.execute(['SET', entryKey('cv'), JSON.stringify(env)])
     for (const key of ['u', 'cv']) {
       incrCount = 0
       let incrAtFactory = -1
-      await cache.getOrSet(
-        key,
-        () => {
-          incrAtFactory = incrCount
-          return 'computed'
-        },
-      )
+      await cache.getOrSet(key, () => {
+        incrAtFactory = incrCount
+        return 'computed'
+      })
       // The miss/peek path (before the leader's store) touches nothing.
       expect(incrAtFactory).toBe(0)
     }

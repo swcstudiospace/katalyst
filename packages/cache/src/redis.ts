@@ -261,10 +261,7 @@ class RedisCacheImpl implements RedisCache {
   }
 
   /** Fetch a live envelope, sweeping (and counting) it if expired. A corrupt envelope is a miss: delete it on a mutating read (get(), F-1) so one bad key cannot permanently break get() for that key; a read-only probe (has(), F-10) passes deleteCorrupt:false and leaves the corrupt evidence in place. */
-  async #live(
-    key: string,
-    options?: { deleteCorrupt?: boolean },
-  ): Promise<Envelope | undefined> {
+  async #live(key: string, options?: { deleteCorrupt?: boolean }): Promise<Envelope | undefined> {
     let env: Envelope | undefined
     try {
       env = await this.#readRaw(key)

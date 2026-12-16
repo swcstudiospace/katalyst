@@ -394,9 +394,7 @@ class S3Storage implements StorageAdapter {
     // by construction. (#pathPrefix is retained from the
     // constructor's one-time endpoint normalization; the parsed
     // pathname already includes it in normalized form.)
-    const parsedUrl = new URL(
-      `${endpoint}${urlPath}${canonicalQuery ? `?${canonicalQuery}` : ''}`,
-    )
+    const parsedUrl = new URL(`${endpoint}${urlPath}${canonicalQuery ? `?${canonicalQuery}` : ''}`)
     const canonicalUri = parsedUrl.pathname
     const url = parsedUrl.href
     const host = this.#host

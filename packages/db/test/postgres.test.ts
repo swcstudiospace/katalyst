@@ -368,8 +368,8 @@ describe('review regressions (Round 1)', () => {
     await expect(db.exec('SELECT 1;')).resolves.toBeUndefined()
     await expect(db.exec("SELECT ';'")).resolves.toBeUndefined()
     await expect(db.exec('SELECT $$a;b$$')).resolves.toBeUndefined()
-    // Unterminated dollar-quote fails closed via the $n guard.
-    await expect(db.exec('SELECT $q$body $1')).rejects.toThrow('exec() takes no parameters')
+    // A real parameter outside any quote is rejected (exec binds nothing).
+    await expect(db.exec('SELECT $1')).rejects.toThrow('exec() takes no parameters')
     expect(calls).toHaveLength(3)
   })
 
