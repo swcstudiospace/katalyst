@@ -23,11 +23,14 @@ import type {
  * rejects with `unserializable_data` otherwise) and handlers
  * receive a parsed copy, never the caller's reference.
  *
- * Claiming is delete-then-execute inside one process; a crash
- * mid-handler loses that one in-flight job after its attempt
- * was already counted. That trade is documented here rather
- * than hidden: at-least-once across crashes needs visibility
- * timeouts, which belong to a broker-backed adapter.
+ * Claiming is a lease (a visibility timeout), not a delete: the
+ * claimed row stays in the table, stamped invisible until
+ * CLAIM_LEASE_MS, and is deleted only when its outcome is
+ * recorded. A claimant that crashes mid-handler therefore loses
+ * nothing - the job resurfaces when the lease lapses and runs
+ * again (at-least-once delivery). A handler that runs longer
+ * than the lease may be executed again by another process
+ * sharing the file, so handlers must tolerate duplicates.
  */
 
 export interface PersistentJobQueue extends JobQueue {
@@ -40,6 +43,9 @@ const MAX_CRON_CATCHUP_ITERATIONS = 10_000
 // At most this many most-recent missed occurrences are replayed per schedule
 // per drain; older misses are coalesced away instead of a thundering herd.
 const MAX_CRON_CATCHUP_REPLAY = 10
+// How long a claimed job stays invisible to other claimants while
+// its handler runs (the claim lease; see the header note).
+const CLAIM_LEASE_MS = 30_000
 
 interface JobRow {
   id: string
@@ -577,7 +583,11 @@ class SqliteJobQueue implements PersistentJobQueue {
             `drain() stopped after ${DRAIN_EXECUTION_LIMIT} executions — a handler is likely enqueueing itself unconditionally`,
           )
         }
-        this.#db.prepare('DELETE FROM katalyst_jobs WHERE id = ?').run(row.id)
+        // Lease, not delete: stamp the row invisible-until so a
+        // crash before the outcome is recorded cannot lose it.
+        this.#db
+          .prepare('UPDATE katalyst_jobs SET run_at = ? WHERE id = ?')
+          .run(now + CLAIM_LEASE_MS, row.id)
         this.#db.exec('COMMIT')
       } catch (error) {
         if (error instanceof JobError) {
@@ -597,17 +607,10 @@ class SqliteJobQueue implements PersistentJobQueue {
   async #execute(row: JobRow): Promise<void> {
     const handler = this.#handlers.get(row.name)
     if (handler === undefined) {
-      this.#insertJob({
-        id: row.id,
-        name: row.name,
-        dataText: row.data,
-        attempts: row.attempts,
-        maxAttempts: row.max_attempts,
-        backoffMs: row.backoff_ms,
-        runAt: row.run_at,
-        seq: row.seq,
-        enqueuedAt: row.enqueued_at,
-      })
+      // The claim only selects registered names, so this is a
+      // belt-and-braces path: release the lease by restoring the
+      // original due time and leave the row for a future claimant.
+      this.#db.prepare('UPDATE katalyst_jobs SET run_at = ? WHERE id = ?').run(row.run_at, row.id)
       return
     }
     const attempt = row.attempts + 1
@@ -625,6 +628,7 @@ class SqliteJobQueue implements PersistentJobQueue {
       if (this.#disposed) {
         return
       }
+      this.#db.prepare('DELETE FROM katalyst_jobs WHERE id = ?').run(row.id)
       this.#nextCounter('completed')
     } catch (error) {
       if (this.#disposed) {
@@ -643,32 +647,41 @@ class SqliteJobQueue implements PersistentJobQueue {
           enqueuedAt: row.enqueued_at,
           failedAt: this.#clock.now(),
         }
-        this.#db
-          .prepare(
-            'INSERT INTO katalyst_dead_letters (id, name, data, attempts, error_name, error_message, enqueued_at, failed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-          )
-          .run(
-            letter.id,
-            letter.name,
-            row.data,
-            letter.attempts,
-            letter.error.name,
-            letter.error.message,
-            letter.enqueuedAt,
-            letter.failedAt,
-          )
+        // Letter insert + row delete commit together: a crash
+        // between them must neither lose nor duplicate the letter.
+        this.#db.exec('BEGIN IMMEDIATE')
+        try {
+          this.#db
+            .prepare(
+              'INSERT INTO katalyst_dead_letters (id, name, data, attempts, error_name, error_message, enqueued_at, failed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            )
+            .run(
+              letter.id,
+              letter.name,
+              row.data,
+              letter.attempts,
+              letter.error.name,
+              letter.error.message,
+              letter.enqueuedAt,
+              letter.failedAt,
+            )
+          this.#db.prepare('DELETE FROM katalyst_jobs WHERE id = ?').run(row.id)
+          this.#db.exec('COMMIT')
+        } catch (error) {
+          try {
+            this.#db.exec('ROLLBACK')
+          } catch {
+            // No transaction was active (e.g. COMMIT already landed).
+          }
+          throw error
+        }
         this.#onDeadLetter?.(letter)
       } else {
-        this.#insertJob({
-          id: row.id,
-          name: row.name,
-          dataText: row.data,
-          attempts: attempt,
-          maxAttempts: row.max_attempts,
-          backoffMs: row.backoff_ms,
-          runAt: this.#clock.now() + row.backoff_ms * 2 ** (attempt - 1),
-          enqueuedAt: row.enqueued_at,
-        })
+        // Reschedule the leased row in place: same id and seq,
+        // bumped attempt count, backoff from now.
+        this.#db
+          .prepare('UPDATE katalyst_jobs SET attempts = ?, run_at = ? WHERE id = ?')
+          .run(attempt, this.#clock.now() + row.backoff_ms * 2 ** (attempt - 1), row.id)
       }
     } finally {
       this.#active -= 1

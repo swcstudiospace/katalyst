@@ -327,4 +327,39 @@ describe('persistent queue', () => {
     expect(seen).toEqual(['tock', 'tock', 'tock'])
     queue.dispose()
   })
+
+  it('recovers a job whose claimant crashed before recording the outcome', async () => {
+    const path = tempDbPath()
+    let now = new Date('2026-12-14T10:00:00').getTime()
+    const clock = { now: () => now }
+    const crashed = createSqliteJobQueue(path, { clock })
+    let entered = false
+    crashed.register('work', () => {
+      entered = true
+      // The handler never settles: the claimant dies here, after
+      // claiming and before any outcome could be recorded.
+      return new Promise(() => undefined)
+    })
+    await crashed.enqueue('work', { n: 1 })
+    void crashed.drain()
+    while (!entered) {
+      await new Promise((resolve) => setTimeout(resolve, 1))
+    }
+    crashed.dispose()
+
+    const reopened = createSqliteJobQueue(path, { clock })
+    const seen: Array<number> = []
+    reopened.register<{ n: number }>('work', (data) => {
+      seen.push(data.n)
+    })
+    // Still inside the claim lease: not yet claimable again.
+    await reopened.drain()
+    expect(seen).toEqual([])
+    // Once the lease lapses the job resurfaces and runs (the
+    // delete-on-claim design lost it at this point).
+    now += 30_001
+    await reopened.drain()
+    expect(seen).toEqual([1])
+    reopened.dispose()
+  })
 })
