@@ -296,6 +296,27 @@ describe('s3 adapter signing', () => {
     expect(seen[0]).toBe('https://example.test:9000/prefix/my%20bucket/a%20b.txt')
   })
 
+  it('signs and sends the URL-parsed path for encoded-dot endpoint prefixes (F-9)', async () => {
+    const seen: Array<string> = []
+    const capture: S3Fetch = (url) => {
+      seen.push(url)
+      return Promise.resolve(response(200))
+    }
+    const storage = createS3Storage({
+      bucket: 'b',
+      region: 'us-east-1',
+      accessKeyId: 'k',
+      secretAccessKey: 's',
+      endpoint: 'https://example.test/%2e%2e/prefix%2f',
+      fetch: capture,
+    })
+    await storage.put('x.txt', 'hi')
+    // Transmitted URL is a fixed point of URL parsing (fetch
+    // re-parses it), so the signed parsed pathname is the sent path.
+    expect(seen[0]).toBe(new URL(seen[0] as string).href)
+    expect(seen[0]).toBe(new URL('https://example.test/%2e%2e/prefix%2f/b/x.txt').href)
+  })
+
   it('stat throws when content-length is stripped (F-20)', async () => {
     const noLength: S3Fetch = (_url, init) => {
       if (init.method === 'HEAD') return Promise.resolve(response(200, '', {}))

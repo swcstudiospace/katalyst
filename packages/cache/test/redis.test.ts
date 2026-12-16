@@ -318,7 +318,11 @@ describe('redis corrupt entries (F-7)', () => {
     expect(await cache.get('bad')).toBeUndefined()
     expect(await executor.execute(['GET', entryKey('bad')])).toBeNull()
     await executor.execute(['SET', entryKey('bad'), 'not-json{'])
+    // F-10: has() is a read-only probe — corrupt evidence survives it.
     expect(await cache.has('bad')).toBe(false)
+    expect(await executor.execute(['GET', entryKey('bad')])).toBe('not-json{')
+    // get() remains the mutating delete-on-read miss.
+    expect(await cache.get('bad')).toBeUndefined()
     expect(await executor.execute(['GET', entryKey('bad')])).toBeNull()
     await executor.execute(['SET', entryKey('bad'), 'not-json{'])
     expect(await cache.getOrSet('bad', () => 'recovered')).toBe('recovered')
@@ -327,6 +331,60 @@ describe('redis corrupt entries (F-7)', () => {
     await executor.execute(['SET', entryKey('bad'), 'not-json{'])
     await expect(cache.set('bad', 'stored')).resolves.toBeUndefined()
     expect(await cache.get('bad')).toBe('stored')
+  })
+
+  it('clear() propagates a transient read error without DELing the entry (F-6)', async () => {
+    const fake = createFakeRedis()
+    let armed = false
+    const executor: RedisExecutor = {
+      execute(args) {
+        if (armed && args[0] === 'GET' && args[1] === entryKey('good')) {
+          armed = false
+          return Promise.reject(new Error('transient redis failure'))
+        }
+        return fake.execute(args)
+      },
+    }
+    const cache = createRedisCache({ executor })
+    await cache.set('good', 1)
+    armed = true
+    await expect(cache.clear()).rejects.toThrow('transient redis failure')
+    expect(await cache.get('good')).toBe(1)
+  })
+
+  it('getOrSet peeks over cached-undefined/corrupt-inner values do not touch LRU (F-7)', async () => {
+    const fake = createFakeRedis()
+    let incrCount = 0
+    const executor: RedisExecutor = {
+      execute(args) {
+        if (args[0] === 'INCR') incrCount += 1
+        return fake.execute(args)
+      },
+    }
+    const cache = createRedisCache({ executor })
+    await cache.set('u', undefined)
+    // Valid envelope shape, corrupt inner JSON value.
+    const raw = (await executor.execute(['GET', entryKey('cv')])) as string | null
+    void raw
+    await cache.set('cv', 'x')
+    const env = JSON.parse(
+      (await executor.execute(['GET', entryKey('cv')])) as string,
+    ) as Record<string, unknown>
+    env.v = 'not-json{'
+    await executor.execute(['SET', entryKey('cv'), JSON.stringify(env)])
+    for (const key of ['u', 'cv']) {
+      incrCount = 0
+      let incrAtFactory = -1
+      await cache.getOrSet(
+        key,
+        () => {
+          incrAtFactory = incrCount
+          return 'computed'
+        },
+      )
+      // The miss/peek path (before the leader's store) touches nothing.
+      expect(incrAtFactory).toBe(0)
+    }
   })
 })
 

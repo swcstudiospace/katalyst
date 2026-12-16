@@ -1,10 +1,10 @@
 {
-  "briefHash": "86b54bcf649ed758ced94aa87cb723790d9365da9c2d64a9061b3517e7f553a8",
+  "briefHash": "2efb3a2fe82d732f6a67dcb23f5da9cc1254a03b0e8532ee7ae6a98a7b3a925e",
   "verdict": {
-    "briefHash": "86b54bcf649ed758ced94aa87cb723790d9365da9c2d64a9061b3517e7f553a8",
+    "briefHash": "2efb3a2fe82d732f6a67dcb23f5da9cc1254a03b0e8532ee7ae6a98a7b3a925e",
     "repo": "swcstudiospace/katalyst",
     "pr": 35,
-    "headSha": "1cc79577de5d1c6b790ff409b2c00c8fba00897d",
+    "headSha": "8516fc3118b9b0c803c8d3e5ade82e8982e2331f",
     "round": 1,
     "score": {
       "score": 4,
@@ -25,7 +25,7 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "1cc79577de5d1c6b790ff409b2c00c8fba00897d",
+        "headSha": "8516fc3118b9b0c803c8d3e5ade82e8982e2331f",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
@@ -183,8 +183,8 @@
         }
       ]
     },
-    "synthesisAt": 1797420332306,
-    "signature": "c8f7a9e6007f28ea6c3307d6ebd08ef17dbea654da16bfb7a4c18c4a2b9a3166"
+    "synthesisAt": 1797420968656,
+    "signature": "1598bd027682db50c8708b53fd550016e856d40b96e3c5dcc3cdb88836ba585e"
   },
   "panelScore": {
     "score": 4,
@@ -201,11 +201,11 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
-    "openMinors": 5,
+    "openMajors": 2,
+    "openMinors": 4,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -239,11 +239,11 @@
     ],
     "panelOnly": [],
     "incumbentOnly": [
-      "packages/cache/src/redis.ts|correctness|When invalidateTag() deletes a corrupt entry, the #remove() success branch increments removed but never SREMs the tag be",
-      "packages/cache/src/redis.ts|correctness|invalidateTag() catches every #readRaw() error as corruption and deletes/counts the key. A transient transport failure o",
-      "packages/storage/src/s3.ts|correctness|list() takes NextContinuationToken from xmlValues(...)[0], which scans raw XML including CDATA key text. A legitimate CD",
-      "packages/storage/src/s3.ts|correctness|stat() accepts any finite non-negative Number(content-length), including 1.5, 1e3 and 0x10, as StoredObject.size instead",
-      "packages/storage/src/s3.ts|correctness|xmlContentsKeys() breaks silently when </Contents> is missing, and xmlValues() drops a Key with no closing tag, so a tru"
+      "packages/cache/src/redis.ts|correctness|clear() swallows transport/executor errors as if the entry were corrupt: `#readRaw(key).catch(...)` catches every reject",
+      "|correctness|Redis #live() on corruption calls #remove(key) which re-reads via #readRawTolerant and DELs, but does not count a miss/e",
+      "|correctness|S3 #request() builds the transmitted URL as `${endpoint}${urlPath}` where endpoint is `${protocol}//${host}${pathPrefix}",
+      "|correctness|getOrSet() #peek() calls #touch(key) even when the cached value is undefined (u===1) or JSON.parse of v fails, before re",
+      "|security|exec() guard counts `$n` in the *translated* SQL but toPostgresPlaceholders() rewrites `??` to a literal `?` JSONB opera"
     ]
   },
   "perLens": [
@@ -284,7 +284,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-35-1cc79577de5d",
+    "runId": "ci-swcstudiospace/katalyst-35-8516fc3118b9",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

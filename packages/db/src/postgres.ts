@@ -424,6 +424,51 @@ function countDollarParams(sql: string): number {
 }
 
 /**
+ * Whether `sql` holds more than one top-level statement, using
+ * the same shared scanner (literals, quoted identifiers,
+ * comments, dollar-quoted bodies) so a `;` inside any of those
+ * is not a separator (F-8). A trailing `;` (and empty `;;`
+ * tails) with no following statement is single-statement.
+ */
+function hasMultipleStatements(sql: string): boolean {
+  let afterSeparator = false
+  let i = 0
+  while (i < sql.length) {
+    const ch = sql[i] as string
+    const next = sql[i + 1] ?? ''
+    if (ch === '-' && next === '-') {
+      i = skipLineCommentEnd(sql, i)
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      i = skipBlockCommentEnd(sql, i)
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      i = skipQuotedEnd(sql, i)
+      continue
+    }
+    if (ch === '$') {
+      const stop = skipDollarQuotedEnd(sql, i)
+      if (stop !== -1) {
+        i = stop
+        continue
+      }
+    }
+    if (ch === ';') {
+      afterSeparator = true
+      i += 1
+      continue
+    }
+    if (afterSeparator && !/\s/.test(ch)) {
+      return true
+    }
+    i += 1
+  }
+  return false
+}
+
+/**
  * Savepoint identifier for a nested transaction. The numeric id is
  * validated as a safe non-negative integer before it is composed
  * into SQL text, so the interpolated identifier can only ever be
@@ -506,13 +551,18 @@ class PostgresDatabase implements AsyncDatabase {
   }
 
   /**
-   * No bind parameters: goes through the same placeholder translation
-   * as run/get/all, and a translated `?` (which would need a bind
-   * parameter exec cannot supply) is rejected here instead of being
-   * sent to the server unbound. Multi-statement strings are passed
-   * through the simple-query protocol, matching SQLite exec.
-   * Never pass untrusted input here: multi-statement execution is
-   * intentional (F-10) and is SQL injection if the text is tainted.
+   * No bind parameters, single statement only: goes through the
+   * same placeholder translation as run/get/all, and a translated
+   * `?`/`$n` (which would need a bind parameter exec cannot
+   * supply) is rejected here instead of being sent to the server
+   * unbound. Multi-statement strings are rejected (F-8) rather
+   * than passed through the simple-query protocol.
+   *
+   * This guard is NOT injection protection: it only rejects
+   * unbound placeholders and extra statements, and cannot make
+   * string-interpolated text safe. Never interpolate values (or
+   * any tainted text) here — exec() is for trusted literal SQL
+   * only; use run()/get()/all() with bind parameters for values.
    */
   async exec(sql: string): Promise<void> {
     this.#assertUsable()
@@ -521,6 +571,11 @@ class PostgresDatabase implements AsyncDatabase {
     const supplied = countDollarParams(sql)
     if (generated > 0 || supplied > 0) {
       throw new Error('exec() takes no parameters; use run()/get()/all() for ? placeholders')
+    }
+    if (hasMultipleStatements(translated)) {
+      throw new Error(
+        'exec() takes a single statement; use run()/get()/all() or separate exec() calls for multiple statements',
+      )
     }
     await this.#client.query(translated)
   }

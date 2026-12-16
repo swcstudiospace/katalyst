@@ -260,14 +260,19 @@ class RedisCacheImpl implements RedisCache {
     return deleted
   }
 
-  /** Fetch a live envelope, sweeping (and counting) it if expired. A corrupt envelope is a miss: delete it on read (F-1) so one bad key cannot permanently break get()/has() for that key. */
-  async #live(key: string): Promise<Envelope | undefined> {
+  /** Fetch a live envelope, sweeping (and counting) it if expired. A corrupt envelope is a miss: delete it on a mutating read (get(), F-1) so one bad key cannot permanently break get() for that key; a read-only probe (has(), F-10) passes deleteCorrupt:false and leaves the corrupt evidence in place. */
+  async #live(
+    key: string,
+    options?: { deleteCorrupt?: boolean },
+  ): Promise<Envelope | undefined> {
     let env: Envelope | undefined
     try {
       env = await this.#readRaw(key)
     } catch (error) {
       if (isCorruptEntryError(error)) {
-        await this.#remove(key)
+        if (options?.deleteCorrupt !== false) {
+          await this.#remove(key)
+        }
         return undefined
       }
       throw error
@@ -479,7 +484,10 @@ class RedisCacheImpl implements RedisCache {
   }
 
   async has(key: string): Promise<boolean> {
-    return (await this.#live(key)) !== undefined
+    // Read-only probe (F-10): a corrupt entry reports false but
+    // is not DELeted here — destroying it is get()'s documented
+    // delete-on-read miss, not a silent side effect of probing.
+    return (await this.#live(key, { deleteCorrupt: false })) !== undefined
   }
 
   /** Internal probe: deliberately stat-neutral. The getOrSet facade counts exactly one hit (served from cache) or one miss (factory ran) per call, not one per poll. */
@@ -503,16 +511,20 @@ class RedisCacheImpl implements RedisCache {
     }
     if (env === undefined) return { found: false }
     if (env.e !== null && env.e <= this.#clock.now()) return { found: false }
-    // Polling callers pass touch:false (F-4): repeated polls must
-    // not INCR/ZADD on every 5ms tick, distorting LRU order.
-    if (options?.touch !== false) await this.#touch(key)
     // Cached undefined is a miss for getOrSet (legacy semantics, F-14).
     if (env.u === 1) return { found: false }
+    let value: T
     try {
-      return { found: true, value: JSON.parse(env.v as string) as T }
+      value = JSON.parse(env.v as string) as T
     } catch {
       return { found: false }
     }
+    // Only a value actually returned touches LRU (F-7): misses
+    // above (cached undefined, corrupt inner value) must not
+    // INCR/ZADD and distort LRU order. Polling callers also pass
+    // touch:false (F-4) so repeated polls stay side-effect-free.
+    if (options?.touch !== false) await this.#touch(key)
+    return { found: true, value }
   }
 
   async getOrSet<T>(key: string, factory: () => Promise<T> | T, options?: SetOptions): Promise<T> {
@@ -768,12 +780,20 @@ class RedisCacheImpl implements RedisCache {
     ])
     for (const key of owned) {
       // Corrupt entry (F-7): DEL it and keep clearing the rest —
-      // one bad key must not abort clear() midway.
-      const env = await this.#readRaw(key).catch(async () => {
+      // one bad key must not abort clear() midway. Only
+      // CorruptEntryError takes that path (F-6): a transient
+      // transport/executor failure propagates instead of being
+      // swallowed as corruption (which could DEL based on a
+      // failed re-read or report success while entries remain),
+      // matching invalidateTag()/delete().
+      let env: Envelope | undefined
+      try {
+        env = await this.#readRaw(key)
+      } catch (error) {
+        if (!isCorruptEntryError(error)) {
+          throw error
+        }
         await this.#remove(key)
-        return null
-      })
-      if (env === null) {
         continue
       }
       if (env === undefined) {

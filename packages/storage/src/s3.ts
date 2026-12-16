@@ -383,16 +383,22 @@ class S3Storage implements StorageAdapter {
       )
       .map((e) => `${e.encName}=${e.encValue}`)
       .join('&')
-    // F-7: sign the host of the exact URL handed to fetch (parsed
-    // once via URL, so userinfo/default-port normalization matches
-    // what platform fetch derives its Host header from).
-    // Build the URL as a string (F-17): re-parsing through `new URL`
-    // would re-normalize percent-encodings/dot-segments, so the
-    // signed canonical URI could differ from the path sent. The
-    // endpoint origin+prefix were normalized once in the
-    // constructor; urlPath is already RFC3986-encoded per segment.
-    const canonicalUri = `${this.#pathPrefix}${urlPath}`
-    const url = `${endpoint}${urlPath}${canonicalQuery ? `?${canonicalQuery}` : ''}`
+    // F-7/F-9: sign the host and path of the exact URL handed to
+    // fetch. Parse the assembled string URL once and transmit
+    // `parsed.href` (a fixed point of URL parsing), signing
+    // `parsed.pathname`: platform fetch re-parses the string it
+    // receives, so if the endpoint prefix carries percent-encoded
+    // dot-segments (`%2e%2e`) or an encoded slash, signing the
+    // raw concatenated prefix could sign one path and send
+    // another. Signing the parsed pathname makes signed == sent
+    // by construction. (#pathPrefix is retained from the
+    // constructor's one-time endpoint normalization; the parsed
+    // pathname already includes it in normalized form.)
+    const parsedUrl = new URL(
+      `${endpoint}${urlPath}${canonicalQuery ? `?${canonicalQuery}` : ''}`,
+    )
+    const canonicalUri = parsedUrl.pathname
+    const url = parsedUrl.href
     const host = this.#host
     const body = options.body ?? new Uint8Array(0)
     const payloadHash = sha256Hex(body)

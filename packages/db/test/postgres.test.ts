@@ -357,6 +357,22 @@ describe('review regressions (Round 1)', () => {
     await expect(db.exec(String.raw`SELECT E'\$1'`)).resolves.toBeUndefined()
   })
 
+  it('exec rejects multi-statement SQL, allows trailing ; and ; in literals/bodies (F-8)', async () => {
+    const { client, calls } = scriptedClient(
+      Array.from({ length: 5 }, () => ({ rows: [], rowCount: 0 })),
+    )
+    const db = createPostgresDatabase(client)
+    await expect(db.exec('SELECT 1; SELECT 2')).rejects.toThrow('single statement')
+    await expect(db.exec('SELECT 1; DROP TABLE t')).rejects.toThrow('single statement')
+    expect(calls).toHaveLength(0)
+    await expect(db.exec('SELECT 1;')).resolves.toBeUndefined()
+    await expect(db.exec("SELECT ';'")).resolves.toBeUndefined()
+    await expect(db.exec('SELECT $$a;b$$')).resolves.toBeUndefined()
+    // Unterminated dollar-quote fails closed via the $n guard.
+    await expect(db.exec('SELECT $q$body $1')).rejects.toThrow('exec() takes no parameters')
+    expect(calls).toHaveLength(3)
+  })
+
   it('keeps ? after a string literal as JSONB operator, rejects null cursors and duplicate join tables', () => {
     expect(toPostgresPlaceholders("SELECT 'x' ? 'key'")).toBe("SELECT 'x' ? 'key'")
     // A literal/identifier/dollar-quote after a placeholder clears the
