@@ -54,3 +54,39 @@ it (2026-12-17 03:56 AEDT).
   the Actions review workflow disabled so no relay can cancel
   it. CI stays enabled; the gate still requires fresh green
   checks on the final head, driver 5/5, and no open threads.
+
+
+## Gate stop - 2026-12-17 (later the same day)
+
+PR #35 is STOPPED at its gate. No merge; no exception sought or
+granted. The gate condition (driver 5/5 + green CI + no open
+threads) cannot be satisfied because the review machinery, as
+configured, cannot produce a terminal verdict:
+
+- The driver pushes fixes as the Muse Reviewer GitHub App;
+  App-token pushes trigger new pull_request runs, and the
+  workflow concurrency group (cancel-in-progress) cancels the
+  running review before it posts its verdict. About 16
+  consecutive runs cancelled, including a dispatched run on the
+  coordinator-repaired head 6caec43: the bot pushed 6064bdc
+  mid-run and the run was cancelled.
+- The pinned driver (782a0c79) run locally on this host fails
+  at verdict posting: the Checks API requires GitHub App
+  authentication (HTTP 403); the App private key exists only
+  as an Actions secret.
+- Bot fix generations repeatedly break gates they never run
+  locally (CI failures on 3230cbc, c6dfa50, 6d7b0c1, 6064bdc).
+  The coordinator repaired three generations (aa2f7fe, bcef1cc,
+  6caec43), each verified lint/typecheck/test exit 0 on the
+  affected packages including the Deno contract leg.
+
+State at stop: PR #35 OPEN/MERGEABLE at head 6064bdc, CI red
+on the build (24) leg, zero open review threads, on-record
+driver score still the stale round-1 0/5. The Muse Review
+workflow has been disabled again by the coordinator to halt
+unattended review-token burn with no verdict path. The fix
+belongs to the review machinery (P-SPE-21): trigger scoping
+or push identity for App pushes, verdict posting independent
+of fix pushes, or cross-run round persistence. PRs #36 and
+#37 stay closed pending #35, per the serialisation plan.
+Linear record: SPE-51171.
