@@ -61,7 +61,10 @@ function createFakeRedis(): RedisExecutor {
             return Promise.resolve(null)
           strings.set(key, rest[0] ?? '')
           const pxAt = rest.indexOf('PX')
-          if (pxAt >= 0) {
+          // The double runs on the real clock while the contract suites inject a
+          // fake one, so physical PX applies to lock keys only (SET NX PX); entry
+          // expiry is the envelope's logical expiry that the contract verifies.
+          if (pxAt >= 0 && rest.includes('NX')) {
             expiries.set(key, Date.now() + Number(rest[pxAt + 1]))
           } else {
             expiries.delete(key)
