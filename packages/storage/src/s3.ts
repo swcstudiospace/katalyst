@@ -113,17 +113,16 @@ function assertValidPrefix(prefix: string): void {
 }
 
 function xmlValues(xmlIn: string, tag: string): Array<string> {
-  // Accept prefixed tags (`<s3:Key>`) from namespaced stores (F-18).
-  const xml = xmlIn.replace(
-    new RegExp(`<(/?)[A-Za-z_][\\w.-]*:${tag}(?=[\\s>/])`, 'g'),
-    `<$1${tag}`,
-  )
+  // Accept prefixed tags (`<s3:Key>`) in the pattern itself (F-16):
+  // rewriting the document first would corrupt `<s3:Key>`-like text
+  // inside CDATA key content.
+  const ns = `(?:[A-Za-z_][\\w.-]*:)?`
   const values: Array<string> = []
   const pattern = new RegExp(
-    `<${tag}(?:\\s[^>]*)?/>|<${tag}(?:\\s[^>]*)?>(?:<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>|([^<]*))</${tag}>`,
+    `<${ns}${tag}(?:\\s[^>]*)?/>|<${ns}${tag}(?:\\s[^>]*)?>(?:<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>|([^<]*))</${ns}${tag}>`,
     'g',
   )
-  for (const match of xml.matchAll(pattern)) {
+  for (const match of xmlIn.matchAll(pattern)) {
     values.push(match[1] !== undefined ? match[1] : xmlUnescape(match[2] ?? ''))
   }
   return values
@@ -156,13 +155,21 @@ class S3Storage implements StorageAdapter {
     const endpointUrl = new URL(options.endpoint ?? `https://s3.${options.region}.amazonaws.com`)
     const pathPrefix = endpointUrl.pathname.replace(/\/+$/, '')
     this.#pathPrefix = pathPrefix
-    this.#host = endpointUrl.host
+    // Preserve an explicitly-written default port (F-15): URL.host
+    // normalizes `:443` away, but fetch sends that Host when the
+    // URL carries it — sign exactly the authority transmitted.
+    const authority =
+      (options.endpoint ?? '').split('://')[1]?.split('/')[0]?.split('@').pop() ?? ''
+    const explicitPort = /:(\d+)$/.exec(authority)?.[1]
+    const hostWithPort =
+      endpointUrl.port || !explicitPort ? endpointUrl.host : `${endpointUrl.host}:${explicitPort}`
+    this.#host = hostWithPort
     this.#options = {
       bucket: options.bucket,
       region: options.region,
       accessKeyId: options.accessKeyId,
       secretAccessKey: options.secretAccessKey,
-      endpoint: `${endpointUrl.origin}${pathPrefix}`,
+      endpoint: `${endpointUrl.protocol}//${hostWithPort}${pathPrefix}`,
       fetch: options.fetch ?? ((globalThis as { fetch: S3Fetch }).fetch as S3Fetch),
       now: options.now ?? (() => new Date()),
     }
@@ -305,7 +312,13 @@ class S3Storage implements StorageAdapter {
     if (response.status === 404) {
       return null
     }
-    return new Uint8Array(await response.arrayBuffer())
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    // 200-with-<Error> bodies (F-17) are errors, not object bytes.
+    const head = new TextDecoder().decode(bytes.subarray(0, 512))
+    if (/^\s*(?:<\?xml[^>]*>\s*)?<Error[\s>]/.test(head)) {
+      throw new StorageError('s3_error', `S3 GET ${key} failed: ${head.slice(0, 200)}`)
+    }
+    return bytes
   }
 
   async delete(key: string): Promise<boolean> {

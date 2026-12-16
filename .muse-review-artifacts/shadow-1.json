@@ -1,1 +1,308 @@
-{}
+{
+  "briefHash": "48cc0e3c3494efe7fc3cdb85fcc429b9623a96ccd3f1e85641d3d1b1aca599af",
+  "verdict": {
+    "briefHash": "48cc0e3c3494efe7fc3cdb85fcc429b9623a96ccd3f1e85641d3d1b1aca599af",
+    "repo": "swcstudiospace/katalyst",
+    "pr": 35,
+    "headSha": "0127cb052936b5b47caf6f896b802789c2e1cbb0",
+    "round": 1,
+    "score": {
+      "score": 4,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 1,
+      "openMinors": 0,
+      "openNits": 0,
+      "minorDeduction": 0,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "0127cb052936b5b47caf6f896b802789c2e1cbb0",
+        "kind": "security",
+        "severity": "major",
+        "provenance": "panel:security",
+        "location": {
+          "path": "packages/db/src/postgres.ts",
+          "lineStart": 546,
+          "side": "RIGHT"
+        },
+        "title": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become",
+        "body": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become SQL text.\n\nMatched line: `await this.#client.query(`SAVEPOINT ${name}`)`",
+        "evidence": "Opengrep 2.1.0, rule corpus v1; CWE-89: Improper Neutralization of Special Elements used in an SQL Command",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "4 parts across 13 files"
+      },
+      {
+        "stage": "ember",
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/katalyst/katalyst (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nrun ended with Failed: model did not reach a terminal state within 1 step(s))"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: ‘claude’: No such file or directory"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "4 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "4 finding(s) from 4 match(es) on added lines (13 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "0 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/katalyst/katalyst (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nrun ended with Failed: model did not reach a terminal state within 1 step(s))"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797414090046,
+    "signature": "61e719b0bf52bf5d95ed5be0543a6ebf2e6c4cbe587cd83c20921258814bbe23"
+  },
+  "panelScore": {
+    "score": 4,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 1,
+    "openMinors": 0,
+    "openNits": 0,
+    "minorDeduction": 0,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 1,
+    "openMajors": 10,
+    "openMinors": 11,
+    "openNits": 1,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "4 finding(s) from 4 match(es) on added lines (13 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "0 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [
+      "packages/db/src/postgres.ts|security|A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpol"
+    ],
+    "panelOnly": [],
+    "incumbentOnly": [
+      "packages/cache/src/index.ts|correctness|MemoryCache getOrSet waiter path returns `liveNow.value as T` even when liveNow.value is undefined (a concurrent set(key",
+      "packages/cache/src/index.ts|correctness|MemoryCache getOrSet: when the leader succeeds but a concurrent delete() removed the entry between store and continuatio",
+      "packages/cache/src/redis.ts|correctness|RESP parser expects CRLF line endings via indexOf('\\r\\n') for the type line, but a server (or MITM on plaintext redis://",
+      "packages/cache/src/redis.ts|correctness|Redis #peek/#live treats a corrupt/wrong-type envelope as a miss via #readRaw returning undefined, and #live then purges",
+      "packages/cache/src/redis.ts|correctness|Redis #setImpl always sends PX when ttlMs defined, computed from Math.trunc(ttlMs), but envelope expiry `e` uses untrunc",
+      "packages/cache/src/redis.ts|correctness|Redis lock fencing after store: `lostAfterStore` re-reads lock via GET; if GET fails (catch=>null) it treats lock as los",
+      "packages/cache/src/redis.ts|runtime|Redis getOrSet lock polling: deadline is extended only when the lock token *changes*, but the check `if (Date.now() > de",
+      "packages/cache/src/redis.ts|runtime|TcpRedisExecutor execute() retries forever `for(;;)` on 'socket is not connected' and on socket-replacement after #ensur",
+      "packages/cache/src/redis.ts|security|TcpRedisExecutor #onData: when parseResp returns an Error for the depth/bulk-length cases it advances `next` only past t",
+      "packages/cache/test/redis.test.ts|test-quality|Cache contract test for stats (`hits:5, misses:1`) counts get()+getOrSet() calls but Redis getOrSet polling peeks with t",
+      "packages/db/src/postgres.ts|correctness|Postgres savepoint cleanup on primary error: ROLLBACK TO then RELEASE. If ROLLBACK TO fails, code still attempts RELEASE",
+      "packages/db/src/postgres.ts|correctness|exec() guard: countDollarParams on the *original* sql rejects any `$n` outside literals, but toPostgresPlaceholders tran",
+      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders mangles valid PG SQL: `JSONB ?| ?` after a cast/placeholder and `col ?| ?` shapes are handled, bu",
+      "packages/db/src/postgres.ts|runtime|Postgres transaction nested path: sibling serialization via ctx.childTail awaits `slot.prior` *inside* the try whose fin",
+      "packages/db/src/query.ts|correctness|paginate/orderBy with duplicate keys: paginate filters `key > last` / `key < last` and orders only by that single key. I",
+      "packages/db/src/query.ts|correctness|sortOrder legacy-stub path accepts a single bare/quoted identifier and synthesizes `{table:'', qualified: quoteIdentifie",
+      "packages/db/src/query.ts|runtime|insertStatement/updateStatement now throw on unknown columns (assertKnownColumn) and omit undefined values. This is a br",
+      "packages/db/src/query.ts|security|Condition brand is not enforced: assertCondition accepts any structurally-shaped {sql,params} object (comment admits F-9",
+      "packages/db/src/query.ts|security|decodeCursor numeric-string coercion: for expected='number' and v='42' with tag t='string', code returns Number(v) *befo",
+      "packages/storage/src/s3.ts|correctness|S3 #request signs `host` from constructor-parsed endpointUrl.host but transmits to fetch via string-built URL `${endpoin",
+      "packages/storage/src/s3.ts|correctness|S3 put() reads `await response.text()` to check for <Error> in body, consuming the body. For real fetch Response objects",
+      "packages/storage/src/s3.ts|security|S3 list(): xmlValues regex `<Key>(?:<!\\[CDATA\\[...\\]>|([^<]*))</Key>` - a key containing '<' must be XML-escaped as &lt;"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 1,
+      "precision": 1,
+      "recall": 0.043478260869565216
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/katalyst-35-0127cb052936",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

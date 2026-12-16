@@ -86,7 +86,10 @@ function asNumber(value: unknown): number {
 }
 
 function asArray(value: unknown): Array<string> {
-  return Array.isArray(value) ? value.map((item) => asString(item) ?? '') : []
+  // Drop null elements (F-14) instead of coercing them to '' keys.
+  return Array.isArray(value)
+    ? value.flatMap((item) => (item === null || item === undefined ? [] : [asString(item) ?? '']))
+    : []
 }
 
 /** Escape a user key/tag for embedding in a Redis key: base64url carries no glob (`*?[]`) or namespace characters, so user input can never collide with the `v:`/`t:`/`lock:` segments or break SCAN MATCH patterns. */
@@ -161,23 +164,35 @@ class RedisCacheImpl implements RedisCache {
     try {
       parsed = JSON.parse(raw)
     } catch {
+      await this.#cmd('DEL', this.#entryKey(key)).catch(() => undefined)
       return undefined
     }
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      await this.#cmd('DEL', this.#entryKey(key)).catch(() => undefined)
       return undefined
     }
     const env = parsed as Partial<Envelope>
-    if (
-      (env.v !== undefined && env.v !== null && typeof env.v !== 'string') ||
-      (env.e !== undefined && env.e !== null && typeof env.e !== 'number')
-    ) {
+    // Strict envelope shape (F-9): missing/wrong-type v/e/t, or a
+    // v/u combination our writers never produce, is corruption —
+    // delete the foreign value instead of defaulting to a miss-hit.
+    const valid =
+      'v' in env &&
+      'e' in env &&
+      't' in env &&
+      ((typeof env.v === 'string' && env.u === undefined) || (env.v === null && env.u === 1)) &&
+      (env.e === null || typeof env.e === 'number') &&
+      Array.isArray(env.t) &&
+      env.t.every((tag) => typeof tag === 'string') &&
+      (env.o === undefined || typeof env.o === 'string')
+    if (!valid) {
+      await this.#cmd('DEL', this.#entryKey(key)).catch(() => undefined)
       return undefined
     }
     return {
-      v: typeof env.v === 'string' ? env.v : null,
+      v: env.v as string | null,
       ...(env.u === 1 ? { u: 1 as const } : {}),
-      e: typeof env.e === 'number' ? env.e : null,
-      t: Array.isArray(env.t) ? env.t.filter((tag) => typeof tag === 'string') : [],
+      e: env.e as number | null,
+      t: [...(env.t as Array<string>)],
       ...(typeof env.o === 'string' ? { o: env.o } : {}),
     }
   }
@@ -311,7 +326,7 @@ class RedisCacheImpl implements RedisCache {
       this.#expirations += 1
       return
     }
-    const expiresAt = ttlMs === undefined ? null : this.#clock.now() + ttlMs
+    const expiresAt = ttlMs === undefined ? null : this.#clock.now() + Math.trunc(ttlMs)
     const tags = [...new Set(options?.tags ?? [])]
     let payload: string | undefined
     if (value !== undefined) {
@@ -482,10 +497,11 @@ class RedisCacheImpl implements RedisCache {
           seenLockToken = null
           continue
         }
-        if (lockAlive !== seenLockToken) {
-          seenLockToken = lockAlive
-          deadline = Date.now() + 30_000
-        }
+        // Any live lock is progress (F-10): a leader renewing the
+        // same token under a slow factory extends the inactivity
+        // deadline; the 300s absolute cap still bounds the wait.
+        seenLockToken = lockAlive
+        deadline = Date.now() + 30_000
         if (Date.now() > absoluteDeadline) break
       }
       if (!acquired) {
@@ -533,9 +549,16 @@ class RedisCacheImpl implements RedisCache {
           // set() ran, undo only our own value (never a new
           // leader's different value) and fail instead of
           // returning a stale store as success.
-          const lostAfterStore =
-            lockLost ||
-            asString(await this.#cmd('GET', lockKey).catch(() => null)) !== token
+          let lostAfterStore = lockLost
+          if (!lostAfterStore) {
+            try {
+              lostAfterStore = asString(await this.#cmd('GET', lockKey)) !== token
+            } catch {
+              // Unknown != lost (F-11): a transient GET error must
+              // not delete a valid store.
+              lostAfterStore = false
+            }
+          }
           if (lostAfterStore) {
             const stored = await this.#readRaw(key).catch(() => undefined)
             // Per-store token, not value equality: a concurrent new
@@ -562,6 +585,13 @@ class RedisCacheImpl implements RedisCache {
     this.#inflight.set(key, pending)
     try {
       return await pending
+    } catch (error) {
+      // A lock-timeout failure ran no factory and served no hit:
+      // count it once as a miss for this caller (F-22).
+      if (error instanceof Error && error.message.includes('Timed out waiting for cache lock')) {
+        this.#misses += 1
+      }
+      throw error
     } finally {
       if (this.#inflight.get(key) === pending) this.#inflight.delete(key)
     }
@@ -1050,6 +1080,19 @@ class TcpRedisExecutor implements RedisExecutor {
         return
       }
       offset = parsed.next
+      // Protocol errors desync the stream (F-12): destroy the socket
+      // so every waiter on it rejects, instead of settling one
+      // waiter and reparsing the reply tail as new replies. Server
+      // `-ERR` replies stay per-command errors (stream-aligned).
+      if (
+        parsed.value instanceof Error &&
+        (parsed.value.message.startsWith('Redis protocol error') ||
+          parsed.value.message.startsWith('Unknown RESP'))
+      ) {
+        this.#buffers.delete(socket)
+        socket.destroy(parsed.value)
+        return
+      }
       // Bind replies to their socket generation (F-5): only the first waiter queued on this socket may consume this reply.
       const waiterIndex = this.#waiters.findIndex((w) => w.socket === socket)
       if (waiterIndex === -1) {
@@ -1140,9 +1183,15 @@ class TcpRedisExecutor implements RedisExecutor {
     // plain await-ensure + write would complete. #rawOn's
     // not-connected rejection happens before any byte is written,
     // so retrying it cannot duplicate a sent command.
+    let attempts = 0
     for (;;) {
       if (this.#closed) {
         throw new Error('Redis executor is closed')
+      }
+      // Bounded generation retries (F-13): an accept-then-close
+      // server must not pin the caller in a tight reconnect loop.
+      if (++attempts > 10) {
+        throw new Error('Redis socket is not connected after reconnect attempts')
       }
       // Await the (single, shared) handshake, then write only on
       // the socket generation #ensure() resolved with. If that

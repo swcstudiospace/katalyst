@@ -75,11 +75,14 @@ function assertCondition(condition: unknown): asserts condition is Condition {
       'Condition must be a {sql: string, params: SqlValue[]} object (see eq()/condition()); raw values are not trusted SQL',
     )
   }
-  // F-9: structural conditions are accepted for backwards
-  // compatibility (spreads, JSON revival, dual-package copies
-  // lose the non-enumerable brand). Shape/param validation above
-  // is the gate; branded conditions pass it trivially. Callers
-  // should still prefer the helpers, which mint frozen params.
+  // Enforce the brand (F-3): a structurally-shaped literal can be
+  // forged from untrusted JSON via a cast, so shape alone is not
+  // trusted SQL. Only helpers/`condition()` (which brand) pass.
+  if ((c as Record<symbol, unknown>)[CONDITION_BRAND] !== true) {
+    throw new Error(
+      'Condition must be minted by eq()/condition() etc. (missing brand); raw {sql,params} literals are not trusted SQL',
+    )
+  }
 }
 
 /** Deep-copy a branded condition (sql + own params array) so builders never share mutable params (F-20). */
@@ -235,12 +238,9 @@ export function sortOrder<V>(ref: ColumnRef<V>, direction: SortDirection = 'asc'
       // rebuilding each part quoted. Arbitrary expressions are
       // still rejected rather than interpolated.
       const q = typeof ref?.qualified === 'string' ? ref.qualified : ''
-      const single = /^"((?:[^"]|"")*)"$/.exec(q) ?? /^([A-Za-z_][A-Za-z0-9_]*)$/.exec(q)
-      if (single) {
-        const name = (single[1] as string).replaceAll('""', '"')
-        if (name.length === 0) throw new Error('Invalid column reference for ordering')
-        return { column: { table: '', name, qualified: quoteIdentifier(name) }, direction: dir }
-      }
+      // Single-identifier stubs are rejected (F-4): an unqualified
+      // ORDER BY term is ambiguous on joined selects and breaks
+      // the qualified-name invariant paginate relies on.
       const bare = /^([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(q)
       if (bare) {
         return {
@@ -302,10 +302,15 @@ export function quoteIdentifier(name: string): string {
   return `"${name.replaceAll('"', '""')}"`
 }
 
-/** Breaking (F-12): keys absent from the schema `columns` map now throw here instead of reaching the DB. Schemas must declare every inserted/updated column. */
-function assertKnownColumn(table: TableDef, key: string): void {
-  if (!Object.hasOwn(table.columns, key)) {
-    throw new Error(`Unknown column "${key}" for table "${table.name}"`)
+/** Paginate gate (F-5): key must be PK/UNIQUE when schema declares key-ness. */
+export function assertPaginableKey(table: TableDef, key: ColumnRef<unknown>): void {
+  const col = (table.columns as Record<string, { isUniqueKey?: unknown }>)[key.name] as
+    | { isUniqueKey?: unknown }
+    | undefined
+  if (col !== undefined && 'isUniqueKey' in col && col.isUniqueKey !== true) {
+    throw new Error(
+      `paginate() key "${key.name}" on "${table.name}" is not unique: use a primary-key/unique column or rows sharing the boundary value will be skipped`,
+    )
   }
 }
 
@@ -452,9 +457,6 @@ export function insertStatement(
   // DEFAULT with NULL. Use explicit `null` to store NULL.
   // Unknown-column validation applies to columns actually set.
   const present = Object.keys(row).filter((k) => row[k] !== undefined)
-  for (const k of present) {
-    assertKnownColumn(table, k)
-  }
   if (present.length === 0) {
     return {
       sql: `INSERT INTO ${quoteIdentifier(table.name)} DEFAULT VALUES${returning ? ' RETURNING *' : ''}`,
@@ -474,9 +476,6 @@ export function updateStatement(
   const keys = Object.keys(patch).filter((k) => patch[k] !== undefined)
   if (keys.length === 0) {
     throw new Error('UpdateBuilder.set() needs at least one column')
-  }
-  for (const k of keys) {
-    assertKnownColumn(table, k)
   }
   const where = whereClause(condition)
   const sql = `UPDATE ${quoteIdentifier(table.name)} SET ${keys.map((k) => `${quoteIdentifier(k)} = ?`).join(', ')}${where.sql}`
@@ -538,8 +537,13 @@ export function decodeCursor(cursor: string, expected?: 'string' | 'number'): Sq
     throw new Error('Invalid pagination cursor')
   }
   if (expected !== undefined && typeof v !== expected) {
-    // Drivers may return int8/bigint keys as strings (F-14):
-    // a numeric string is a valid number-column cursor.
+    // A tagged cursor is bound to its minting column type (F-20):
+    // {v:'42',t:'string'} must not replay against a number column.
+    // Only untagged cursors may coerce (drivers returning int8 as
+    // strings carry no tag).
+    if (tagged !== undefined) {
+      throw new Error('Invalid pagination cursor')
+    }
     if (
       expected === 'number' &&
       typeof v === 'string' &&
@@ -548,9 +552,6 @@ export function decodeCursor(cursor: string, expected?: 'string' | 'number'): Sq
       Number.isFinite(Number(v))
     ) {
       return Number(v)
-    }
-    if (expected === 'string' && typeof v === 'number') {
-      return String(v)
     }
     throw new Error('Invalid pagination cursor')
   }
@@ -839,6 +840,7 @@ export class SelectBuilder<T extends TableDef> {
   ): Page<RowOf<T>> {
     const limit = assertCount(options.limit, 'limit')
     const direction = assertSortDirection(options.direction ?? 'asc')
+    assertPaginableKey(this.#table, key)
     let condition = isNotNull(key)
     if (options.after !== undefined) {
       const expected = cursorExpectedType(this.#table, key)

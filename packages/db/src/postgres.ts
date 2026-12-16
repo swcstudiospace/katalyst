@@ -3,6 +3,7 @@ import type { RunResult, SqlValue } from './index'
 import {
   and,
   assertCount,
+  assertPaginableKey,
   assertSortDirection,
   type Condition,
   countStatement,
@@ -183,7 +184,9 @@ function skipDollarQuotedEnd(sql: string, i: number): number {
   if (!m) return -1
   const tag = m[0] as string
   const end = sql.indexOf(tag, i + tag.length)
-  return end === -1 ? sql.length : end + tag.length
+  // Unterminated dollar quote: do not skip to EOF (F-2) — that would
+  // mask a trailing `$n` from countDollarParams. Treat as no quote.
+  return end === -1 ? -1 : end + tag.length
 }
 
 export function toPostgresPlaceholders(sql: string): string {
@@ -269,12 +272,12 @@ export function toPostgresPlaceholders(sql: string): string {
       const operandIsKeyword = CLAUSE_KEYWORDS.has(operandWord)
       const hasOperand =
         !operandIsKeyword &&
-        operand === "'" ||
-        operand === '"' ||
-        operand === '?' ||
-        operand === '(' ||
-        /[A-Za-z_$]/.test(operand) ||
-        /[0-9]/.test(operand)
+        (operand === "'" ||
+          operand === '"' ||
+          operand === '?' ||
+          operand === '(' ||
+          /[A-Za-z_$]/.test(operand) ||
+          /[0-9]/.test(operand))
       const hasOpSuffix = operand === '|' || operand === '&' || operand === '@'
       if (
         !prevWasPlaceholder &&
@@ -319,7 +322,21 @@ export function toPostgresPlaceholders(sql: string): string {
         continue
       }
       const prev = out[out.length - 1] ?? ''
-      const isOperator = '><|&?@#'.includes(next) || '<@|&'.includes(prev)
+      // `@` is a PG operator (`@>`, `<@`, `@@`, `@?`, `?@`) when it
+      // follows a value or another operator char, or precedes one;
+      // it is a named `@param` only in operand position (after a
+      // clause keyword, `=`/`,`/`(`/operator expecting a value).
+      let pw = out.length - 1
+      while (pw >= 0 && /\s/.test(out[pw] as string)) pw -= 1
+      let ws = pw
+      while (ws >= 0 && /[A-Za-z0-9_]/.test(out[ws] as string)) ws -= 1
+      const prevWordAt = out.slice(ws + 1, pw + 1).toUpperCase()
+      const inOperandPosition =
+        pw < 0 ||
+        CLAUSE_KEYWORDS.has(prevWordAt) ||
+        '(,=<>!+-*/%'.includes(out[pw] as string)
+      const isOperator =
+        !inOperandPosition || '><|&?@#'.includes(next) || '<@|&'.includes(prev)
       if (!isOperator && /[A-Za-z_]/.test(next)) {
         throw new Error(
           'Postgres adapter takes positional (?) parameters only; named @param placeholders are a SQLite idiom',
@@ -404,6 +421,16 @@ interface TxFrame {
   active: boolean
   parent: TxFrame | undefined
   childTail: Promise<void>
+  done: Promise<void>
+  finish: () => void
+}
+
+function makeFrame(depth: number, parent: TxFrame | undefined): TxFrame {
+  let finish: () => void = () => undefined
+  const done = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  return { depth, active: true, parent, childTail: Promise.resolve(), done, finish }
 }
 
 class PostgresDatabase implements AsyncDatabase {
@@ -535,13 +562,9 @@ class PostgresDatabase implements AsyncDatabase {
           if (!this.#isLive(ctx)) {
             continue
           }
+          this.#assertUsable()
           const name = savepointName(++this.#savepointSeq)
-          const frame: TxFrame = {
-            depth: ctx.depth + 1,
-            active: true,
-            parent: ctx,
-            childTail: Promise.resolve(),
-          }
+          const frame = makeFrame(ctx.depth + 1, ctx)
           try {
             await this.#client.query(`SAVEPOINT ${name}`)
           } catch (error) {
@@ -608,23 +631,31 @@ class PostgresDatabase implements AsyncDatabase {
       this.#txTail = slot.current
       try {
         await slot.prior
+        this.#assertUsable()
         const nowCtx = this.#als.getStore()
         if (nowCtx !== undefined && this.#isLive(nowCtx)) {
           continue
         }
         if (this.#runningTop !== undefined) {
-          // Leaked-context caller arriving while a fresh transaction
-          // is active (F-23): re-enqueue as top-level instead of
-          // throwing, mirroring the nested path's `continue`.
-          continue
+          // Wait for the running top-level tx while holding this
+          // slot (F-18): re-enqueuing at the tail starves/livelocks
+          // under a leaked-context caller hammering transaction().
+          await this.#runningTop.done
+          const afterCtx = this.#als.getStore()
+          if (afterCtx !== undefined && this.#isLive(afterCtx)) {
+            continue
+          }
+          this.#assertUsable()
         }
-        await this.#client.query('BEGIN')
-        const frame: TxFrame = {
-          depth: 1,
-          active: true,
-          parent: undefined,
-          childTail: Promise.resolve(),
+        try {
+          await this.#client.query('BEGIN')
+        } catch (error) {
+          // BEGIN may have taken effect server-side despite the
+          // client error (F-18): session state is unknown, break it
+          // so no later BEGIN nests inside a leaked transaction.
+          throw this.#markBroken(error)
         }
+        const frame = makeFrame(1, undefined)
         this.#runningTop = frame
         let result: T | undefined
         let primary: unknown
@@ -639,8 +670,12 @@ class PostgresDatabase implements AsyncDatabase {
         let cleanup: unknown
         let hasCleanup = false
         try {
-          if (!hasPrimary) {
+          if (!hasPrimary && this.#broken === undefined) {
             await this.#client.query('COMMIT')
+          } else if (!hasPrimary) {
+            // Session broke during fn (F-19): never COMMIT work the
+            // client believes broken — roll back instead.
+            await this.#client.query('ROLLBACK')
           } else {
             try {
               await this.#client.query('ROLLBACK')
@@ -654,6 +689,7 @@ class PostgresDatabase implements AsyncDatabase {
           cleanup = e
         } finally {
           this.#runningTop = undefined
+          frame.finish()
         }
         if (hasCleanup) {
           const broken = this.#markBroken(cleanup)
@@ -839,6 +875,7 @@ export class AsyncSelectBuilder<T extends TableDef> {
   ): Promise<Page<RowOf<T>>> {
     const limit = assertCount(options.limit, 'limit')
     const direction = assertSortDirection(options.direction ?? 'asc')
+    assertPaginableKey(this.#table, key)
     let condition: Condition = isNotNull(key)
     if (options.after !== undefined) {
       const expected = cursorExpectedType(this.#table, key)

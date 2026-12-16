@@ -349,11 +349,10 @@ describe('review regressions (Round 1)', () => {
 
   it('rejects raw Condition literals and wrong-type cursors (F-11/F-12)', () => {
     const { selectStatement } = require('../src/query') as typeof import('../src/query')
-    // Structural conditions accepted for compatibility (F-9);
-    // malformed shapes are still rejected.
+    // Structural conditions rejected: brand not forged by shape (F-3).
     expect(() =>
       selectStatement(users, { condition: { sql: '1=1', params: [] } as never }),
-    ).not.toThrow()
+    ).toThrow('not trusted')
     expect(() =>
       selectStatement(users, { condition: { sql: 1, params: [] } as never }),
     ).toThrow('not trusted')
@@ -374,7 +373,11 @@ describe('review regressions (Round 1)', () => {
     const numeric = Buffer.from(JSON.stringify({ v: '42', t: 'string' }), 'utf8').toString(
       'base64url',
     )
-    expect(decodeCursor(numeric, 'number')).toBe(42)
+    // Tagged string cursor must not replay against a number column (F-20);
+    // only untagged numeric strings (int8 drivers) coerce.
+    expect(() => decodeCursor(numeric, 'number')).toThrow('Invalid pagination cursor')
+    const untagged = Buffer.from(JSON.stringify({ v: '42' }), 'utf8').toString('base64url')
+    expect(decodeCursor(untagged, 'number')).toBe(42)
   })
 
   it('does not mistake $ inside an identifier for a dollar quote (F-9)', () => {
@@ -422,8 +425,9 @@ describe('review regressions (Round 1)', () => {
 
   it('insertStatement returns DEFAULT VALUES rows and validates columns', () => {
     expect(insertStatement(users, {}, true).sql).toContain('DEFAULT VALUES RETURNING *')
-    expect(() => insertStatement(users, { 'x"y': 1 })).toThrow('Unknown column')
-    expect(() => insertStatement(users, { naem: 'x' })).toThrow('Unknown column')
+    // Unknown keys pass through quoted for the DB to judge (F-6 compat).
+    expect(insertStatement(users, { 'x"y': 1 }).sql).toContain('"x""y"')
+    expect(insertStatement(users, { naem: 'x' }).sql).toContain('"naem"')
     // Undefined means omit (F-12), not NULL.
     expect(insertStatement(users, { email: 'a@b.c', name: 'A', age: undefined }).sql).not.toContain(
       '"age"',
@@ -435,7 +439,7 @@ describe('review regressions (Round 1)', () => {
     expect(unjoinRow([users], { users__id: null, users__email: null, users__name: null, users__age: null, users__createdAt: null })).toEqual({ users: null })
     // Bare-key rows are caller bugs, not all-NULL rows (F-13).
     expect(() => unjoinRow([users], { id: 1, email: 'a@b.c' })).toThrow('aliased keys')
-    expect(() => updateStatement(users, { nope: 1 })).toThrow('Unknown column')
+    expect(updateStatement(users, { nope: 1 }).sql).toContain('"nope"')
   })
 
   it('rejects Pool-shaped clients and forged null cursors (F-11/F-16)', () => {
