@@ -454,8 +454,10 @@ describe('review regressions (Round 1)', () => {
     // only untagged numeric strings (int8 drivers) coerce.
     expect(() => decodeCursor(numeric, 'number')).toThrow('Invalid pagination cursor')
     const untagged = Buffer.from(JSON.stringify({ v: '42' }), 'utf8').toString('base64url')
-    // Untagged numeric strings do not coerce across column types.
-    expect(() => decodeCursor(untagged, 'number')).toThrow('Invalid pagination cursor')
+    // Legacy untagged numeric strings are unambiguous for number columns.
+    expect(decodeCursor(untagged, 'number')).toBe(42)
+    const paddedNum = Buffer.from(JSON.stringify({ v: '0042' }), 'utf8').toString('base64url')
+    expect(decodeCursor(paddedNum, 'number')).toBe(42)
   })
 
   it('does not mistake $ inside an identifier for a dollar quote (F-9)', () => {

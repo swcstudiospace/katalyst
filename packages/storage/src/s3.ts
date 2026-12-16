@@ -172,19 +172,12 @@ const NS_PREFIX = String.raw`(?:[A-Za-z_][\w.-]*:)?`
  * True only for an S3 error *document* (F-3/F-13): an XML
  * declaration followed by `<Error>`, or `<Error><Code>` at the
  * very start of the (trimmed) body — never a `<Error>` occurring
- * later in a legitimate payload (echoed XML, a CDATA key). A
- * present non-XML content-type also rules it out, so binary /
- * non-XML 200 bodies are never misclassified (callers should
- * skip reading those bodies entirely).
+ * later in a legitimate payload (echoed XML, a CDATA key). The
+ * check is body-anchored regardless of content-type: a 200 with
+ * text/plain/octet-stream carrying an error document is still an
+ * error, while binary payloads not starting with one are safe.
  */
-function isS3ErrorDocument(body: string, contentType: string | null): boolean {
-  if (
-    contentType !== null &&
-    contentType.trim() !== '' &&
-    !contentType.toLowerCase().includes('xml')
-  ) {
-    return false
-  }
+function isS3ErrorDocument(body: string): boolean {
   const trimmed = body.replace(/^﻿/, '').trimStart()
   const errorOpen = String.raw`<${NS_PREFIX}Error(?:\s[^>]*)?>`
   if (new RegExp(String.raw`^<\?xml[^>]*\?>\s*${errorOpen}`).test(trimmed)) {
@@ -539,31 +532,19 @@ class S3Storage implements StorageAdapter {
       headers: options?.contentType ? { 'content-type': options.contentType } : {},
     })
     // Some S3-compatible stores return 200 with an <Error> body on PUT (F-20).
-    // Only an anchored S3 error document counts (F-3): a legitimate
-    // XML/binary 200 body mentioning <Error> anywhere is a success,
-    // and a non-XML content-type body is never read as text at all.
-    // F-14: an unknown (absent or chunked) length is probed too, read through
-    // textUpTo so at most the first 64 KiB is ever buffered; only a declared
-    // length over that bound skips the probe (F-7/F-10).
-    const putContentType = response.headers.get('content-type')
-    const looksXml =
-      putContentType === null ||
-      putContentType.trim() === '' ||
-      putContentType.toLowerCase().includes('xml')
+    // Only an anchored S3 error document counts (F-3), but probe regardless
+    // of content-type: text/plain/octet-stream error documents must not
+    // pass as success. Read through textUpTo (first 64 KiB, where an
+    // <Error> document starts); a failed read does not fail a committed PUT.
     const probeLimit = 64 * 1024
-    // F-20: always probe (bounded to the first 64KiB, where an
-    // <Error> document starts) regardless of declared length — a
-    // padded/oversized error body must not skip detection.
-    if (looksXml) {
-      let putBody: string | undefined
-      try {
-        putBody = await response.textUpTo(probeLimit)
-      } catch {
-        putBody = undefined
-      }
-      if (putBody !== undefined && isS3ErrorDocument(putBody, putContentType)) {
-        throw new StorageError('s3_error', `S3 PUT ${key} failed`)
-      }
+    let putBody: string | undefined
+    try {
+      putBody = await response.textUpTo(probeLimit)
+    } catch {
+      putBody = undefined
+    }
+    if (putBody !== undefined && isS3ErrorDocument(putBody)) {
+      throw new StorageError('s3_error', `S3 PUT ${key} failed`)
     }
     // Prefer server timestamps when the store sends them (F-19);
     // otherwise fall back to the client clock.
@@ -614,7 +595,7 @@ class S3Storage implements StorageAdapter {
         },
       })
       const xml = await response.text()
-      if (isS3ErrorDocument(xml, response.headers.get('content-type'))) {
+      if (isS3ErrorDocument(xml)) {
         throw new StorageError('s3_error', 'S3 list failed')
       }
       // A ListObjectsV2 reply must carry the ListBucketResult root

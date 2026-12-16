@@ -583,14 +583,15 @@ class PostgresDatabase implements AsyncDatabase {
             continue
           }
           this.#assertUsable()
-          const name = savepointName(++this.#savepointSeq)
+          const savepointId = ++this.#savepointSeq
+          const name = savepointName(savepointId)
           const frame = makeFrame(ctx.depth + 1, ctx)
           try {
             await this.#client.query(`SAVEPOINT ${name}`)
           } catch (error) {
-            // Deactivate/finish the never-started frame so no stale
-            // live frame can wedge sibling waiters on childTail;
-            // the slot release in finally still runs.
+            // Never-created savepoint: hand its id back (guarded so a
+            // concurrent allocation is never rewound) and finish the frame.
+            if (this.#savepointSeq === savepointId) this.#savepointSeq -= 1
             frame.active = false
             frame.finish()
             throw error
@@ -638,13 +639,16 @@ class PostgresDatabase implements AsyncDatabase {
             hasCleanup = true
             cleanup = e
           } finally {
+            frame.finish()
           }
           if (hasCleanup) {
-            const broken = this.#markBroken(cleanup)
+            this.#markBroken(cleanup)
             if (hasPrimary) {
               throw primary
             }
-            throw broken
+            // Surface the RELEASE/rollback failure itself, not the
+            // session-broken wrapper, preserving diagnostic context.
+            throw cleanup
           }
           if (hasPrimary) {
             throw primary

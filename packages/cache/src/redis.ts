@@ -1462,6 +1462,12 @@ class TcpRedisExecutor implements RedisExecutor {
     if (state.length > MAX_BUFFERED_BYTES) {
       this.#buffers.delete(socket)
       const overflow = new Error('Redis protocol error: buffered reply exceeds maximum size')
+      // Clear generation pointers synchronously (as #onSocketDown does):
+      // a concurrent execute() before 'close' must not obtain this socket.
+      const established = this.#socket === socket
+      if (this.#socket === socket) this.#socket = undefined
+      if (this.#connectingSocket === socket) this.#connectingSocket = undefined
+      if (established) this.#connecting = undefined
       this.#rejectSocketWaiters(socket, overflow)
       socket.destroy(overflow)
       return

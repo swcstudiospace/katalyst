@@ -288,14 +288,19 @@ export function quoteIdentifier(name: string): string {
   return `"${name.replaceAll('"', '""')}"`
 }
 
-/** Paginate gate (F-5): key must be PK/UNIQUE when schema declares key-ness. */
+/**
+ * Paginate gate: the key column must exist in the schema. Uniqueness
+ * declared here (PK/UNIQUE) is preferred — a non-unique key can skip
+ * rows sharing the boundary value — but not required: uniqueness may
+ * live only in migration DDL, and schema metadata alone must not make
+ * an otherwise valid table unpaginatable. Callers choosing a
+ * non-unique key accept that boundary behaviour.
+ */
 export function assertPaginableKey(table: TableDef, key: ColumnRef<unknown>): void {
-  const col = (table.columns as Record<string, { isUniqueKey?: unknown }>)[key.name] as
-    | { isUniqueKey?: unknown }
-    | undefined
-  if (col === undefined || col.isUniqueKey !== true) {
+  const col = (table.columns as Record<string, unknown>)[key.name]
+  if (col === undefined) {
     throw new Error(
-      `paginate() key "${key.name}" on "${table.name}" is not unique: use a primary-key/unique column or rows sharing the boundary value will be skipped`,
+      `paginate() key "${key.name}" on "${table.name}" is not a known column`,
     )
   }
 }
@@ -548,20 +553,39 @@ export function decodeCursor(cursor: string, expected?: 'string' | 'number'): Sq
     throw new Error('Invalid pagination cursor')
   }
   if (expected !== undefined && typeof v !== expected) {
-    // No coercion, tagged or untagged: an untagged '42' minted for
-    // a string column must not replay against a number column.
-    // int8-as-string drivers are normalized at encode time by
-    // cursorValueForEncode(value, expected), which tags numbers.
+    // Legacy untagged numeric-string cursors ('42', incl. driver forms
+    // '0042'/'42.0') are unambiguous for a number column: coerce them.
+    // Tagged cursors stay bound above (tagged 'string' vs number rejects).
+    if (tagged === undefined && expected === 'number' && typeof v === 'string') {
+      const coerced = coerceNumericString(v)
+      if (coerced !== undefined) return coerced
+    }
     throw new Error('Invalid pagination cursor')
   }
   return v as SqlValue
 }
 
+/** Coerce an integer/decimal driver string to number (or bigint beyond 2^53); undefined when not numeric. Handles leading zeros/'42.0'. */
+function coerceNumericString(v: string): SqlValue | undefined {
+  if (/^-?\d+$/.test(v)) {
+    const bi = BigInt(v)
+    return bi >= BigInt(Number.MIN_SAFE_INTEGER) && bi <= BigInt(Number.MAX_SAFE_INTEGER)
+      ? Number(bi)
+      : bi
+  }
+  if (/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(v)) {
+    const n = Number(v)
+    return Number.isFinite(n) ? n : undefined
+  }
+  return undefined
+}
+
 /** Normalize a fetched key for `encodeCursor`: integer strings/bigints become number when exactly representable, otherwise a real bigint tagged 'bigint' so decodeCursor(..., 'number') round-trips int8 keys beyond 2^53 (F-6). */
 export function cursorValueForEncode(value: unknown, expected?: 'string' | 'number'): SqlValue {
   const v = typeof value === 'bigint' ? String(value) : value
-  if (expected === 'number' && typeof v === 'string' && /^-?(0|[1-9]\d*)$/.test(v)) {
-    return String(Number(v)) === v ? Number(v) : BigInt(v)
+  if (expected === 'number' && typeof v === 'string') {
+    const coerced = coerceNumericString(v)
+    if (coerced !== undefined) return coerced
   }
   if (typeof value === 'bigint' && expected !== 'string') {
     return value
