@@ -338,11 +338,6 @@ class S3Storage implements StorageAdapter {
       return null
     }
     const bytes = new Uint8Array(await response.arrayBuffer())
-    // 200-with-<Error> bodies (F-17) are errors, not object bytes.
-    const head = new TextDecoder().decode(bytes.subarray(0, 512))
-    if (/^\s*(?:<\?xml[^>]*>\s*)?<Error[\s>]/.test(head)) {
-      throw new StorageError('s3_error', `S3 GET ${key} failed: ${head.slice(0, 200)}`)
-    }
     return bytes
   }
 

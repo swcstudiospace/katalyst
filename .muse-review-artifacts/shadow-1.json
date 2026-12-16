@@ -1,10 +1,10 @@
 {
-  "briefHash": "1a21032bc1c06e1d44c851a2d0a60bd7051b39cac7ca8398a948c43035f3cd44",
+  "briefHash": "8f51ff086c3ed30a8b9c4cfe49e103529974b40d85d0536f21226636caad388f",
   "verdict": {
-    "briefHash": "1a21032bc1c06e1d44c851a2d0a60bd7051b39cac7ca8398a948c43035f3cd44",
+    "briefHash": "8f51ff086c3ed30a8b9c4cfe49e103529974b40d85d0536f21226636caad388f",
     "repo": "swcstudiospace/katalyst",
     "pr": 35,
-    "headSha": "8b3e1d388c53a50b675a5f693b06083d6b0becf8",
+    "headSha": "1ecc4c6d7a997b4ba82d92631a021fd600b6ccce",
     "round": 1,
     "score": {
       "score": 4,
@@ -25,13 +25,13 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "8b3e1d388c53a50b675a5f693b06083d6b0becf8",
+        "headSha": "1ecc4c6d7a997b4ba82d92631a021fd600b6ccce",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "packages/db/src/postgres.ts",
-          "lineStart": 569,
+          "lineStart": 588,
           "side": "RIGHT"
         },
         "title": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become",
@@ -183,8 +183,8 @@
         }
       ]
     },
-    "synthesisAt": 1797414938418,
-    "signature": "b98347367da3e70486c8d1a2e5482c98a7ebd32efac833c8087a3fdaef14179e"
+    "synthesisAt": 1797415911292,
+    "signature": "a487267802c4d3568ef89feae12776cf0cf5b348e95190757e75370aeaaea58a"
   },
   "panelScore": {
     "score": 4,
@@ -201,13 +201,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 1.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 19,
-    "openMinors": 4,
+    "openMajors": 3,
+    "openMinors": 1,
     "openNits": 1,
-    "minorDeduction": 2,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -239,29 +239,10 @@
     ],
     "panelOnly": [],
     "incumbentOnly": [
-      "packages/cache/src/index.ts|correctness|MemoryCache getOrSet leader-success path: after pending resolves, if a concurrent delete() removed the entry, code conti",
-      "packages/cache/src/index.ts|correctness|MemoryCache getOrSet waiter path returns liveNow.value as T even when liveNow.value is undefined (concurrent set(key, un",
-      "packages/cache/src/redis.ts|correctness|RESP parser expects CRLF via indexOf('\\r\\n') for the type line; a server emitting bare LF or split CRLF across chunks re",
-      "packages/cache/src/redis.ts|correctness|Redis #readRaw deletes corrupt/wrong-type envelopes and #live then calls #purgeStaleMembership, silently treating corrup",
-      "packages/cache/src/redis.ts|correctness|Redis #setImpl always sends PX String(Math.trunc(ttlMs)) but envelope expiry e uses clock+Math.trunc(ttlMs) computed at ",
-      "packages/cache/src/redis.ts|correctness|Redis lock fencing after store: initial currentLock check treats GET failure (catch=>null) as lock lost and throws, whil",
-      "packages/cache/src/redis.ts|runtime|Redis getOrSet lock polling extends deadline whenever any live lock is seen (deadline = Date.now()+30_000 on every sight",
-      "packages/cache/src/redis.ts|runtime|TcpRedisExecutor execute() loops for(;;) on 'socket is not connected' and on socket-replacement after #ensure with attem",
-      "packages/cache/src/redis.ts|security|TcpRedisExecutor #onData: when parseResp returns protocol Error it destroys socket but nested array parsing in parseResp",
-      "packages/cache/test/redis.test.ts|test-quality|Cache contract test for stats hits:5 misses:1 relies on Redis getOrSet polling peeks being stat-neutral; #peek with touc",
-      "packages/db/src/postgres.ts|correctness|Postgres savepoint cleanup on primary error: ROLLBACK TO then RELEASE is attempted even if ROLLBACK TO fails; RELEASE af",
-      "packages/db/src/postgres.ts|correctness|exec() guard: countDollarParams on original sql rejects any $n outside literals, but toPostgresPlaceholders translates ?",
-      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders mangles valid PG SQL: JSONB ?| ? after cast/placeholder and col ?| ? shapes are handled only via ",
-      "packages/db/src/postgres.ts|runtime|Postgres nested transaction: sibling serialization awaits slot.prior inside try whose finally releases slot; if prior ne",
-      "packages/db/src/postgres.ts|security|Savepoint name interpolation `SAVEPOINT ${name}` flagged by Opengrep: name is validated safe integer katalyst_tx_<digits",
-      "packages/db/src/query.ts|correctness|insertStatement/updateStatement now omit undefined values and pass unknown columns through quoted (assertKnownColumn rem",
-      "packages/db/src/query.ts|correctness|paginate/orderBy with duplicate keys: paginate filters key > last / key < last and orders only by single key; with non-u",
-      "packages/db/src/query.ts|correctness|sortOrder legacy-stub path accepts bare table.column and quoted qualified, synthesizing {table:'', qualified:...} shape ",
-      "packages/db/src/query.ts|security|Condition brand is Symbol-keyed but assertCondition checks (c as Record<symbol,unknown>)[CONDITION_BRAND]!==true; any co",
-      "packages/db/src/query.ts|security|decodeCursor numeric-string coercion: for expected='number' and untagged v='42' code returns Number(v) before type-tag c",
-      "packages/storage/src/s3.ts|correctness|S3 #request signs host from constructor-parsed endpointUrl.host (with explicit port preservation) but transmits URL buil",
-      "packages/storage/src/s3.ts|correctness|S3 list(): xmlValues regex `<Key>(?:<!\\[CDATA\\[...\\]>|([^<]*))</Key>` - current pattern uses [^<]* for non-CDATA, so a k",
-      "packages/storage/src/s3.ts|correctness|S3 put() reads await response.text() to check for <Error>; for real fetch Response text() consumes body (fine here) but "
+      "packages/cache/src/redis.ts|correctness|Dead-TTL set path unconditionally increments expirations even when no prior entry existed (old === undefined after #read",
+      "packages/cache/src/redis.ts|runtime|expectedReplyBytes() references an undefined `lineEnd` variable when handling $-prefixed bulk replies (it destructures o",
+      "packages/db/src/postgres.ts|correctness|Top-level transaction success path: when the session was marked broken during fn but fn swallowed the error and returned",
+      "packages/storage/src/s3.ts|correctness|get() on a 200 response sniffs the first 512 bytes for `<?xml...?><Error>` and throws s3_error. A legitimately stored ob"
     ]
   },
   "perLens": [
@@ -291,7 +272,7 @@
       "raised": 1,
       "matched": 1,
       "precision": 1,
-      "recall": 0.041666666666666664
+      "recall": 0.2
     },
     {
       "lens": "adversary",
@@ -302,7 +283,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-35-8b3e1d388c53",
+    "runId": "ci-swcstudiospace/katalyst-35-1ecc4c6d7a99",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

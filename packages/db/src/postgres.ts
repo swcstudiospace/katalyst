@@ -733,6 +733,9 @@ class PostgresDatabase implements AsyncDatabase {
         if (hasPrimary) {
           throw primary
         }
+        if (this.#broken !== undefined) {
+          throw this.#broken
+        }
         return result as T
       } finally {
         slot.release()

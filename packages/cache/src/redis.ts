@@ -326,8 +326,9 @@ class RedisCacheImpl implements RedisCache {
       await this.#remove(key, old)
       if (old === undefined) {
         await this.#purgeStaleMembership(key)
+      } else {
+        this.#expirations += 1
       }
-      this.#expirations += 1
       return
     }
     const expiresAt = px === undefined ? null : this.#clock.now() + px
@@ -831,7 +832,7 @@ function expectedReplyBytes(buffer: Buffer, start: number): number | null {
   const afterLine = le.afterLine - start
   if (type === '+' || type === '-' || type === ':') return afterLine
   if (type === '$') {
-    const length = Number.parseInt(buffer.toString('utf8', start + 1, lineEnd), 10)
+    const length = Number.parseInt(buffer.toString('utf8', start + 1, le.lineEnd), 10)
     if (Number.isInteger(length) && length >= 0) return afterLine + length + 2
   }
   return null
