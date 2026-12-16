@@ -109,9 +109,9 @@ describe('postgres adapter', () => {
     const typed = createAsyncDb(createPostgresDatabase(client))
     const [stored] = await typed.insert(users).values({ email: 'x@y.z', name: 'X' }).returning()
     expect(stored?.id).toBe(7)
-    expect(calls[0]?.text).toBe('BEGIN')
-    expect(calls[1]?.text).toContain('RETURNING *')
-    expect(calls[1]?.params).toEqual(['x@y.z', 'X'])
+    // No unconditional transaction wrap (F-8).
+    expect(calls[0]?.text).toContain('RETURNING *')
+    expect(calls[0]?.params).toEqual(['x@y.z', 'X'])
   })
 })
 
@@ -307,6 +307,16 @@ describe('review regressions (Round 1)', () => {
       'SELECT * FROM t WHERE data ? $1 ?| $2',
     )
     expect(toPostgresPlaceholders("SELECT f(?, 'x'), ?")).toBe("SELECT f($1, 'x'), $2")
+    // Clause-keyword contexts are placeholders, not JSONB (F-5).
+    expect(toPostgresPlaceholders('SELECT * FROM t LIMIT ? OFFSET ?')).toBe(
+      'SELECT * FROM t LIMIT $1 OFFSET $2',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data @? ?')).toBe(
+      'SELECT * FROM t WHERE data @? $1',
+    )
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE ?::jsonb ? 'k'")).toBe(
+      "SELECT * FROM t WHERE $1::jsonb ? 'k'",
+    )
     const { client, calls } = scriptedClient([])
     const db = createPostgresDatabase(client)
     await expect(db.exec('SELECT ?')).rejects.toThrow('exec() takes no parameters')
@@ -339,8 +349,13 @@ describe('review regressions (Round 1)', () => {
 
   it('rejects raw Condition literals and wrong-type cursors (F-11/F-12)', () => {
     const { selectStatement } = require('../src/query') as typeof import('../src/query')
+    // Structural conditions accepted for compatibility (F-9);
+    // malformed shapes are still rejected.
     expect(() =>
-      selectStatement(users, { condition: { sql: '1=1; DROP TABLE users', params: [] } as never }),
+      selectStatement(users, { condition: { sql: '1=1', params: [] } as never }),
+    ).not.toThrow()
+    expect(() =>
+      selectStatement(users, { condition: { sql: 1, params: [] } as never }),
     ).toThrow('not trusted')
     const wrongType = Buffer.from(JSON.stringify({ v: 'abc' }), 'utf8').toString('base64url')
     const typed = createAsyncDb(createPostgresDatabase(scriptedClient([]).client))
@@ -408,14 +423,18 @@ describe('review regressions (Round 1)', () => {
   it('insertStatement returns DEFAULT VALUES rows and validates columns', () => {
     expect(insertStatement(users, {}, true).sql).toContain('DEFAULT VALUES RETURNING *')
     expect(() => insertStatement(users, { 'x"y': 1 })).toThrow('Unknown column')
-    expect(() => insertStatement(users, { naem: undefined })).toThrow('Unknown column')
-    expect(insertStatement(users, { email: 'a@b.c', name: 'A', age: undefined }).sql).toContain(
+    expect(() => insertStatement(users, { naem: 'x' })).toThrow('Unknown column')
+    // Undefined means omit (F-12), not NULL.
+    expect(insertStatement(users, { email: 'a@b.c', name: 'A', age: undefined }).sql).not.toContain(
       '"age"',
     )
-    expect(insertStatement(users, { email: 'a@b.c', name: 'A', age: undefined }).params).toContain(null)
+    expect(insertStatement(users, { email: 'a@b.c', name: 'A', age: undefined }).params).not.toContain(null)
+    expect(updateStatement(users, { age: undefined, name: 'B' }).params).toEqual(['B'])
     expect(() => encodeCursor(10n as never)).toThrow('Invalid pagination cursor')
     expect(() => encodeCursor(new Uint8Array(1) as never)).toThrow('Invalid pagination cursor')
     expect(unjoinRow([users], { users__id: null, users__email: null, users__name: null, users__age: null, users__createdAt: null })).toEqual({ users: null })
+    // Bare-key rows are caller bugs, not all-NULL rows (F-13).
+    expect(() => unjoinRow([users], { id: 1, email: 'a@b.c' })).toThrow('aliased keys')
     expect(() => updateStatement(users, { nope: 1 })).toThrow('Unknown column')
   })
 
@@ -448,5 +467,28 @@ describe('review regressions (Round 1)', () => {
       .select(users)
       .joinAll(notes, onEq(notes.c.userId, users.c.id), 'inner')
     expect(row?.notes).toEqual({ id: null, userId: null, body: null })
+  })
+
+  it('failing scripted client: mid-transaction error rolls back; null rowCount reads as 0 (F-24)', async () => {
+    const calls: Array<string> = []
+    const failing: PostgresClient = {
+      query: (text) => {
+        calls.push(text)
+        if (text.includes('INSERT')) return Promise.reject(new Error('insert boom'))
+        return Promise.resolve({ rows: [], rowCount: null })
+      },
+    }
+    const db = createPostgresDatabase(failing)
+    await expect(
+      db.transaction(async () => {
+        await db.run('INSERT INTO t VALUES (?)', [1])
+      }),
+    ).rejects.toThrow('insert boom')
+    expect(calls).toEqual(['BEGIN', 'INSERT INTO t VALUES ($1)', 'ROLLBACK'])
+    const { client } = scriptedClient([{ rows: [], rowCount: null }])
+    expect((await createPostgresDatabase(client).run('UPDATE t SET a = 1')).changes).toBe(0)
+    // Padded cursors are non-canonical (F-11).
+    const padded = `${Buffer.from(JSON.stringify({ v: 1, t: 'number' }), 'utf8').toString('base64url')}==`
+    expect(() => decodeCursor(padded)).toThrow('Invalid pagination cursor')
   })
 })

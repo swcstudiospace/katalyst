@@ -48,12 +48,10 @@ export interface Cache {
    * once (concurrent callers share the in-flight call), caches
    * its result, and returns it. A rejected factory caches nothing.
    *
-   * A cached `undefined` is a hit: `getOrSet` returns it without
-   * re-running `factory` until expiry/delete. `get()` returns
-   * `undefined` for both a miss and a cached `undefined` — use
-   * `has()` to distinguish absence. (Breaking semantic change
-   * from versions that recomputed when the cached value was
-   * `undefined`.)
+   * A cached `undefined` is a miss (legacy semantics): `getOrSet`
+   * re-runs `factory` instead of serving the stored `undefined`
+   * forever. Use `has()` to distinguish a stored `undefined`
+   * from absence.
    */
   getOrSet<T>(key: string, factory: () => Promise<T> | T, options?: SetOptions): Promise<T>
   /** Remove every entry carrying `tag`; returns how many were removed. */
@@ -191,10 +189,10 @@ class MemoryCache implements Cache {
     // the check-and-set below is synchronous, so exactly one
     // waiter creates the retry pending and the rest await it (F-1).
     for (;;) {
-      // Peek at the live entry (not get()'s value) so a cached
-      // `undefined` is a hit, not a recompute.
+      // A cached `undefined` counts as a miss (legacy semantics,
+      // F-14): recompute below rather than serving it forever.
       const live = this.#liveTouch(key)
-      if (live !== undefined) {
+      if (live !== undefined && live.value !== undefined) {
         this.#hits += 1
         return live.value as T
       }

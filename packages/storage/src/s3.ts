@@ -115,12 +115,12 @@ function assertValidPrefix(prefix: string): void {
 function xmlValues(xmlIn: string, tag: string): Array<string> {
   // Accept prefixed tags (`<s3:Key>`) from namespaced stores (F-18).
   const xml = xmlIn.replace(
-    new RegExp(`<(/?)[A-Za-z_][\\w.-]*:${tag}(?=[\\s>])`, 'g'),
+    new RegExp(`<(/?)[A-Za-z_][\\w.-]*:${tag}(?=[\\s>/])`, 'g'),
     `<$1${tag}`,
   )
   const values: Array<string> = []
   const pattern = new RegExp(
-    `<${tag}(?:\\s[^>]*)?>(?:<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>|([^<]*))</${tag}>`,
+    `<${tag}(?:\\s[^>]*)?/>|<${tag}(?:\\s[^>]*)?>(?:<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>|([^<]*))</${tag}>`,
     'g',
   )
   for (const match of xml.matchAll(pattern)) {
@@ -136,6 +136,7 @@ class S3Storage implements StorageAdapter {
   readonly #signer: CapabilitySigner
   readonly #sessionToken: string | undefined
   readonly #pathPrefix: string
+  readonly #host: string
 
   constructor(options: S3StorageOptions) {
     // Bucket names that could normalize away in URL construction (F-16).
@@ -155,6 +156,7 @@ class S3Storage implements StorageAdapter {
     const endpointUrl = new URL(options.endpoint ?? `https://s3.${options.region}.amazonaws.com`)
     const pathPrefix = endpointUrl.pathname.replace(/\/+$/, '')
     this.#pathPrefix = pathPrefix
+    this.#host = endpointUrl.host
     this.#options = {
       bucket: options.bucket,
       region: options.region,
@@ -190,11 +192,14 @@ class S3Storage implements StorageAdapter {
     // F-7: sign the host of the exact URL handed to fetch (parsed
     // once via URL, so userinfo/default-port normalization matches
     // what platform fetch derives its Host header from).
-    const requestUrl = new URL(`${endpoint}${urlPath}${canonicalQuery ? `?${canonicalQuery}` : ''}`)
-    // Sign the URL-normalized pathname actually sent (F-16), not the pre-normalization path.
-    const canonicalUri = requestUrl.pathname
-    const url = requestUrl.href
-    const host = requestUrl.host
+    // Build the URL as a string (F-17): re-parsing through `new URL`
+    // would re-normalize percent-encodings/dot-segments, so the
+    // signed canonical URI could differ from the path sent. The
+    // endpoint origin+prefix were normalized once in the
+    // constructor; urlPath is already RFC3986-encoded per segment.
+    const canonicalUri = `${this.#pathPrefix}${urlPath}`
+    const url = `${endpoint}${urlPath}${canonicalQuery ? `?${canonicalQuery}` : ''}`
+    const host = this.#host
     const body = options.body ?? new Uint8Array(0)
     const payloadHash = sha256Hex(body)
     const { datetime, datestamp } = amzDateTime(this.#now())
@@ -214,7 +219,7 @@ class S3Storage implements StorageAdapter {
     }
     const signedNames = Object.keys(headers).sort()
     const canonicalHeaders = signedNames
-      .map((name) => `${name}:${(headers[name] ?? '').trim()}\n`)
+      .map((name) => `${name}:${(headers[name] ?? '').trim().replace(/\s+/g, ' ')}\n`)
       .join('')
     const canonicalRequest = [
       method,
@@ -281,12 +286,16 @@ class S3Storage implements StorageAdapter {
     if (/<Error[\s>]/.test(putBody)) {
       throw new StorageError('s3_error', `S3 PUT ${key} failed: ${putBody.slice(0, 200)}`)
     }
-    // updatedAt is the client clock here, not a server Last-Modified (F-20); use stat() for server time.
+    // Prefer server timestamps when the store sends them (F-19);
+    // otherwise fall back to the client clock.
+    const serverDate =
+      response.headers.get('last-modified') ?? response.headers.get('date')
+    const parsedServerDate = serverDate ? new Date(serverDate) : new Date(Number.NaN)
     return {
       key,
       size: bytes.byteLength,
-      contentType: options?.contentType ?? null,
-      updatedAt: this.#now(),
+      contentType: options?.contentType ?? response.headers.get('content-type'),
+      updatedAt: Number.isNaN(parsedServerDate.getTime()) ? this.#now() : parsedServerDate,
     }
   }
 
@@ -359,10 +368,15 @@ class S3Storage implements StorageAdapter {
         `S3 stat ${key} returned an invalid content-length: ${sizeHeader}`,
       )
     }
-    const parsedSize = sizeHeader === null ? Number.NaN : Number(sizeHeader.trim())
-    // Missing content-length (proxy-stripped) reads as size 0 rather
-    // than failing stat on an existing object (F-14).
-    const size = sizeHeader === null ? 0 : parsedSize
+    if (sizeHeader === null) {
+      // Missing content-length is a malformed HEAD response (F-20),
+      // not a 0-byte object: surface it instead of truncating size.
+      throw new StorageError(
+        's3_error',
+        `S3 stat ${key} returned an invalid content-length: (missing)`,
+      )
+    }
+    const size = Number(sizeHeader.trim())
     if (!Number.isFinite(size) || size < 0) {
       throw new StorageError(
         's3_error',

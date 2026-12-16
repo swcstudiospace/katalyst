@@ -218,7 +218,7 @@ describe('s3 adapter signing', () => {
     expect(seen[0]).toBe('https://example.test:9000/prefix/my%20bucket/a%20b.txt')
   })
 
-  it('stat returns size 0 when content-length is stripped (F-14)', async () => {
+  it('stat throws when content-length is stripped (F-20)', async () => {
     const noLength: S3Fetch = (_url, init) => {
       if (init.method === 'HEAD') return Promise.resolve(response(200, '', {}))
       return Promise.resolve(response(200))
@@ -230,7 +230,7 @@ describe('s3 adapter signing', () => {
       secretAccessKey: 's',
       fetch: noLength,
     })
-    expect((await storage.stat('x.txt'))?.size).toBe(0)
+    await expect(storage.stat('x.txt')).rejects.toMatchObject({ code: 's3_error' })
   })
 
   it('surfaces non-404 HTTP failures as StorageError', async () => {

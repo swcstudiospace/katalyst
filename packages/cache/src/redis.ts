@@ -13,7 +13,13 @@ import type { Cache, CacheStats, MemoryCacheOptions, SetOptions } from './index'
  * are per-instance (each instance owns its LRU/expiry indexes), so
  * N instances sharing one server/prefix can hold up to
  * N*maxEntries entries in total. Sharing a server does not share
- * capacity.
+ * capacity. Consequently `stats().size` counts only keys this
+ * instance has touched (it cannot query Redis synchronously),
+ * entries written by a dead instance are reclaimed only by their
+ * TTL, by `clear()` on their owner, or lazily when a live
+ * instance touches/invalidates the same key or tag — orphaned
+ * `t:*` membership for dead instances is dropped by
+ * `invalidateTag`, not eagerly swept.
  *
  * Transport is dependency-free: pass any `RedisExecutor` (an
  * existing client wrapper, or a test double), or let the
@@ -388,7 +394,8 @@ class RedisCacheImpl implements RedisCache {
     // Polling callers pass touch:false (F-4): repeated polls must
     // not INCR/ZADD on every 5ms tick, distorting LRU order.
     if (options?.touch !== false) await this.#touch(key)
-    if (env.u === 1) return { found: true, value: undefined as T }
+    // Cached undefined is a miss for getOrSet (legacy semantics, F-14).
+    if (env.u === 1) return { found: false }
     try {
       return { found: true, value: JSON.parse(env.v as string) as T }
     } catch {
@@ -410,6 +417,13 @@ class RedisCacheImpl implements RedisCache {
       }
       return value
     }
+    // Loop (F-2): the #inflight check below and the .set() after
+    // the leader IIFE are in one synchronous segment (no await
+    // between them in this iteration), so exactly one caller
+    // becomes leader. Waiters whose leader failed `continue` to
+    // re-peek/re-check instead of falling through past an await,
+    // which let several waiters each create a competing pending.
+    for (;;) {
     const cached = await this.#peek<T>(key, { touch: false })
     if (cached.found) return hit(cached.value)
     const existing = this.#inflight.get(key)
@@ -419,12 +433,8 @@ class RedisCacheImpl implements RedisCache {
         // the pending owner's hit closure.
         return hit((await existing) as T)
       } catch {
-        // Leader failed (e.g. lock lost): re-peek, then fall through
-        // and retry as leader in this process instead of propagating
-        // the leader's error to a waiter (F-3).
         if (this.#inflight.get(key) === existing) this.#inflight.delete(key)
-        const after = await this.#peek<T>(key, { touch: false })
-        if (after.found) return hit(after.value)
+        continue
       }
     }
     const pending = (async (): Promise<T> => {
@@ -438,15 +448,15 @@ class RedisCacheImpl implements RedisCache {
         (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.() ??
         `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
       const lockMs = 10_000
-      // Inactivity deadline, not a total-wait deadline: a leader
-      // renewing its lock (every lockMs/3) may legitimately run a
-      // slow factory for >30s, so each sighting of a live lock
-      // resets the deadline instead of dooming waiters to throw
-      // and race to become competing leaders.
+      // Inactivity deadline (F-1): renewed only when the lock
+      // token *changes* (a new leader took over — progress), not
+      // on every sighting of the same leader renewing its lock.
+      // A stuck leader renewing forever therefore hits the 30s
+      // deadline instead of extending it indefinitely.
       let deadline = Date.now() + 30_000
-      // Absolute cap independent of lock liveness (F-6): a leader
-      // renewing forever with a hung factory must not keep waiters
-      // polling forever; waiters time out and may retry the call.
+      let seenLockToken: string | null = null
+      // Absolute cap independent of lock liveness, checked before
+      // sleeping: token churn must not keep waiters polling forever.
       const absoluteDeadline = Date.now() + 300_000
       let acquired = false
       for (;;) {
@@ -463,14 +473,20 @@ class RedisCacheImpl implements RedisCache {
           // instead of running factory unlocked alongside a leader.
           throw error
         }
-        if (Date.now() > deadline) break
+        if (Date.now() > deadline || Date.now() > absoluteDeadline) break
         await new Promise((resolve) => setTimeout(resolve, 5))
         const after = await this.#peek<T>(key, { touch: false })
         if (after.found) return hit(after.value)
         const lockAlive = asString(await this.#cmd('GET', lockKey).catch(() => null))
-        if (lockAlive === null) continue
+        if (lockAlive === null) {
+          seenLockToken = null
+          continue
+        }
+        if (lockAlive !== seenLockToken) {
+          seenLockToken = lockAlive
+          deadline = Date.now() + 30_000
+        }
         if (Date.now() > absoluteDeadline) break
-        deadline = Date.now() + 30_000
       }
       if (!acquired) {
         const peeked = await this.#peek<T>(key, { touch: false })
@@ -548,6 +564,7 @@ class RedisCacheImpl implements RedisCache {
       return await pending
     } finally {
       if (this.#inflight.get(key) === pending) this.#inflight.delete(key)
+    }
     }
   }
 
@@ -737,6 +754,21 @@ function parseResp(
   return { value: new Error(`Unknown RESP type byte: ${type}`), next: afterLine }
 }
 
+/** Byte length of the reply at `start` when cheaply known ($ bulk / + - : lines), else null. Relative to `start`. */
+function expectedReplyBytes(buffer: Buffer, start: number): number | null {
+  if (start >= buffer.length) return null
+  const lineEnd = buffer.indexOf('\r\n', start)
+  if (lineEnd === -1) return null
+  const type = String.fromCharCode(buffer[start] ?? 0)
+  const afterLine = lineEnd + 2 - start
+  if (type === '+' || type === '-' || type === ':') return afterLine
+  if (type === '$') {
+    const length = Number.parseInt(buffer.toString('utf8', start + 1, lineEnd), 10)
+    if (Number.isInteger(length) && length >= 0) return afterLine + length + 2
+  }
+  return null
+}
+
 interface ResolvedConnection {
   host: string
   port: number
@@ -758,7 +790,11 @@ function safeDecodeURIComponent(value: string, source: string): string {
   try {
     return decodeURIComponent(value)
   } catch {
-    throw new Error(`Invalid Redis connection ${source}: malformed percent-encoding`)
+    // Userinfo only (F-16): a literal `%` in a password placed raw
+    // in the URL is not valid percent-encoding; pass it through
+    // untouched instead of failing/double-decoding. Database-index
+    // segments still fail the /^\d+$/ check in the caller.
+    return value
   }
 }
 
@@ -813,7 +849,11 @@ class TcpRedisExecutor implements RedisExecutor {
   #socket: Socket | undefined
   #connectingSocket: Socket | undefined
   #connecting: Promise<Socket> | undefined
-  readonly #buffers = new Map<Socket, Buffer>()
+  // (F-4) Chunks are accumulated without concatenating/reparsing
+  // on every arrival; `expected` is the byte length of the first
+  // incomplete reply when it is cheaply known (bulk/simple), so a
+  // large incomplete reply is only materialised once complete.
+  readonly #buffers = new Map<Socket, { chunks: Array<Buffer>; length: number; expected: number | null }>()
   readonly #waiters: Array<Waiter> = []
   #pending = 0
   #closed = false
@@ -923,6 +963,7 @@ class TcpRedisExecutor implements RedisExecutor {
         socket.destroy()
         throw error
       }
+
       // F-5: publish only if still the current generation — close()
       // clears #connectingSocket/#closed, so a setup racing close
       // must never cache a destroyed socket. Check+assign together.
@@ -978,20 +1019,37 @@ class TcpRedisExecutor implements RedisExecutor {
     if (this.#socket !== socket && this.#connectingSocket !== socket) {
       return
     }
-    let buffer = Buffer.concat([this.#buffers.get(socket) ?? Buffer.alloc(0), chunk])
-    if (buffer.length > MAX_BUFFERED_BYTES) {
+    let state = this.#buffers.get(socket)
+    if (state === undefined) {
+      state = { chunks: [], length: 0, expected: null }
+      this.#buffers.set(socket, state)
+    }
+    state.chunks.push(chunk)
+    state.length += chunk.length
+    if (state.length > MAX_BUFFERED_BYTES) {
       this.#buffers.delete(socket)
       socket.destroy(new Error('Redis protocol error: buffered reply exceeds maximum size'))
       return
     }
+    // Known-incomplete reply: wait for the rest without any
+    // concat/reparse of the already-buffered prefix (F-4).
+    if (state.expected !== null && state.length < state.expected) {
+      return
+    }
+    const buffer = Buffer.concat(state.chunks, state.length)
+    state.chunks = []
+    state.length = buffer.length
+    state.expected = null
+    let offset = 0
     for (;;) {
-      const parsed = parseResp(buffer, 0)
+      const parsed = parseResp(buffer, offset)
       if (parsed === null) {
-        this.#buffers.set(socket, buffer)
+        state.chunks = [buffer.subarray(offset)]
+        state.length = buffer.length - offset
+        state.expected = expectedReplyBytes(buffer, offset)
         return
       }
-      buffer = buffer.subarray(parsed.next)
-      this.#buffers.set(socket, buffer)
+      offset = parsed.next
       // Bind replies to their socket generation (F-5): only the first waiter queued on this socket may consume this reply.
       const waiterIndex = this.#waiters.findIndex((w) => w.socket === socket)
       if (waiterIndex === -1) {
@@ -1075,10 +1133,14 @@ class TcpRedisExecutor implements RedisExecutor {
   }
 
   async execute(args: ReadonlyArray<string>): Promise<unknown> {
-    for (let attempt = 0; ; attempt += 1) {
-      if (attempt >= 10) {
-        throw new Error('Redis connection changed repeatedly; giving up after bounded retries')
-      }
+    // Generation retries (F-3) are not attempt-counted: each loop
+    // awaits #ensure(), which only resolves once a new socket has
+    // completed its handshake, and rejects when closed/broken.
+    // Counting would drop commands during reconnect storms that a
+    // plain await-ensure + write would complete. #rawOn's
+    // not-connected rejection happens before any byte is written,
+    // so retrying it cannot duplicate a sent command.
+    for (;;) {
       if (this.#closed) {
         throw new Error('Redis executor is closed')
       }
@@ -1099,16 +1161,15 @@ class TcpRedisExecutor implements RedisExecutor {
           if (
             error instanceof Error &&
             error.message.includes('socket is not connected') &&
-            attempt < 9 &&
             !this.#closed
           ) {
-            await new Promise((resolve) => setTimeout(resolve, 5))
             continue
           }
           throw error
         }
       }
-      await new Promise((resolve) => setTimeout(resolve, 5))
+      // Socket was replaced after #ensure() resolved: loop and
+      // await the new generation's handshake instead of sleeps.
     }
   }
 

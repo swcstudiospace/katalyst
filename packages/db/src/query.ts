@@ -62,12 +62,24 @@ function assertCondition(condition: unknown): asserts condition is Condition {
     c === null ||
     typeof c.sql !== 'string' ||
     !Array.isArray(c.params) ||
-    (c as Record<symbol, unknown>)[CONDITION_BRAND] !== true
+    !c.params.every(
+      (p) =>
+        p === null ||
+        typeof p === 'string' ||
+        typeof p === 'number' ||
+        typeof p === 'bigint' ||
+        p instanceof Uint8Array,
+    )
   ) {
     throw new Error(
-      'Condition must be created via the eq()/gt()/and()/onEq() helpers; raw {sql, params} objects are not trusted SQL',
+      'Condition must be a {sql: string, params: SqlValue[]} object (see eq()/condition()); raw values are not trusted SQL',
     )
   }
+  // F-9: structural conditions are accepted for backwards
+  // compatibility (spreads, JSON revival, dual-package copies
+  // lose the non-enumerable brand). Shape/param validation above
+  // is the gate; branded conditions pass it trivially. Callers
+  // should still prefer the helpers, which mint frozen params.
 }
 
 /** Deep-copy a branded condition (sql + own params array) so builders never share mutable params (F-20). */
@@ -218,6 +230,28 @@ export function sortOrder<V>(ref: ColumnRef<V>, direction: SortDirection = 'asc'
         ? /^"((?:[^"]|"")*)"\."((?:[^"]|"")*)"$/.exec(ref.qualified)
         : null
     if (!m) {
+      // Legacy stubs carrying only `qualified` (F-10): accept a
+      // single quoted/bare identifier or bare `table.column`,
+      // rebuilding each part quoted. Arbitrary expressions are
+      // still rejected rather than interpolated.
+      const q = typeof ref?.qualified === 'string' ? ref.qualified : ''
+      const single = /^"((?:[^"]|"")*)"$/.exec(q) ?? /^([A-Za-z_][A-Za-z0-9_]*)$/.exec(q)
+      if (single) {
+        const name = (single[1] as string).replaceAll('""', '"')
+        if (name.length === 0) throw new Error('Invalid column reference for ordering')
+        return { column: { table: '', name, qualified: quoteIdentifier(name) }, direction: dir }
+      }
+      const bare = /^([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(q)
+      if (bare) {
+        return {
+          column: {
+            table: bare[1] as string,
+            name: bare[2] as string,
+            qualified: `${quoteIdentifier(bare[1] as string)}.${quoteIdentifier(bare[2] as string)}`,
+          },
+          direction: dir,
+        }
+      }
       throw new Error('Invalid column reference for ordering')
     }
     const table = (m[1] as string).replaceAll('""', '"')
@@ -334,6 +368,20 @@ export function unjoinRow(
 ): Record<string, Record<string, unknown> | null> {
   assertUniqueTableNames(tables)
   assertNoAliasCollision(tables)
+  // F-13: a flat row with none of the expected `table__col` aliases
+  // (e.g. a bare `SELECT *` row) is a wrong-key caller bug, not an
+  // all-NULL row — fail loudly instead of mapping every table to
+  // null/all-NULL silently.
+  const hasAliasedKey = tables.some((table) =>
+    Object.keys(table.columns).some((col) =>
+      Object.hasOwn(flat, `${table.name}${JOIN_ALIAS_SEPARATOR}${col}`),
+    ),
+  )
+  if (!hasAliasedKey) {
+    throw new Error(
+      `unjoinRow expected aliased keys ("${(tables[0]?.name ?? '?')}${JOIN_ALIAS_SEPARATOR}<col>"); got keys: ${Object.keys(flat).join(', ') || '(none)'}`,
+    )
+  }
   const kindByName = new Map(joins.map((join) => [join.table.name, join.kind] as const))
   const out: Record<string, Record<string, unknown> | null> = {}
   for (const table of tables) {
@@ -399,15 +447,14 @@ export function insertStatement(
   row: Record<string, SqlValue | undefined>,
   returning = false,
 ): Statement {
-  const keys = Object.keys(row)
-  for (const k of keys) {
+  // Undefined means omit (F-12): spreading a partial/request
+  // object `{name: undefined}` must not overwrite the column
+  // DEFAULT with NULL. Use explicit `null` to store NULL.
+  // Unknown-column validation applies to columns actually set.
+  const present = Object.keys(row).filter((k) => row[k] !== undefined)
+  for (const k of present) {
     assertKnownColumn(table, k)
   }
-  // Explicit undefined inserts NULL, matching updateStatement (pre-diff semantics);
-  // omitting the key entirely is what triggers DEFAULT. Beware
-  // spreading request bodies: `{name: undefined}` stores NULL, not
-  // the column DEFAULT (F-13).
-  const present = keys
   if (present.length === 0) {
     return {
       sql: `INSERT INTO ${quoteIdentifier(table.name)} DEFAULT VALUES${returning ? ' RETURNING *' : ''}`,
@@ -423,7 +470,8 @@ export function updateStatement(
   patch: Record<string, SqlValue | undefined>,
   condition?: Condition,
 ): Statement {
-  const keys = Object.keys(patch)
+  // Undefined patch entries are omitted (F-12), as in insertStatement.
+  const keys = Object.keys(patch).filter((k) => patch[k] !== undefined)
   if (keys.length === 0) {
     throw new Error('UpdateBuilder.set() needs at least one column')
   }
@@ -459,12 +507,19 @@ export function encodeCursor(value: SqlValue): string {
 }
 
 export function decodeCursor(cursor: string, expected?: 'string' | 'number'): SqlValue {
-  if (typeof cursor !== 'string' || !/^[A-Za-z0-9_-]+={0,2}$/.test(cursor)) {
+  // Canonical base64url only (F-11): no padding, length % 4 != 1,
+  // and re-encoding the decoded bytes must reproduce the input
+  // exactly, so truncated/padded variants cannot alias a cursor.
+  if (typeof cursor !== 'string' || !/^[A-Za-z0-9_-]+$/.test(cursor) || cursor.length % 4 === 1) {
+    throw new Error('Invalid pagination cursor')
+  }
+  const cursorBytes = Buffer.from(cursor, 'base64url')
+  if (cursorBytes.toString('base64url') !== cursor) {
     throw new Error('Invalid pagination cursor')
   }
   let parsed: unknown
   try {
-    parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'))
+    parsed = JSON.parse(cursorBytes.toString('utf8'))
   } catch {
     throw new Error('Invalid pagination cursor')
   }
@@ -488,7 +543,8 @@ export function decodeCursor(cursor: string, expected?: 'string' | 'number'): Sq
     if (
       expected === 'number' &&
       typeof v === 'string' &&
-      /^-?\d+(?:\.\d+)?$/.test(v) &&
+      /^-?(0|[1-9]\d*)$/.test(v) &&
+      String(Number(v)) === v &&
       Number.isFinite(Number(v))
     ) {
       return Number(v)

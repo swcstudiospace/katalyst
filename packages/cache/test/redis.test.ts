@@ -5,7 +5,8 @@ import { createFakeClock, describeCacheContract } from './contract'
 /**
  * Redis adapter (v0.5.0) against an in-memory Redis command
  * double implementing exactly the command subset the adapter
- * issues (strings, sorted sets, sets, INCR, SCAN). The full
+ * issues (strings, sorted sets, sets, INCR; no SCAN — the adapter
+ * never issues it). The full
  * shared cache contract — TTL under the fake clock, LRU,
  * tags, read-through — runs against the adapter through it.
  */
@@ -68,9 +69,9 @@ function createFakeRedis(): RedisExecutor {
         case 'DEL': {
           let removed = 0
           for (const k of [key, ...rest]) {
-            if (strings.delete(k) || zsets.delete(k) || sets.delete(k)) {
-              removed += 1
-            }
+            if (strings.delete(k)) removed += 1
+            if (zsets.delete(k)) removed += 1
+            if (sets.delete(k)) removed += 1
           }
           return Promise.resolve(removed)
         }
@@ -88,9 +89,10 @@ function createFakeRedis(): RedisExecutor {
           return Promise.resolve(zsets.get(key)?.size ?? 0)
         case 'ZRANGE': {
           const members = sortedMembers(key).map(([member]) => member)
-          const start = Number(rest[0] ?? 0)
-          const stop = Number(rest[1] ?? -1)
-          return Promise.resolve(members.slice(start, stop === -1 ? undefined : stop + 1))
+          const norm = (idx: number) => (idx < 0 ? members.length + idx : idx)
+          const start = Math.max(0, norm(Number(rest[0] ?? 0)))
+          const stop = norm(Number(rest[1] ?? -1))
+          return Promise.resolve(members.slice(start, stop + 1))
         }
         case 'ZRANGEBYSCORE': {
           const max = Number(rest[1])
@@ -184,7 +186,8 @@ describe('redis getOrSet cross-instance (F-6)', () => {
     }
     await a.getOrSet('u', uFactory)
     await b.getOrSet('u', uFactory)
-    expect(uCalls).toBe(1)
+    // Cached undefined recomputes (legacy semantics, F-14).
+    expect(uCalls).toBe(2)
   })
 })
 

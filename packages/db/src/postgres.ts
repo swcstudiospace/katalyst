@@ -104,7 +104,87 @@ const CLAUSE_KEYWORDS = new Set([
   'EXISTS',
   'ALL',
   'ANY',
+  'LIMIT',
+  'OFFSET',
+  'FETCH',
+  'FIRST',
+  'NEXT',
+  'ROW',
+  'ROWS',
+  'ONLY',
+  'FOR',
+  'ORDER',
+  'GROUP',
+  'HAVING',
+  'WINDOW',
+  'OVER',
+  'PARTITION',
 ])
+
+/**
+ * Shared SQL lexing (F-6): one scanner for literals, quoted
+ * identifiers, comments and dollar-quoted bodies, used by both
+ * `toPostgresPlaceholders` and exec's unbound-`$n` guard so the
+ * two cannot drift apart on E-strings or nested comments.
+ */
+function skipLineCommentEnd(sql: string, i: number): number {
+  const end = sql.indexOf('\n', i)
+  return end === -1 ? sql.length : end
+}
+
+function skipBlockCommentEnd(sql: string, i: number): number {
+  let depth = 0
+  let j = i
+  while (j < sql.length) {
+    if (sql[j] === '/' && sql[j + 1] === '*') {
+      depth += 1
+      j += 2
+    } else if (sql[j] === '*' && sql[j + 1] === '/') {
+      depth -= 1
+      j += 2
+      if (depth === 0) break
+    } else {
+      j += 1
+    }
+  }
+  return j
+}
+
+function skipQuotedEnd(sql: string, i: number): number {
+  const quote = sql[i] as string
+  const eString =
+    quote === "'" &&
+    i > 0 &&
+    (sql[i - 1] === 'E' || sql[i - 1] === 'e') &&
+    !/[A-Za-z0-9_]/.test(sql[i - 2] ?? ' ')
+  let j = i + 1
+  while (j < sql.length) {
+    if (eString && sql[j] === '\\') {
+      j += 2
+      continue
+    }
+    if (sql[j] === quote) {
+      if (sql[j + 1] === quote) {
+        j += 2
+        continue
+      }
+      return j + 1
+    }
+    j += 1
+  }
+  return sql.length
+}
+
+/** End of a `$tag$...$tag$` body at `i`, or -1 if none opens there. */
+function skipDollarQuotedEnd(sql: string, i: number): number {
+  const prev = i > 0 ? (sql[i - 1] as string) : ''
+  if (/[A-Za-z0-9_$]/.test(prev)) return -1
+  const m = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i))
+  if (!m) return -1
+  const tag = m[0] as string
+  const end = sql.indexOf(tag, i + tag.length)
+  return end === -1 ? sql.length : end + tag.length
+}
 
 export function toPostgresPlaceholders(sql: string): string {
   let index = 0
@@ -123,72 +203,19 @@ export function toPostgresPlaceholders(sql: string): string {
     const ch = sql[i] as string
     const next = sql[i + 1] ?? ''
     if (ch === '-' && next === '-') {
-      const end = sql.indexOf('\n', i)
-      const stop = end === -1 ? sql.length : end
+      const stop = skipLineCommentEnd(sql, i)
       out += sql.slice(i, stop)
       i = stop
       continue
     }
     if (ch === '/' && next === '*') {
-      let depth = 0
-      let j = i
-      while (j < sql.length) {
-        if (sql[j] === '/' && sql[j + 1] === '*') {
-          depth += 1
-          j += 2
-        } else if (sql[j] === '*' && sql[j + 1] === '/') {
-          depth -= 1
-          j += 2
-          if (depth === 0) break
-        } else {
-          j += 1
-        }
-      }
+      const j = skipBlockCommentEnd(sql, i)
       out += sql.slice(i, j)
       i = j
       continue
     }
-    if (ch === "'") {
-      const eString =
-        i > 0 &&
-        (sql[i - 1] === 'E' || sql[i - 1] === 'e') &&
-        !/[A-Za-z0-9_]/.test(sql[i - 2] ?? ' ')
-      let j = i + 1
-      while (j < sql.length) {
-        if (eString && sql[j] === '\\') {
-          j += 2
-          continue
-        }
-        if (sql[j] === "'") {
-          if (sql[j + 1] === "'") {
-            j += 2
-            continue
-          }
-          j += 1
-          break
-        }
-        j += 1
-      }
-      out += sql.slice(i, j)
-      i = j
-      prevValue = true
-      prevJsonOperator = false
-      prevWasPlaceholder = false
-      continue
-    }
-    if (ch === '"') {
-      let j = i + 1
-      while (j < sql.length) {
-        if (sql[j] === '"') {
-          if (sql[j + 1] === '"') {
-            j += 2
-            continue
-          }
-          j += 1
-          break
-        }
-        j += 1
-      }
+    if (ch === "'" || ch === '"') {
+      const j = skipQuotedEnd(sql, i)
       out += sql.slice(i, j)
       i = j
       prevValue = true
@@ -197,17 +224,8 @@ export function toPostgresPlaceholders(sql: string): string {
       continue
     }
     if (ch === '$') {
-      // A `$tag$` opening only counts at an identifier boundary:
-      // in `a$b$c` the `$b$` is part of an identifier, not a
-      // dollar-quote opener swallowing following placeholders.
-      const prev = i > 0 ? (sql[i - 1] as string) : ''
-      const m = /[A-Za-z0-9_$]/.test(prev)
-        ? null
-        : /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i))
-      if (m) {
-        const tag = m[0] as string
-        const end = sql.indexOf(tag, i + tag.length)
-        const stop = end === -1 ? sql.length : end + tag.length
+      const stop = skipDollarQuotedEnd(sql, i)
+      if (stop !== -1) {
         out += sql.slice(i, stop)
         i = stop
         prevValue = true
@@ -245,7 +263,12 @@ export function toPostgresPlaceholders(sql: string): string {
         operandAt += 1
       }
       const operand = sql[operandAt] ?? ''
+      // A following clause keyword (LIMIT ? OFFSET ?, ? LIMIT ?)
+      // is not a JSONB operand (F-5).
+      const operandWord = /^[A-Za-z_][A-Za-z0-9_]*/.exec(sql.slice(operandAt))?.[0]?.toUpperCase() ?? ''
+      const operandIsKeyword = CLAUSE_KEYWORDS.has(operandWord)
       const hasOperand =
+        !operandIsKeyword &&
         operand === "'" ||
         operand === '"' ||
         operand === '?' ||
@@ -285,6 +308,16 @@ export function toPostgresPlaceholders(sql: string): string {
       continue
     }
     if (ch === '@') {
+      // `@?` / `@>` / `<@` jsonpath/containment operators: the `?`
+      // in `@?` is operator text, never a placeholder (F-5).
+      if (next === '?') {
+        out += '@?'
+        i += 2
+        prevValue = true
+        prevJsonOperator = true
+        prevWasPlaceholder = false
+        continue
+      }
       const prev = out[out.length - 1] ?? ''
       const isOperator = '><|&?@#'.includes(next) || '<@|&'.includes(prev)
       if (!isOperator && /[A-Za-z_]/.test(next)) {
@@ -311,7 +344,12 @@ export function toPostgresPlaceholders(sql: string): string {
   return out
 }
 
-/** Count `$n` placeholders outside string literals, quoted identifiers, comments and dollar-quoted bodies (F-8), so exec's guard cannot be masked by `$1` inside a literal. */
+/**
+ * Count `$n` outside literals/comments/dollar-quotes using the
+ * same shared scanner as `toPostgresPlaceholders` (F-6), so
+ * exec's guard fails closed on any unbound `$n` in code position
+ * and cannot be masked by `$1` inside a literal/comment/body.
+ */
 function countDollarParams(sql: string): number {
   let count = 0
   let i = 0
@@ -319,63 +357,21 @@ function countDollarParams(sql: string): number {
     const ch = sql[i] as string
     const next = sql[i + 1] ?? ''
     if (ch === '-' && next === '-') {
-      const end = sql.indexOf('\n', i)
-      i = end === -1 ? sql.length : end
+      i = skipLineCommentEnd(sql, i)
       continue
     }
     if (ch === '/' && next === '*') {
-      // Nested block comments, matching toPostgresPlaceholders.
-      let depth = 0
-      let j = i
-      while (j < sql.length) {
-        if (sql[j] === '/' && sql[j + 1] === '*') {
-          depth += 1
-          j += 2
-        } else if (sql[j] === '*' && sql[j + 1] === '/') {
-          depth -= 1
-          j += 2
-          if (depth === 0) break
-        } else {
-          j += 1
-        }
-      }
-      i = j
+      i = skipBlockCommentEnd(sql, i)
       continue
     }
     if (ch === "'" || ch === '"') {
-      const eString =
-        ch === "'" &&
-        i > 0 &&
-        (sql[i - 1] === 'E' || sql[i - 1] === 'e') &&
-        !/[A-Za-z0-9_]/.test(sql[i - 2] ?? ' ')
-      let j = i + 1
-      while (j < sql.length) {
-        if (eString && sql[j] === '\\') {
-          j += 2
-          continue
-        }
-        if (sql[j] === ch) {
-          if (sql[j + 1] === ch) {
-            j += 2
-            continue
-          }
-          j += 1
-          break
-        }
-        j += 1
-      }
-      i = j
+      i = skipQuotedEnd(sql, i)
       continue
     }
     if (ch === '$') {
-      const prev = i > 0 ? (sql[i - 1] as string) : ''
-      const m = /[A-Za-z0-9_$]/.test(prev)
-        ? null
-        : /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i))
-      if (m) {
-        const tag = m[0] as string
-        const end = sql.indexOf(tag, i + tag.length)
-        i = end === -1 ? sql.length : end + tag.length
+      const stop = skipDollarQuotedEnd(sql, i)
+      if (stop !== -1) {
+        i = stop
         continue
       }
       const digits = /^\$\d+/.exec(sql.slice(i))
@@ -415,7 +411,10 @@ class PostgresDatabase implements AsyncDatabase {
   readonly #onClose: (() => Promise<void>) | undefined
   readonly #als = new AsyncLocalStorage<TxFrame>()
   #txTail: Promise<void> = Promise.resolve()
-  #activeFrame: TxFrame | undefined
+  // The frame of the top-level transaction currently running on
+  // the client (F-7). Nested frames never mutate this; liveness
+  // is ALS frame + active flag + root == #runningTop.
+  #runningTop: TxFrame | undefined
   #savepointSeq = 0
   #broken: Error | undefined
 
@@ -500,14 +499,11 @@ class PostgresDatabase implements AsyncDatabase {
     if (!frame.active) {
       return false
     }
-    let current = this.#activeFrame
-    while (current !== undefined) {
-      if (current === frame) {
-        return true
-      }
-      current = current.parent
+    let root: TxFrame = frame
+    while (root.parent !== undefined) {
+      root = root.parent
     }
-    return false
+    return root === this.#runningTop
   }
 
   #enqueue(tail: Promise<void>): {
@@ -539,9 +535,6 @@ class PostgresDatabase implements AsyncDatabase {
           if (!this.#isLive(ctx)) {
             continue
           }
-          if (this.#activeFrame !== ctx) {
-            continue
-          }
           const name = savepointName(++this.#savepointSeq)
           const frame: TxFrame = {
             depth: ctx.depth + 1,
@@ -549,12 +542,9 @@ class PostgresDatabase implements AsyncDatabase {
             parent: ctx,
             childTail: Promise.resolve(),
           }
-          const prevActive = this.#activeFrame
-          this.#activeFrame = frame
           try {
             await this.#client.query(`SAVEPOINT ${name}`)
           } catch (error) {
-            this.#activeFrame = prevActive
             throw error
           }
           let result: T | undefined
@@ -592,7 +582,6 @@ class PostgresDatabase implements AsyncDatabase {
             hasCleanup = true
             cleanup = e
           } finally {
-            this.#activeFrame = prevActive
           }
           if (hasCleanup) {
             const broken = this.#markBroken(cleanup)
@@ -623,7 +612,7 @@ class PostgresDatabase implements AsyncDatabase {
         if (nowCtx !== undefined && this.#isLive(nowCtx)) {
           continue
         }
-        if (this.#activeFrame !== undefined) {
+        if (this.#runningTop !== undefined) {
           // Leaked-context caller arriving while a fresh transaction
           // is active (F-23): re-enqueue as top-level instead of
           // throwing, mirroring the nested path's `continue`.
@@ -636,8 +625,7 @@ class PostgresDatabase implements AsyncDatabase {
           parent: undefined,
           childTail: Promise.resolve(),
         }
-        const prevActive = this.#activeFrame
-        this.#activeFrame = frame
+        this.#runningTop = frame
         let result: T | undefined
         let primary: unknown
         let hasPrimary = false
@@ -665,7 +653,7 @@ class PostgresDatabase implements AsyncDatabase {
           hasCleanup = true
           cleanup = e
         } finally {
-          this.#activeFrame = prevActive
+          this.#runningTop = undefined
         }
         if (hasCleanup) {
           const broken = this.#markBroken(cleanup)
@@ -742,7 +730,12 @@ export class AsyncInsertBuilder<T extends TableDef> {
       }
       return result
     }
-    return this.#db.transaction(runAll)
+    // No unconditional transaction (F-8): inside a caller's
+    // transaction the statements already run on that transaction;
+    // wrapping would enqueue behind the outer transaction's tail
+    // slot and deadlock when the outer transaction awaits this
+    // insert from a context that lost its ALS frame.
+    return runAll()
   }
 
   async returning(): Promise<Array<RowOf<T>>> {
@@ -757,7 +750,7 @@ export class AsyncInsertBuilder<T extends TableDef> {
       }
       return inserted
     }
-    return this.#db.transaction(runAll)
+    return runAll()
   }
 }
 
