@@ -149,7 +149,22 @@ export function toPostgresPlaceholders(sql: string): string {
       }
     }
     if (ch === '?') {
-      if (next === '|' || next === '&') {
+      // JSONB existence operators (?|, ?&, ?@) and the bare `?`
+      // existence operator (whose operand is a string literal or
+      // quoted identifier, never a bare placeholder followed by a
+      // string) pass through untouched; every other `?` in code
+      // position is a positional placeholder.
+      let operandAt = i + 1
+      while (sql[operandAt] === ' ' || sql[operandAt] === '\t') {
+        operandAt += 1
+      }
+      const operand = sql[operandAt] ?? ''
+      if (
+        next === '|' ||
+        next === '&' ||
+        next === '@' ||
+        ((next === ' ' || next === '\t') && (operand === "'" || operand === '"'))
+      ) {
         out += ch
         i += 1
         continue
@@ -160,7 +175,7 @@ export function toPostgresPlaceholders(sql: string): string {
     }
     if (ch === '@') {
       const prev = out[out.length - 1] ?? ''
-      const isOperator = '><|&?@'.includes(next) || '<@|&'.includes(prev)
+      const isOperator = '><|&?@#'.includes(next) || '<@|&'.includes(prev)
       if (!isOperator && /[A-Za-z_]/.test(next)) {
         throw new Error(
           'Postgres adapter takes positional (?) parameters only; named @param placeholders are a SQLite idiom',
@@ -176,11 +191,25 @@ export function toPostgresPlaceholders(sql: string): string {
   return out
 }
 
+/**
+ * Savepoint identifier for a nested transaction. The numeric id is
+ * validated as a safe non-negative integer before it is composed
+ * into SQL text, so the interpolated identifier can only ever be
+ * `katalyst_tx_<digits>` — never caller-controlled SQL.
+ */
+function savepointName(id: number): string {
+  if (!Number.isSafeInteger(id) || id < 0) {
+    throw new Error(`Invalid savepoint id: ${id}`)
+  }
+  return `katalyst_tx_${id}`
+}
+
 class PostgresDatabase implements AsyncDatabase {
   readonly #client: PostgresClient
   readonly #onClose: (() => Promise<void>) | undefined
   readonly #als = new AsyncLocalStorage<number>()
   #txTail: Promise<void> = Promise.resolve()
+  #savepointSeq = 0
 
   constructor(client: PostgresClient, onClose?: () => Promise<void>) {
     this.#client = client
@@ -219,14 +248,20 @@ class PostgresDatabase implements AsyncDatabase {
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
     const depth = this.#als.getStore() ?? 0
     if (depth > 0) {
-      await this.#client.query(`SAVEPOINT katalyst_tx_${depth}`)
+      // Depth (from AsyncLocalStorage) only decides nesting; the
+      // savepoint name uses a fresh counter value per invocation so
+      // concurrent sibling nested transactions never share (and
+      // shadow) the same savepoint. savepointName() validates the
+      // integer before it reaches SQL text.
+      const name = savepointName(++this.#savepointSeq)
+      await this.#client.query(`SAVEPOINT ${name}`)
       try {
         const result = await this.#als.run(depth + 1, fn)
-        await this.#client.query(`RELEASE katalyst_tx_${depth}`)
+        await this.#client.query(`RELEASE ${name}`)
         return result
       } catch (error) {
-        await this.#client.query(`ROLLBACK TO katalyst_tx_${depth}`)
-        await this.#client.query(`RELEASE katalyst_tx_${depth}`)
+        await this.#client.query(`ROLLBACK TO ${name}`)
+        await this.#client.query(`RELEASE ${name}`)
         throw error
       }
     }

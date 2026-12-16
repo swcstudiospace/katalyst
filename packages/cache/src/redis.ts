@@ -577,19 +577,22 @@ class TcpRedisExecutor implements RedisExecutor {
       })
       // Authenticate/select on the local socket first; only publish
       // it as #socket once ready, so a failure cannot leave an
-      // unauthenticated socket cached for later commands.
-      const raw = (args: ReadonlyArray<string>): Promise<unknown> =>
-        new Promise<unknown>((resolve, reject) => {
-          this.#waiters.push({ resolve, reject })
-          socket.write(encodeCommand(args))
-        })
+      // unauthenticated socket cached for later commands. Handshake
+      // commands go through the same generation-checked #rawOn as
+      // user commands, and user commands cannot be written until
+      // #ensure() resolves (after the AUTH/SELECT replies have been
+      // consumed from the FIFO waiter queue), so reply ordering is
+      // preserved across the handshake and across reconnects.
       try {
         const { username, password, database } = this.#connection
         if (password !== undefined) {
-          await raw(username ? ['AUTH', username, password] : ['AUTH', password])
+          await this.#rawOn(
+            socket,
+            username ? ['AUTH', username, password] : ['AUTH', password],
+          )
         }
         if (database !== 0) {
-          await raw(['SELECT', String(database)])
+          await this.#rawOn(socket, ['SELECT', String(database)])
         }
       } catch (error) {
         socket.destroy()
@@ -597,6 +600,7 @@ class TcpRedisExecutor implements RedisExecutor {
       }
       this.#connectingSocket = undefined
       this.#socket = socket
+      this.#connecting = undefined
       return socket
     })()
     try {
@@ -648,23 +652,51 @@ class TcpRedisExecutor implements RedisExecutor {
     }
   }
 
-  #raw(args: ReadonlyArray<string>): Promise<unknown> {
-    const socket = this.#socket
-    if (socket === undefined) {
+  /**
+   * Queue `args` on one specific socket generation. The waiter is
+   * pushed and the write issued in the same synchronous block, so
+   * no other command can interleave between them; a command only
+   * ever targets the socket whose replies the FIFO #waiters queue
+   * is currently draining. A failed write removes its waiter so it
+   * cannot consume a later reply out of order.
+   */
+  #rawOn(socket: Socket, args: ReadonlyArray<string>): Promise<unknown> {
+    if (this.#socket !== socket && this.#connectingSocket !== socket) {
       return Promise.reject(new Error('Redis socket is not connected'))
     }
     return new Promise<unknown>((resolve, reject) => {
-      this.#waiters.push({ resolve, reject })
-      socket.write(encodeCommand(args))
+      const waiter: Waiter = { resolve, reject }
+      this.#waiters.push(waiter)
+      try {
+        socket.write(encodeCommand(args))
+      } catch (error) {
+        const index = this.#waiters.indexOf(waiter)
+        if (index !== -1) {
+          this.#waiters.splice(index, 1)
+        }
+        reject(error instanceof Error ? error : new Error(String(error)))
+      }
     })
   }
 
   async execute(args: ReadonlyArray<string>): Promise<unknown> {
-    if (this.#closed) {
-      throw new Error('Redis executor is closed')
+    for (;;) {
+      if (this.#closed) {
+        throw new Error('Redis executor is closed')
+      }
+      // Await the (single, shared) handshake, then write only on
+      // the socket generation #ensure() resolved with. If that
+      // socket died or was replaced in between, retry on the next
+      // generation instead of writing to a stale socket or pushing
+      // this waiter behind a new handshake's AUTH waiter.
+      const socket = await this.#ensure()
+      if (this.#closed) {
+        throw new Error('Redis executor is closed')
+      }
+      if (this.#socket === socket) {
+        return this.#rawOn(socket, args)
+      }
     }
-    await this.#ensure()
-    return this.#raw(args)
   }
 
   async close(): Promise<void> {

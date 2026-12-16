@@ -123,6 +123,40 @@ describe('review regressions (Round 1)', () => {
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE a <@ ?')).toBe(
       'SELECT * FROM t WHERE a <@ $1',
     )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE ts @@ ?')).toBe(
+      'SELECT * FROM t WHERE ts @@ $1',
+    )
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ? 'key' AND a = ?")).toBe(
+      "SELECT * FROM t WHERE data ? 'key' AND a = $1",
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ?@ ?')).toBe(
+      'SELECT * FROM t WHERE data ?@ $1',
+    )
+    expect(toPostgresPlaceholders('SELECT "a?b@x", $q$?$@x$q$, ?')).toBe(
+      'SELECT "a?b@x", $q$?$@x$q$, $1',
+    )
+    expect(toPostgresPlaceholders('/* outer /* inner ? */ still ? */ SELECT ?')).toBe(
+      '/* outer /* inner ? */ still ? */ SELECT $1',
+    )
+  })
+
+  it('gives concurrent sibling nested transactions distinct savepoints', async () => {
+    const { client, calls } = scriptedClient(
+      Array.from({ length: 12 }, () => ({ rows: [], rowCount: 0 })),
+    )
+    const db = createPostgresDatabase(client)
+    await db.transaction(async () => {
+      await Promise.all([
+        db.transaction(async () => undefined),
+        db.transaction(async () => undefined),
+      ])
+    })
+    const savepoints = calls.map((c) => c.text).filter((t) => t.startsWith('SAVEPOINT'))
+    expect(savepoints).toHaveLength(2)
+    expect(new Set(savepoints).size).toBe(2)
+    for (const name of savepoints) {
+      expect(name).toMatch(/^SAVEPOINT katalyst_tx_\d+$/)
+    }
   })
 
   it('serializes concurrent top-level transactions on one client', async () => {

@@ -1,10 +1,10 @@
 {
-  "briefHash": "881549ea2ef3ae65550e33da2b380e3135b5386ef0a1581d6682a8ff2b43a975",
+  "briefHash": "1af88a21e80d9eadd49a15ca219c6c7f5ee44bad8b490663402037adc14d4d68",
   "verdict": {
-    "briefHash": "881549ea2ef3ae65550e33da2b380e3135b5386ef0a1581d6682a8ff2b43a975",
+    "briefHash": "1af88a21e80d9eadd49a15ca219c6c7f5ee44bad8b490663402037adc14d4d68",
     "repo": "swcstudiospace/katalyst",
     "pr": 35,
-    "headSha": "e43aa92154e5483f51de9b3bbd3012882867a0b1",
+    "headSha": "67c9bb3a0499455f589b6d3b166f7e37dc5ce389",
     "round": 1,
     "score": {
       "score": 3,
@@ -25,17 +25,17 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "e43aa92154e5483f51de9b3bbd3012882867a0b1",
+        "headSha": "67c9bb3a0499455f589b6d3b166f7e37dc5ce389",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "packages/db/src/postgres.ts",
-          "lineStart": 126,
+          "lineStart": 222,
           "side": "RIGHT"
         },
         "title": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become",
-        "body": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become SQL text.\n\nMatched line: `await this.#client.query(`ROLLBACK TO katalyst_tx_${depth}`)`",
+        "body": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become SQL text.\n\nMatched line: `await this.#client.query(`SAVEPOINT katalyst_tx_${depth}`)`",
         "evidence": "Opengrep 2.1.0, rule corpus v1; CWE-89: Improper Neutralization of Special Elements used in an SQL Command",
         "disposition": {
           "status": "open",
@@ -48,17 +48,17 @@
         "id": "F-2",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "e43aa92154e5483f51de9b3bbd3012882867a0b1",
+        "headSha": "67c9bb3a0499455f589b6d3b166f7e37dc5ce389",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "packages/db/src/postgres.ts",
-          "lineStart": 126,
+          "lineStart": 243,
           "side": "RIGHT"
         },
-        "title": "PostgresDatabase.transaction() uses a single shared #txDepth on the dedicated client while awaiting the client query and the caller's callback. Concurrent transactions therefore capture each other's d",
-        "body": "PostgresDatabase.transaction() uses a single shared #txDepth on the dedicated client while awaiting the client query and the caller's callback. Concurrent transactions therefore capture each other's depth, so the savepoint RELEASE/ROLLBACK TO operations flagged in D1/D2—and the outer COMMIT/ROLLBACK selected from the same captured depth—act on the wrong transaction boundary. This breaks isolation and atomicity even though depth is an internal integer rather than attacker-controlled SQL text.\n\nChain: 1. Attacker triggers a request whose transaction calls BEGIN with captured depth 0, performs a write, then awaits downstream work inside the callback, leaving #txDepth=1 on the shared session. 2. A victim transaction starts during that await, captures depth 1, and issues SAVEPOINT katalyst_tx_1 instead of BEGIN, becoming part of the attacker's transaction. 3a. If the victim completes successfully with RELEASE and the attacker then fails validation and throws, the attacker's outer ROLLBACK (depth 0) also undoes the victim's already-reported-successful writes. 3b. If the attacker completes first, its COMMIT durably commits the victim's still-incomplete writes; the victim's later writes then run in autocommit and its intended ROLLBACK TO/RELEASE cannot undo them, leaving partial writes from a failed victim operation. 4. Repeating ordinary concurrent requests makes these interleavings reachable without malformed SQL input, producing data loss, premature persistence, or failed-operation residue across unrelated requests.",
+        "title": "PostgresDatabase.transaction() nested path (depth>0 from AsyncLocalStorage) issues SAVEPOINT/RELEASE/ROLLBACK TO katalyst_tx_${depth} directly on the shared single-session client and bypasses the #txT",
+        "body": "PostgresDatabase.transaction() nested path (depth>0 from AsyncLocalStorage) issues SAVEPOINT/RELEASE/ROLLBACK TO katalyst_tx_${depth} directly on the shared single-session client and bypasses the #txTail lock that serializes only top-level transactions. Concurrent branches spawned inside one top-level callback (e.g. Promise.all of nested transactions) all inherit the same ALS depth=1, so they collide on the identical savepoint name katalyst_tx_1; likewise async work detached inside a transaction retains depth=1 after the outer COMMIT/ROLLBACK and its nested call bypasses #txTail during a later victim transaction on the same client. Depth itself is a safe internal integer, so D1-D4 alone are not injectable, but the colliding savepoint name lets one branch act on another branch's transaction boundary.\n\nChain: 1. Victim/app starts top-level transaction on the dedicated client: BEGIN, ALS depth=1. Inside the callback it (or attacker-influenced parallel work) launches two nested transactions concurrently. 2. Both branches read ALS depth=1 and issue SAVEPOINT katalyst_tx_1 on the same session; Postgres redefines the first savepoint, and neither branch takes #txTail, so they interleave writes on one transaction scope. 3. Attacker-controlled branch performs a write it intends to fail/abandon, then throws: catch issues ROLLBACK TO katalyst_tx_1 + RELEASE katalyst_tx_1, undoing the victim branch's writes made since the redefined savepoint even though the victim branch succeeds and reports success. 4. Alternate ordering: attacker branch succeeds and RELEASEs katalyst_tx_1, merging its writes into the outer transaction; if the outer then commits, the attacker's supposedly rolled-back/failed sub-operation durably persists (partial-write residue), while the victim branch's later ROLLBACK TO/RELEASE targets a destroyed/redefined savepoint and cannot undo its own writes. 5. Repeating ordinary concurrent requests inside a transaction callback makes the interleaving reachable without malformed SQL, yielding cross-branch data loss, premature commit, or failed-operation residue - an impact no single template-injection finding (safe integer depth) shows.",
         "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; corroborated by deterministic finding D1",
         "disposition": {
           "status": "open",
@@ -87,7 +87,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "5 trio findings"
       },
       {
         "stage": "sca",
@@ -97,7 +97,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "2 finding(s) from 2 match(es) on added lines (12 file(s) scanned, engine cache)"
+        "detail": "4 finding(s) from 4 match(es) on added lines (12 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -206,8 +206,8 @@
         }
       ]
     },
-    "synthesisAt": 1797402659271,
-    "signature": "ef3eaa9e6ba859c80445322af5b1f720fb463fda842a5cc8b80d61b878575959"
+    "synthesisAt": 1797403270901,
+    "signature": "2cef51f5cfe64ae87b0394dc5a7435a5a9c99fff0cce37dde6a1864cbbc05f0e"
   },
   "panelScore": {
     "score": 3,
@@ -248,7 +248,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "2 finding(s) from 2 match(es) on added lines (12 file(s) scanned, engine pinned-download)"
+      "detail": "4 finding(s) from 4 match(es) on added lines (12 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -261,20 +261,20 @@
       "packages/db/src/postgres.ts|security|A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpol"
     ],
     "panelOnly": [
-      "packages/db/src/postgres.ts|security|PostgresDatabase.transaction() uses a single shared #txDepth on the dedicated client while awaiting the client query and"
+      "packages/db/src/postgres.ts|security|PostgresDatabase.transaction() nested path (depth>0 from AsyncLocalStorage) issues SAVEPOINT/RELEASE/ROLLBACK TO katalys"
     ],
     "incumbentOnly": [
-      "packages/cache/src/redis.ts|correctness|Redis set() size enforcement uses ZCARD of the global LRU key and evicts oldest entries owned by other cache instances s",
+      "packages/cache/src/redis.ts|correctness|Redis set() size enforcement uses ZCARD of the global LRU key and evicts the oldest entries owned by other cache instanc",
       "packages/cache/src/redis.ts|runtime|TcpRedisExecutor pipelines AUTH/SELECT and user commands through a single FIFO #waiters queue, but #ensure() publishes #",
-      "packages/db/src/postgres.ts|correctness|AsyncSelectBuilder.joinAll() in postgres.ts calls unjoinRow([table, joined], row) without join specs, so the same all-NU",
-      "packages/db/src/postgres.ts|correctness|AsyncSelectBuilder.paginate() does not validate options.limit (unlike sync SelectBuilder.paginate which calls assertCoun",
-      "packages/db/src/postgres.ts|correctness|PostgresDatabase.transaction() uses a single shared #txDepth field while awaiting the client query and the caller's call",
-      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders blindly replaceAll('?') and rejects /@[A-Za-z_]/ anywhere in SQL. Legitimate SQL containing '?' i",
-      "packages/db/src/postgres.ts|security|The interpolated depth in the D1 (ROLLBACK TO katalyst_tx_${depth}) and D2 (RELEASE katalyst_tx_${depth}) sinks is an in",
+      "packages/db/src/postgres.ts|correctness|AsyncSelectBuilder.joinAll() in postgres.ts calls unjoinRow([table, joined], row) without passing join specs, so the sam",
+      "packages/db/src/postgres.ts|correctness|AsyncSelectBuilder.paginate() does not validate options.limit (unlike the sync paginate path), so negative, fractional, ",
+      "packages/db/src/postgres.ts|correctness|PostgresDatabase.transaction() uses a single shared #txDepth on the dedicated client while awaiting the client query and",
+      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders blindly replaces '?' and rejects /@[A-Za-z_]/ anywhere in SQL (prior naive translation). Legitima",
+      "packages/db/src/postgres.ts|security|The interpolated depth in ROLLBACK TO katalyst_tx_${depth} and RELEASE katalyst_tx_${depth} is composed into SQL text. A",
+      "packages/db/src/postgres.ts|security|The interpolated savepoint names in D1-D4 are not bound parameters and cannot be (Postgres savepoint identifiers are not",
       "packages/db/src/query.ts|correctness|JoinedSelectBuilder.all()/get() calls unjoinRow(tables, flat) without passing its JoinSpecs. unjoinRow then falls back t",
-      "packages/db/src/query.ts|correctness|decodeCursor only checks that 'v' exists in parsed JSON. A forged cursor with v of object/array/boolean/null/object type",
-      "packages/db/src/query.ts|correctness|insertStatement ignores the returning flag when the row is empty: it returns INSERT ... DEFAULT VALUES without RETURNING",
-      "packages/db/src/query.ts|security|insertStatement/updateStatement (and joinedColumns) quote keys as \"${k}\" without validating/escaping them against table."
+      "packages/db/src/query.ts|correctness|decodeCursor only checks that 'v' exists in the parsed JSON. A forged cursor with v of object/array/boolean type is acce",
+      "packages/db/src/query.ts|correctness|insertStatement ignores the returning flag when the row is empty: it returns INSERT ... DEFAULT VALUES without RETURNING"
     ]
   },
   "perLens": [
@@ -315,7 +315,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-35-e43aa92154e5",
+    "runId": "ci-swcstudiospace/katalyst-35-67c9bb3a0499",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
