@@ -325,7 +325,17 @@ class RedisCacheImpl implements RedisCache {
         return false
       }
       expectedRaw = raw
-      env = await this.#readRawTolerant(key)
+      // F-17: derive the envelope from the raw bytes just fetched
+      // (single GET) instead of re-reading: a second read widened
+      // the CAS race and a corrupt/raced second read lost the tag
+      // membership this purge must SREM. Corrupt here is explicitly
+      // env=undefined (tags unknown; callers such as invalidateTag
+      // SREM the tag they know).
+      try {
+        env = parseEnvelope(raw, key)
+      } catch {
+        env = undefined
+      }
       // Lossy bytes (a corrupt non-UTF-8 entry) can never match an EVAL
       // CAS argument (F-17): byte-check + DEL so delete/clear/invalidateTag
       // can still remove the poisoned entry instead of leaving it forever.
@@ -800,8 +810,13 @@ class RedisCacheImpl implements RedisCache {
             // (leader rejects lock-lost, waiter succeeds with undefined).
             // Cached-undefined is a miss (legacy semantics): fail closed
             // for a retry instead.
+            // F-18: only serve a value the observed leader stored
+            // through the fencing path: its envelope token must
+            // equal the lock token actually seen (non-null).
+            // Tokenless envelopes (plain set()/foreign writes) may
+            // predate the leader and are never served here.
             const tokenMatches =
-              stored?.o === undefined || seenLockToken === null || stored.o === seenLockToken
+              seenLockToken !== null && stored?.o !== undefined && stored.o === seenLockToken
             if (
               stored !== undefined &&
               tokenMatches &&
@@ -867,7 +882,9 @@ class RedisCacheImpl implements RedisCache {
                 }
               })()
             }, lockMs / 3)
-            renewTimer.unref?.()
+            // F-15: do not unref the renewal timer — it may be the
+            // only thing keeping a leader awaiting a long factory
+            // (and its lock) alive.
           }
           try {
             const value = await factory()
@@ -1367,13 +1384,12 @@ class TcpRedisExecutor implements RedisExecutor {
   }
 
   #maybeUnref(socket: Socket): void {
-    if (this.#pending === 0 && !this.#closed) {
-      try {
-        socket.unref()
-      } catch {
-        // already destroyed
-      }
-    }
+    // F-15: keep the socket ref'd while the executor is not closed.
+    // Unref'ing when idle let a process whose only pending work was
+    // this executor (e.g. a leader awaiting a long factory with only
+    // lock renewal keeping its lock alive) exit mid-flight, losing
+    // the lock silently. close() destroys the socket, releasing it.
+    void socket
   }
 
   constructor(options: RedisConnectionOptions) {

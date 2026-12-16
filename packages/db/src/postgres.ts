@@ -238,16 +238,19 @@ export function toPostgresPlaceholders(sql: string): string {
         // JDBC-style escape: `??` is a literal `?` (JSONB operator).
         out += '?'
         i += 2
-      } else if (isJsonbOperatorPosition(out)) {
-        // F-19: a bare `?` after an operand is ambiguous — it may be
-        // the JSONB existence operator or a bind after an unlisted
-        // keyword/operator; no keyword heuristic can distinguish the
-        // two in general. Fail closed here instead of emitting an
-        // unbound `?` to the server; the JSONB operator is written
-        // with the unambiguous `??` escape.
+      } else if (isJsonbOperatorPosition(out) && !isBareJsonbOperator(sql, i)) {
+        // F-19/F-20: a bare `?` after an operand followed by a
+        // bind-shaped token (`?`/`$n`/nothing) is ambiguous — it may
+        // be the operator or a bind after an unlisted keyword. Fail
+        // closed; `??` is the unambiguous escape. Followed by a
+        // literal/identifier/operator, it is the JSONB existence
+        // operator in its natural Postgres spelling (`data ? 'k'`).
         throw new Error(
           "Ambiguous '?' after a value: use '??' for the JSONB existence operator; a bare '?' there cannot be told apart from a bind placeholder",
         )
+      } else if (isJsonbOperatorPosition(out)) {
+        out += '?'
+        i += 1
       } else {
         out += `$${++index}`
         i += 1
@@ -263,6 +266,18 @@ export function toPostgresPlaceholders(sql: string): string {
     i += 1
   }
   return out
+}
+
+/** F-20: a bare `?` at `i` (after an operand) is the JSONB existence operator when the next non-space token is a literal/identifier/operator, not a bind-shaped token (`?`, `$n`, or end of input) — so natural Postgres `data ? 'k'` / `data ?| [...]` translate, while `data ? ?` stays ambiguous. */
+function isBareJsonbOperator(sql: string, i: number): boolean {
+  let j = i + 1
+  while (j < sql.length && /\s/.test(sql[j] as string)) j += 1
+  if (j >= sql.length) return false
+  const next = sql[j] as string
+  if (next === '?') return false
+  if (next === '$' && /\d/.test(sql[j + 1] ?? '')) return false
+  if (next === ')' || next === ',' || next === ';') return false
+  return true
 }
 
 /** F-17: true when emitted SQL ends with an operand (identifier, literal, `)`, `]`), so a bare `?` is the JSONB operator. After operators/clause keywords a value is expected, so `?` is a bind. */
@@ -337,7 +352,16 @@ function countDollarParams(sql: string): number {
         i += opener[0].length
         continue
       }
-      const stop = skipDollarQuotedEnd(sql, i)
+      let stop = -1
+      try {
+        stop = skipDollarQuotedEnd(sql, i)
+      } catch {
+        // F-19: conservative — an unterminated opener counts as an
+        // unbound parameter instead of throwing out of the guard.
+        count += 1
+        i += opener?.[0].length ?? 1
+        continue
+      }
       if (stop !== -1) {
         i = stop
         continue
@@ -381,7 +405,15 @@ function hasMultipleStatements(sql: string): boolean {
       continue
     }
     if (ch === '$') {
-      const stop = skipDollarQuotedEnd(sql, i)
+      let stop = -1
+      try {
+        stop = skipDollarQuotedEnd(sql, i)
+      } catch {
+        // F-19: conservative fail-closed — treat unterminated
+        // dollar-quotes as multiple statements instead of leaking
+        // the dollar-quote error out of exec()'s guard.
+        return true
+      }
       if (stop !== -1) {
         i = stop
         continue
@@ -926,7 +958,7 @@ export class AsyncSelectBuilder<T extends TableDef> {
     )
   }
 
-  /** Keyset pagination; rows with NULL keys are excluded on every page (F-11). */
+  /** Keyset pagination; rows with NULL keys are excluded on every page (F-11), and nullable UNIQUE keys are rejected up front so no rows become unreachable (F-22). Cursors are unsigned — treat `after` as untrusted input and authorize server-side (F-21). */
   async paginate<K extends string | number>(
     key: ColumnRef<K>,
     options: { limit: number; after?: string; direction?: 'asc' | 'desc' },

@@ -392,6 +392,9 @@ describe('review regressions (Round 1)', () => {
     await expect(db.exec('SELECT $$ $1')).rejects.toThrow('exec() takes no parameters')
     await expect(db.exec('SELECT $q$ body $1')).rejects.toThrow('exec() takes no parameters')
     await expect(db.exec('SELECT $$ $1 $$')).resolves.toBeUndefined()
+    // F-19: unterminated dollar-quote fails with exec's documented
+    // guard error, not the raw dollar-quote error.
+    await expect(db.exec('SELECT $$x')).rejects.toThrow('exec() takes no parameters')
     // F-18: $n inside an identifier is not a bound parameter.
     await expect(db.exec('SELECT a$1 FROM t')).resolves.toBeUndefined()
     await expect(db.exec('SELECT a_$1 FROM t')).resolves.toBeUndefined()
@@ -448,7 +451,10 @@ describe('review regressions (Round 1)', () => {
     // F-19: a bare `?` after an operand cannot be told apart from a
     // bind after an unlisted keyword — fail closed; `??` is the
     // unambiguous JSONB existence operator.
-    expect(() => toPostgresPlaceholders("SELECT * FROM t WHERE data ? 'k'")).toThrow(/Ambiguous/)
+    // F-20: natural Postgres spelling with a literal operand translates.
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ? 'k'")).toBe(
+      "SELECT * FROM t WHERE data ? 'k'",
+    )
     expect(() => toPostgresPlaceholders('SELECT * FROM t WHERE data ? ?')).toThrow(/Ambiguous/)
     expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ?? 'k'")).toBe(
       "SELECT * FROM t WHERE data ? 'k'",
@@ -474,6 +480,16 @@ describe('review regressions (Round 1)', () => {
     await expect(typed.select(users).paginate(users.c.createdAt, { limit: 1 })).rejects.toThrow(
       /PRIMARY KEY or UNIQUE/,
     )
+  })
+
+  it('paginate() rejects a nullable UNIQUE key instead of silently excluding NULL rows (F-22)', async () => {
+    const { column: col, defineTable } = await import('../src/index')
+    const t = defineTable('t_nullable_unique', {
+      id: col.integer().primaryKey(),
+      code: col.text().unique(),
+    })
+    const typed = createAsyncDb(createPostgresDatabase(scriptedClient([]).client))
+    await expect(typed.select(t).paginate(t.c.code, { limit: 1 })).rejects.toThrow(/NOT NULL UNIQUE/)
   })
 
   it('does not mistake $ inside an identifier for a dollar quote (F-9)', () => {

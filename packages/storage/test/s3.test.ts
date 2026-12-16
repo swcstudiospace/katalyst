@@ -508,13 +508,13 @@ describe('S3 PUT error-document probe with unknown length (F-14)', () => {
     const s4 = createS3Storage({ ...base, fetch: paddedXmlDeclError })
     await expect(s4.put('x.txt', 'hi')).rejects.toMatchObject({ code: 's3_error' })
   })
-  it('does not buffer an unknown-length body beyond the probe bound', async () => {
+  it('fails closed on a truncated probe opening <Error> with non-whitespace junk past the bound (F-24)', async () => {
     const hugeChunked: S3Fetch = () =>
       Promise.resolve(
         response(200, `<Error>${'x'.repeat(70_000)}`, { 'content-type': 'application/xml' }),
       )
     const s3 = createS3Storage({ ...base, fetch: hugeChunked })
-    await expect(s3.put('x.txt', 'hi')).resolves.toMatchObject({ key: 'x.txt' })
+    await expect(s3.put('x.txt', 'hi')).rejects.toMatchObject({ code: 's3_error' })
   })
   it('fails closed on a no-xml-decl <Error> padded past the probe bound (F-16)', async () => {
     const padded: S3Fetch = () =>

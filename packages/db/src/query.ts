@@ -296,13 +296,27 @@ export function quoteIdentifier(name: string): string {
  * instead of being left as caller-discretion data loss (F-20).
  */
 export function assertPaginableKey(table: TableDef, key: ColumnRef<unknown>): void {
-  const col = (table.columns as Record<string, { isUniqueKey?: unknown }>)[key.name]
+  const col = (
+    table.columns as Record<
+      string,
+      { isUniqueKey?: unknown; isNullable?: unknown; isPrimaryKey?: unknown }
+    >
+  )[key.name]
   if (col === undefined) {
     throw new Error(`paginate() key "${key.name}" on "${table.name}" is not a known column`)
   }
   if (col.isUniqueKey !== true) {
     throw new Error(
       `paginate() key "${key.name}" on "${table.name}" must be a PRIMARY KEY or UNIQUE column: keyset pagination requires a unique key`,
+    )
+  }
+  // F-22: PRIMARY KEY columns are NOT NULL; a nullable UNIQUE column
+  // may hold multiple NULLs in Postgres/SQLite, and paginate's
+  // IS NOT NULL gate would silently make those rows unreachable.
+  // Require NOT NULL instead of omitting data without notice.
+  if (col.isPrimaryKey !== true && col.isNullable === true) {
+    throw new Error(
+      `paginate() key "${key.name}" on "${table.name}" must be a PRIMARY KEY or a NOT NULL UNIQUE column: rows with NULL keys are excluded by keyset pagination and would be permanently unreachable via nextCursor chains`,
     )
   }
 }
@@ -494,7 +508,18 @@ export function assertCount(value: number, what: string): number {
   return value
 }
 
-/** Opaque keyset cursor: base64url of `{"v":<last key value>,"t":<typeof value>}`. The type tag binds the cursor to the column type it was minted for. */
+/**
+ * Opaque keyset cursor: base64url of `{"v":<last key value>,"t":<typeof value>}`. The type tag binds the cursor to the column type it was minted for.
+ *
+ * F-21 (security): cursors are UNSIGNED and merely type-tagged —
+ * any client can forge one for any value of the right type.
+ * Treat `after`/`nextCursor` values as untrusted input: apply
+ * server-side authorization/scoping to the underlying query, and
+ * never rely on a cursor to enforce a pagination boundary or to
+ * keep keys secret. A forged cursor is bound as a parameter (not
+ * injectable) but can skip/probe ranges within whatever the
+ * caller's own authorization already allows.
+ */
 export function encodeCursor(value: SqlValue): string {
   if (value === null || value === undefined) {
     throw new Error('Invalid pagination cursor: NULL keys are not paginable')
@@ -608,7 +633,12 @@ export function cursorExpectedType(
 
 export interface Page<T> {
   rows: Array<T>
-  /** Pass back as `after` for the next page; null when exhausted. */
+  /**
+   * Pass back as `after` for the next page; null when exhausted.
+   * F-21: unsigned/forgable — see `encodeCursor`; authorize the
+   * query server-side and treat any client-supplied cursor as
+   * untrusted input, never as a trust boundary.
+   */
   nextCursor: string | null
 }
 

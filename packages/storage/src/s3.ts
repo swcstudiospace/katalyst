@@ -342,12 +342,11 @@ class S3Storage implements StorageAdapter {
     // URI is byte-identical to the path actually sent.
     const endpointUrl = new URL(options.endpoint ?? `https://s3.${options.region}.amazonaws.com`)
     const pathPrefix = endpointUrl.pathname.replace(/\/+$/, '')
-    // Preserve an explicitly-written default port (F-15): URL.host
-    // normalizes `:443` away, but fetch sends that Host when the
-    // URL carries it — sign exactly the authority transmitted.
-    // Sign exactly the URL-normalized host: URL parsing strips
-    // userinfo and default ports, matching the Host platform
-    // fetch derives from the URL string handed to it.
+    // F-23: sign exactly the URL-normalized host (URL.host strips
+    // userinfo and default ports, e.g. an explicit `:443`). The
+    // endpoint persisted below is rebuilt from that same normalized
+    // host, so the href handed to fetch carries the identical
+    // authority — signed host always equals transmitted host.
     this.#host = endpointUrl.host
     this.#options = {
       bucket: options.bucket,
@@ -532,7 +531,14 @@ class S3Storage implements StorageAdapter {
         new RegExp(String.raw`^<\?xml[^>]*\?>\s*<${NS_PREFIX}Error(?:\s[^>]*)?>\s*(<[^>]*)?$`).test(
           trimmed,
         ) ||
-        new RegExp(String.raw`^<${NS_PREFIX}Error(?:\s[^>]*)?(?:>\s*(<[^>]*)?)?$`).test(trimmed)
+        new RegExp(String.raw`^<${NS_PREFIX}Error(?:\s[^>]*)?(?:>\s*(<[^>]*)?)?$`).test(trimmed) ||
+        // F-24: any truncated probe that opens an <Error> element
+        // (complete open tag, optional xml decl) is inconclusive
+        // regardless of the tail — non-whitespace junk/Message text
+        // before a <Code> past the bound must not slip through.
+        new RegExp(String.raw`^(?:<\?xml[^>]*\?>\s*)?<${NS_PREFIX}Error(?:\s[^>]*)?>`).test(
+          trimmed,
+        )
       if (inconclusive) {
         throw new StorageError('s3_error', `S3 PUT ${key} failed`)
       }

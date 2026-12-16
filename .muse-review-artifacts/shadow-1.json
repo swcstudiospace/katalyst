@@ -1,16 +1,16 @@
 {
-  "briefHash": "2937694c857bcdf5f29b7eb7c854d5fd47efe26e08403cb3f8e0156c9123f937",
+  "briefHash": "68f8a4e3d0716076d993740591171f0945fc5c21fe1f3514347fa6713ba99e45",
   "verdict": {
-    "briefHash": "2937694c857bcdf5f29b7eb7c854d5fd47efe26e08403cb3f8e0156c9123f937",
+    "briefHash": "68f8a4e3d0716076d993740591171f0945fc5c21fe1f3514347fa6713ba99e45",
     "repo": "swcstudiospace/katalyst",
     "pr": 35,
-    "headSha": "be3e6d1132bc7d5512e44b97ebd37f324b9b89e3",
+    "headSha": "bcef1cce0f8d6b51103a889ea973e1f4376155a0",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 1,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 1,
+      "openMajors": 4,
       "openMinors": 0,
       "openNits": 0,
       "minorDeduction": 0,
@@ -25,7 +25,58 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "be3e6d1132bc7d5512e44b97ebd37f324b9b89e3",
+        "headSha": "bcef1cce0f8d6b51103a889ea973e1f4376155a0",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/cache/src/index.ts MemoryCache.set and packages/cache/src/redis.ts RedisCacheImpl.#setImpl treat non-finite ttlMs (Infinity/NaN) as a dead store that resolves after deleting any prior entry a",
+        "body": "packages/cache/src/index.ts MemoryCache.set and packages/cache/src/redis.ts RedisCacheImpl.#setImpl treat non-finite ttlMs (Infinity/NaN) as a dead store that resolves after deleting any prior entry and storing nothing; on main MemoryCache stored ttlMs=Infinity as expiresAt=Infinity (no expiry), so callers using Infinity for no-expiry now silently lose both the new write and the prior live value instead of rejecting or storing without expiry.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "bcef1cce0f8d6b51103a889ea973e1f4376155a0",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/db/src/query.ts assertCondition rejects structural {sql,params} Condition literals, spreads and JSON-revived objects that the exported structural Condition interface still accepts and that ma",
+        "body": "packages/db/src/query.ts assertCondition rejects structural {sql,params} Condition literals, spreads and JSON-revived objects that the exported structural Condition interface still accepts and that main accepted in and()/or()/whereClause; existing TS callers now compile but throw at runtime ('not trusted'), and the condition() migration path is not reflected in the type, breaking the previous contract.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "bcef1cce0f8d6b51103a889ea973e1f4376155a0",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": ".muse-review-artifacts/shadow-1.json is committed in the same diff that adds .muse-review-artifacts/ to .gitignore: it tracks a stale generated verdict for old head be3e6d1132bc with panelComplete=fal",
+        "body": ".muse-review-artifacts/shadow-1.json is committed in the same diff that adds .muse-review-artifacts/ to .gitignore: it tracks a stale generated verdict for old head be3e6d1132bc with panelComplete=false and failed ember/claude/adversary stages into the source tree.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "bcef1cce0f8d6b51103a889ea973e1f4376155a0",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
@@ -53,8 +104,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/katalyst/katalyst (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nrun ended with Failed: model did not reach a terminal state within 1 step(s))"
+        "status": "ran",
+        "detail": "score 3 confidence 0.6"
       },
       {
         "stage": "claude",
@@ -183,14 +234,14 @@
         }
       ]
     },
-    "synthesisAt": 1797449457677,
-    "signature": "0f8d7e4d9c22a01769263bfef3cab3df10df7a0eb1426063a30998763bcf2f02"
+    "synthesisAt": 1797450676412,
+    "signature": "fb632ccd4007106d6c20cecf7895877969937e791826867f5507e5e762cdb940"
   },
   "panelScore": {
-    "score": 4,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
+    "openMajors": 4,
     "openMinors": 0,
     "openNits": 0,
     "minorDeduction": 0,
@@ -201,13 +252,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 2,
-    "openNits": 1,
-    "minorDeduction": 1,
+    "openMajors": 3,
+    "openMinors": 8,
+    "openNits": 0,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -225,7 +276,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "4 finding(s) from 4 match(es) on added lines (14 file(s) scanned, engine pinned-download)"
+      "detail": "4 finding(s) from 4 match(es) on added lines (15 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -237,12 +288,22 @@
     "agreed": [
       "packages/db/src/postgres.ts|security|A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpol"
     ],
-    "panelOnly": [],
+    "panelOnly": [
+      "|correctness|.muse-review-artifacts/shadow-1.json is committed in the same diff that adds .muse-review-artifacts/ to .gitignore: it t",
+      "|correctness|packages/cache/src/index.ts MemoryCache.set and packages/cache/src/redis.ts RedisCacheImpl.#setImpl treat non-finite ttl",
+      "|correctness|packages/db/src/query.ts assertCondition rejects structural {sql,params} Condition literals, spreads and JSON-revived ob"
+    ],
     "incumbentOnly": [
-      ".muse-review-artifacts/shadow-1.json|simplification|This adds an empty (invalid JSON) shadow-1.json inside .muse-review-artifacts/ in the same change that adds that directo",
-      "packages/cache/src/redis.ts|correctness|#remove builds its CAS expected value from asString(), which decodes Redis bulk bytes with a non-fatal UTF-8 TextDecoder",
-      "packages/cache/src/redis.ts|correctness|TcpRedisExecutor only waits for the socket 'connect' event, including for TLS sockets. A TLSSocket completes its handsha",
-      "packages/storage/src/s3.ts|correctness|The PUT error-document probe's inconclusive-truncation check misses the no-XML-declaration case after a complete <Error>"
+      ".muse-review-artifacts/shadow-1.json|correctness|shadow-1.json is added inside .muse-review-artifacts/ in the same diff that adds that directory to .gitignore. Adding a ",
+      "packages/cache/src/redis.ts|correctness|#remove's no-envelope path calls #readRawTolerant(key) after already doing a raw GET, discarding the raw bytes it fetche",
+      "packages/cache/src/redis.ts|correctness|In getOrSet's waiter lock-vanished path, tokenMatches is true when stored.o === undefined (legacy envelopes without a st",
+      "packages/cache/src/redis.ts|runtime|TcpRedisExecutor idle socket is unref'd after connect and after each command settles, while the lock-renewal interval is",
+      "packages/db/src/postgres.ts|correctness|AsyncSelectBuilder.paginate and sync SelectBuilder.paginate exclude NULL keys via isNotNull(key) unconditionally, then a",
+      "packages/db/src/postgres.ts|correctness|exec() guards run countDollarParams(sql) then countDollarParams(translated). When sql contains an unterminated dollar-qu",
+      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders treats a single '?' following the '@?' operator incorrectly in one documented case: 'data @?? ?' ",
+      "packages/db/src/query.ts|security|encodeCursor/decodeCursor are unsigned: any client can forge a cursor for any value of the right type (only type-tagged,",
+      "packages/storage/src/s3.ts|correctness|PUT probe inconclusive check: /^<\\?xml[^>]*$/.test(trimmed) matches a truncated xml declaration, and the next alternativ",
+      "packages/storage/src/s3.ts|correctness|S3 #request signs 'host' from endpointUrl.host (URL-normalized, default ports stripped) but transmits via platform fetch"
     ]
   },
   "perLens": [
@@ -255,9 +316,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 3,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -272,7 +333,7 @@
       "raised": 1,
       "matched": 1,
       "precision": 1,
-      "recall": 0.2
+      "recall": 0.09090909090909091
     },
     {
       "lens": "adversary",
@@ -283,7 +344,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-35-be3e6d1132bc",
+    "runId": "ci-swcstudiospace/katalyst-35-bcef1cce0f8d",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
