@@ -134,6 +134,8 @@ const CLAUSE_KEYWORDS = new Set([
   'ESCAPE',
   'PRECEDING',
   'FOLLOWING',
+  'RANGE',
+  'GROUPS',
 ])
 
 /**

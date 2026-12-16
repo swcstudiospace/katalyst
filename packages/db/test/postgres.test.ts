@@ -134,6 +134,9 @@ describe('postgres placeholders', () => {
     expect(
       toPostgresPlaceholders('SELECT sum(x) OVER (ORDER BY ts RANGE ? FOLLOWING) FROM t'),
     ).toBe('SELECT sum(x) OVER (ORDER BY ts RANGE $1 FOLLOWING) FROM t')
+    expect(
+      toPostgresPlaceholders('SELECT sum(x) OVER (ORDER BY ts GROUPS ? PRECEDING) FROM t'),
+    ).toBe('SELECT sum(x) OVER (ORDER BY ts GROUPS $1 PRECEDING) FROM t')
   })
 
   it('rejects named @param placeholders', () => {
