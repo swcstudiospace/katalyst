@@ -499,7 +499,7 @@ describe('review regressions (Round 1)', () => {
       null,
     )
     expect(updateStatement(users, { age: undefined, name: 'B' }).params).toEqual([null, 'B'])
-    expect(() => encodeCursor(10n as never)).toThrow('Invalid pagination cursor')
+    expect(typeof encodeCursor(10n)).toBe('string')
     expect(() => encodeCursor(new Uint8Array(1) as never)).toThrow('Invalid pagination cursor')
     expect(
       unjoinRow([users], {

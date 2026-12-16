@@ -159,9 +159,11 @@ class MemoryCache implements Cache {
     // so the expiration is counted at most once — only when the
     // prior entry was itself expired — and no second purge can
     // touch membership a concurrent re-set may have installed.
-    const deadPx =
-      ttlMs === undefined ? undefined : Math.ceil(ttlMs)
-    if ((deadPx !== undefined && (!Number.isFinite(deadPx) || deadPx <= 0)) || this.#maxEntries <= 0) {
+    const deadPx = ttlMs === undefined ? undefined : Math.ceil(ttlMs)
+    if (
+      (deadPx !== undefined && (!Number.isFinite(deadPx) || deadPx <= 0)) ||
+      this.#maxEntries <= 0
+    ) {
       const old = this.#entries.get(key)
       const wasExpired = old !== undefined && old.expiresAt <= this.#clock.now()
       this.#remove(key)

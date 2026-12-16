@@ -180,7 +180,9 @@ class RedisCacheImpl implements RedisCache {
     } catch {
       // Corruption/foreign data under our key: surface it, never
       // silently delete-and-miss (which also destroys evidence).
-      throw new CorruptEntryError(`Redis cache entry for "${key}" is corrupt (invalid JSON envelope)`)
+      throw new CorruptEntryError(
+        `Redis cache entry for "${key}" is corrupt (invalid JSON envelope)`,
+      )
     }
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
       throw new CorruptEntryError(`Redis cache entry for "${key}" is corrupt (non-object envelope)`)
@@ -199,7 +201,9 @@ class RedisCacheImpl implements RedisCache {
       env.t.every((tag) => typeof tag === 'string') &&
       (env.o === undefined || typeof env.o === 'string')
     if (!valid) {
-      throw new CorruptEntryError(`Redis cache entry for "${key}" is corrupt (invalid envelope shape)`)
+      throw new CorruptEntryError(
+        `Redis cache entry for "${key}" is corrupt (invalid envelope shape)`,
+      )
     }
     return {
       v: env.v as string | null,
