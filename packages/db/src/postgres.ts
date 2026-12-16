@@ -477,10 +477,15 @@ class PostgresDatabase implements AsyncDatabase {
    */
   async exec(sql: string): Promise<void> {
     this.#assertUsable()
+    // Guard supplied `$n` before translation: countDollarParams
+    // fail-closes on an unterminated dollar-quote opener (counts
+    // it), whereas toPostgresPlaceholders would throw
+    // 'Unterminated dollar-quoted string' and mask this error.
+    if (countDollarParams(sql) > 0) {
+      throw new Error('exec() takes no parameters; use run()/get()/all() for ? placeholders')
+    }
     const translated = toPostgresPlaceholders(sql)
-    const generated = countDollarParams(translated)
-    const supplied = countDollarParams(sql)
-    if (generated > 0 || supplied > 0) {
+    if (countDollarParams(translated) > 0) {
       throw new Error('exec() takes no parameters; use run()/get()/all() for ? placeholders')
     }
     if (hasMultipleStatements(translated)) {

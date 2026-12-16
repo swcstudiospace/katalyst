@@ -82,12 +82,14 @@ function assertCondition(condition: unknown): asserts condition is Condition {
       'Condition must be a {sql: string, params: SqlValue[]} object (see eq()/condition()); raw values are not trusted SQL',
     )
   }
-  // F-25: accept any shape-valid condition (spread-cloned,
-  // serialized/revived, or minted by a duplicated module copy), not
-  // only registry-minted objects — Condition is a trusted-code API
-  // (condition() itself accepts arbitrary SQL), so the WeakSet gate
-  // only broke legitimate structural callers without adding safety.
-  void CONDITION_REGISTRY
+  // Only registry-minted conditions are trusted: a shape-valid
+  // hand-built/spread/revived {sql, params} literal is raw SQL
+  // from an untrusted source and must be re-minted via condition().
+  if (!CONDITION_REGISTRY.has(c)) {
+    throw new Error(
+      'Condition is not trusted: only conditions minted by eq()/condition() and the typed helpers are accepted; raw {sql, params} literals are not trusted SQL',
+    )
+  }
 }
 
 /** Deep-copy a branded condition (sql + own params array) so builders never share mutable params (F-20). */

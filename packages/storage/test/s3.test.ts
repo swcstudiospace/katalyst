@@ -33,7 +33,7 @@ function response(
       ),
     text: () => Promise.resolve(new TextDecoder().decode(bytes)),
     textUpTo: (maxBytes) =>
-      Promise.resolve(bytes.byteLength > maxBytes ? undefined : new TextDecoder().decode(bytes)),
+      Promise.resolve(new TextDecoder().decode(bytes.subarray(0, maxBytes))),
   }
 }
 
@@ -471,6 +471,26 @@ describe('S3 PUT error-document probe with unknown length (F-14)', () => {
       )
     const s3 = createS3Storage({ ...base, fetch: chunkedError })
     await expect(s3.put('x.txt', 'hi')).rejects.toMatchObject({ code: 's3_error' })
+  })
+  it('rejects an oversized/padded 200 error document whose <Error><Code> prefix fits the probe bound', async () => {
+    const paddedError: S3Fetch = () =>
+      Promise.resolve(
+        response(200, `<Error><Code>AccessDenied</Code></Error>${'x'.repeat(70_000)}`, {
+          'content-type': 'application/xml',
+        }),
+      )
+    const s3 = createS3Storage({ ...base, fetch: paddedError })
+    await expect(s3.put('x.txt', 'hi')).rejects.toMatchObject({ code: 's3_error' })
+    const paddedXmlDeclError: S3Fetch = () =>
+      Promise.resolve(
+        response(
+          200,
+          `<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code></Error>${'x'.repeat(70_000)}`,
+          { 'content-type': 'application/xml' },
+        ),
+      )
+    const s4 = createS3Storage({ ...base, fetch: paddedXmlDeclError })
+    await expect(s4.put('x.txt', 'hi')).rejects.toMatchObject({ code: 's3_error' })
   })
   it('does not buffer an unknown-length body beyond the probe bound', async () => {
     const hugeChunked: S3Fetch = () =>

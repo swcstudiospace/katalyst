@@ -29,7 +29,12 @@ export interface S3Response {
   headers: { get(name: string): string | null }
   arrayBuffer(): Promise<ArrayBuffer>
   text(): Promise<string>
-  /** Reads at most `maxBytes` of the body; resolves `undefined` when it is longer. */
+  /**
+   * Reads at most `maxBytes` of the body. When the body is longer,
+   * resolves with the first `maxBytes` bytes (the prefix) rather
+   * than discarding it, so anchored prefix checks (an S3 error
+   * document at the start of a padded 200 body) still see it.
+   */
   textUpTo(maxBytes: number): Promise<string | undefined>
 }
 
@@ -41,7 +46,9 @@ export type S3Fetch = (
 /**
  * Platform `Response` behind the bounded-read contract the PUT probe needs.
  * `textUpTo` cancels the body stream once it exceeds `maxBytes`, so an
- * oversized or unbounded body is never buffered.
+ * oversized or unbounded body is never buffered beyond the bound; it
+ * resolves with the already-read prefix (not `undefined`) so a padded
+ * error document starting within the bound is still detected.
  */
 function bindPlatformResponse(response: Response): S3Response {
   return {
@@ -59,11 +66,15 @@ function bindPlatformResponse(response: Response): S3Response {
       for (;;) {
         const { done, value } = await reader.read()
         if (done) break
-        total += value.byteLength
-        if (total > maxBytes) {
+        if (total + value.byteLength > maxBytes) {
+          const remaining = maxBytes - total
+          if (remaining > 0) {
+            text += decoder.decode(value.subarray(0, remaining), { stream: true })
+          }
           await reader.cancel()
-          return undefined
+          return text
         }
+        total += value.byteLength
         text += decoder.decode(value, { stream: true })
       }
       return text + decoder.decode()
