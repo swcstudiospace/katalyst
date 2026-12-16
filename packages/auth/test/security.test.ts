@@ -1,0 +1,86 @@
+import { describe, expect, it } from '@rstest/core'
+import {
+  CsrfError,
+  createCsrfProtection,
+  createRateLimiter,
+  rateLimitHeaders,
+  readCookie,
+} from '../src/index'
+
+/**
+ * Request-security primitives (v0.5.0): signed double-submit
+ * CSRF tokens and the fixed-window rate limiter the server
+ * template composes as middleware.
+ */
+
+describe('csrf protection', () => {
+  const protection = createCsrfProtection({ secret: 'test-secret' })
+
+  it('issues tokens that verify only for their session key', () => {
+    const token = protection.issue('session-a')
+    expect(protection.verify(token, 'session-a')).toBe(true)
+    expect(protection.verify(token, 'session-b')).toBe(false)
+    expect(protection.verify(`${token}x`, 'session-a')).toBe(false)
+    expect(protection.verify('garbage', 'session-a')).toBe(false)
+  })
+
+  it('passes safe methods and demands a matching pair on mutations', () => {
+    const token = protection.issue('s1')
+    expect(protection.check({ method: 'GET', sessionKey: 's1' })).toBe(true)
+    expect(
+      protection.check({
+        method: 'POST',
+        cookieToken: token,
+        headerToken: token,
+        sessionKey: 's1',
+      }),
+    ).toBe(true)
+    expect(protection.check({ method: 'POST', cookieToken: token, sessionKey: 's1' })).toBe(false)
+    expect(
+      protection.check({
+        method: 'POST',
+        cookieToken: token,
+        headerToken: protection.issue('s1'),
+        sessionKey: 's1',
+      }),
+    ).toBe(false)
+    expect(() => protection.assert({ method: 'DELETE', sessionKey: 's1' })).toThrow(CsrfError)
+  })
+
+  it('expires tokens by the injected clock and parses cookie headers', () => {
+    let now = new Date('2026-12-14T00:00:00Z')
+    const timed = createCsrfProtection({ secret: 's', ttlMs: 1000, now: () => now })
+    const token = timed.issue('k')
+    expect(timed.verify(token, 'k')).toBe(true)
+    now = new Date(now.getTime() + 1001)
+    expect(timed.verify(token, 'k')).toBe(false)
+    expect(readCookie('a=1; katalyst-csrf=tok%20en; b=2', 'katalyst-csrf')).toBe('tok en')
+    expect(readCookie(undefined, 'katalyst-csrf')).toBeUndefined()
+  })
+})
+
+describe('rate limiter', () => {
+  it('allows up to the limit per window, then denies with retry metadata', async () => {
+    let now = new Date('2026-12-14T00:00:00Z')
+    const limiter = createRateLimiter({ limit: 2, windowMs: 10_000, now: () => now })
+    expect(await limiter.check('ip:1')).toMatchObject({ allowed: true, remaining: 1 })
+    expect(await limiter.check('ip:1')).toMatchObject({ allowed: true, remaining: 0 })
+    const denied = await limiter.check('ip:1')
+    expect(denied.allowed).toBe(false)
+    expect(denied.retryAfterMs).toBeGreaterThan(0)
+    expect(rateLimitHeaders(denied)).toMatchObject({
+      'ratelimit-limit': '2',
+      'ratelimit-remaining': '0',
+      'retry-after': '10',
+    })
+    expect((await limiter.check('ip:2')).allowed).toBe(true)
+    now = new Date(now.getTime() + 10_000)
+    expect((await limiter.check('ip:1')).allowed).toBe(true)
+  })
+
+  it('assert throws with the denial result attached', async () => {
+    const limiter = createRateLimiter({ limit: 1, windowMs: 1000 })
+    await limiter.assert('k')
+    await expect(limiter.assert('k')).rejects.toMatchObject({ code: 'rate_limited' })
+  })
+})

@@ -1,0 +1,246 @@
+import { createPublicKey, verify as cryptoVerify, type JsonWebKeyInput } from 'node:crypto'
+import { AuthError } from './errors'
+
+/**
+ * OpenID Connect ID-token verification (v0.5.0), dependency-free:
+ * discovery (`/.well-known/openid-configuration`), JWKS fetching
+ * with a kid-miss refresh (key rotation), RS256/ES256 signature
+ * verification through `node:crypto`, and the standard claim
+ * checks (iss/aud/exp/nbf/sub) with a bounded clock tolerance.
+ *
+ * Verification only — the authorization-code dance lives in the
+ * client; a Katalyst server receives ID tokens (or exchanges a
+ * code at the provider) and proves them here. Every failure is
+ * an `AuthError` with a stable code; nothing about *which* check
+ * failed is safe to echo to an unauthenticated caller, so log
+ * the code server-side and answer 401.
+ */
+
+export class OidcError extends AuthError {
+  constructor(code: string, message: string) {
+    super(code, message)
+    this.name = 'OidcError'
+  }
+}
+
+export type OidcFetch = (
+  url: string,
+) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>
+
+export interface OidcClaims {
+  iss: string
+  sub: string
+  aud: string | Array<string>
+  exp: number
+  iat?: number
+  nbf?: number
+  azp?: string
+  email?: string
+  email_verified?: boolean
+  name?: string
+  [claim: string]: unknown
+}
+
+/** The identity shape application code consumes after verification. */
+export interface OidcIdentity {
+  /** Stable provider subject (`sub`) — pair with the issuer as the external id. */
+  subject: string
+  issuer: string
+  email: string | undefined
+  emailVerified: boolean
+  name: string | undefined
+  claims: OidcClaims
+}
+
+export interface OidcVerifierOptions {
+  issuer: string
+  audience: string
+  /** Skip discovery and fetch keys from here. */
+  jwksUri?: string
+  fetch?: OidcFetch
+  now?: () => Date
+  /** Seconds of leeway on exp/nbf/iat. Default 60. */
+  clockToleranceSec?: number
+  /** JWKS cache lifetime. Default 10 minutes. */
+  jwksCacheTtlMs?: number
+}
+
+export interface OidcVerifier {
+  verifyIdToken(token: string): Promise<OidcIdentity>
+}
+
+interface Jwk extends Record<string, unknown> {
+  kid?: string
+  kty?: string
+  alg?: string
+  use?: string
+}
+
+function decodeJsonSegment(segment: string, what: string): Record<string, unknown> {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(Buffer.from(segment, 'base64url').toString('utf8'))
+  } catch {
+    throw new OidcError('oidc_malformed_token', `ID token ${what} is not base64url JSON`)
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new OidcError('oidc_malformed_token', `ID token ${what} is not a JSON object`)
+  }
+  return parsed as Record<string, unknown>
+}
+
+class Verifier implements OidcVerifier {
+  readonly #issuer: string
+  readonly #audience: string
+  readonly #fetch: OidcFetch
+  readonly #now: () => Date
+  readonly #toleranceSec: number
+  readonly #cacheTtlMs: number
+  #jwksUri: string | undefined
+  #keys: Map<string, Jwk> | undefined
+  #keysFetchedAt = 0
+
+  constructor(options: OidcVerifierOptions) {
+    this.#issuer = options.issuer.replace(/\/$/, '')
+    this.#audience = options.audience
+    this.#jwksUri = options.jwksUri
+    this.#fetch =
+      options.fetch ?? (async (url: string) => (globalThis as { fetch: OidcFetch }).fetch(url))
+    this.#now = options.now ?? (() => new Date())
+    this.#toleranceSec = options.clockToleranceSec ?? 60
+    this.#cacheTtlMs = options.jwksCacheTtlMs ?? 10 * 60 * 1000
+  }
+
+  async #discoverJwksUri(): Promise<string> {
+    if (this.#jwksUri) {
+      return this.#jwksUri
+    }
+    const response = await this.#fetch(`${this.#issuer}/.well-known/openid-configuration`)
+    if (!response.ok) {
+      throw new OidcError(
+        'oidc_discovery_failed',
+        `OIDC discovery failed with HTTP ${response.status}`,
+      )
+    }
+    const config = (await response.json()) as { jwks_uri?: unknown }
+    if (typeof config.jwks_uri !== 'string') {
+      throw new OidcError('oidc_discovery_failed', 'OIDC discovery document has no jwks_uri')
+    }
+    this.#jwksUri = config.jwks_uri
+    return this.#jwksUri
+  }
+
+  async #loadKeys(force: boolean): Promise<Map<string, Jwk>> {
+    const nowMs = this.#now().getTime()
+    if (!force && this.#keys && nowMs - this.#keysFetchedAt < this.#cacheTtlMs) {
+      return this.#keys
+    }
+    const uri = await this.#discoverJwksUri()
+    const response = await this.#fetch(uri)
+    if (!response.ok) {
+      throw new OidcError('oidc_jwks_failed', `JWKS fetch failed with HTTP ${response.status}`)
+    }
+    const body = (await response.json()) as { keys?: unknown }
+    if (!Array.isArray(body.keys)) {
+      throw new OidcError('oidc_jwks_failed', 'JWKS document has no keys array')
+    }
+    const keys = new Map<string, Jwk>()
+    for (const key of body.keys as Array<Jwk>) {
+      if (typeof key.kid === 'string' && (key.use === undefined || key.use === 'sig')) {
+        keys.set(key.kid, key)
+      }
+    }
+    this.#keys = keys
+    this.#keysFetchedAt = nowMs
+    return keys
+  }
+
+  async #keyFor(kid: string): Promise<Jwk> {
+    let keys = await this.#loadKeys(false)
+    let key = keys.get(kid)
+    if (key === undefined) {
+      // Unknown kid: the provider may have rotated — refetch once.
+      keys = await this.#loadKeys(true)
+      key = keys.get(kid)
+    }
+    if (key === undefined) {
+      throw new OidcError('oidc_unknown_kid', `No JWKS key with kid "${kid}"`)
+    }
+    return key
+  }
+
+  async verifyIdToken(token: string): Promise<OidcIdentity> {
+    const parts = token.split('.')
+    if (parts.length !== 3) {
+      throw new OidcError('oidc_malformed_token', 'ID token is not a compact JWS')
+    }
+    const [encodedHeader = '', encodedClaims = '', signatureSegment = ''] = parts
+    const header = decodeJsonSegment(encodedHeader, 'header')
+    const claims = decodeJsonSegment(encodedClaims, 'claims') as OidcClaims
+    const alg = header.alg
+    if (alg !== 'RS256' && alg !== 'ES256') {
+      throw new OidcError('oidc_unsupported_alg', `Unsupported ID token alg: ${String(alg)}`)
+    }
+    if (typeof header.kid !== 'string' || header.kid === '') {
+      throw new OidcError('oidc_missing_kid', 'ID token header has no kid')
+    }
+    const jwk = await this.#keyFor(header.kid)
+    let publicKey: ReturnType<typeof createPublicKey>
+    try {
+      publicKey = createPublicKey({ key: jwk, format: 'jwk' } as JsonWebKeyInput)
+    } catch {
+      throw new OidcError('oidc_bad_key', 'JWKS key cannot be imported')
+    }
+    const signature = Buffer.from(signatureSegment, 'base64url')
+    const signingInput = Buffer.from(`${encodedHeader}.${encodedClaims}`, 'utf8')
+    const verified =
+      alg === 'RS256'
+        ? cryptoVerify('RSA-SHA256', signingInput, publicKey, signature)
+        : cryptoVerify(
+            'SHA256',
+            signingInput,
+            { key: publicKey, dsaEncoding: 'ieee-p1363' },
+            signature,
+          )
+    if (!verified) {
+      throw new OidcError('oidc_bad_signature', 'ID token signature verification failed')
+    }
+
+    const nowSec = Math.floor(this.#now().getTime() / 1000)
+    const tolerance = this.#toleranceSec
+    if (claims.iss !== this.#issuer) {
+      throw new OidcError('oidc_bad_issuer', 'ID token issuer does not match')
+    }
+    const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud]
+    if (!audiences.includes(this.#audience)) {
+      throw new OidcError('oidc_bad_audience', 'ID token audience does not include this client')
+    }
+    if (audiences.length > 1 && claims.azp !== undefined && claims.azp !== this.#audience) {
+      throw new OidcError('oidc_bad_azp', 'ID token azp does not match this client')
+    }
+    if (typeof claims.exp !== 'number' || nowSec > claims.exp + tolerance) {
+      throw new OidcError('oidc_expired', 'ID token is expired')
+    }
+    if (typeof claims.nbf === 'number' && nowSec + tolerance < claims.nbf) {
+      throw new OidcError('oidc_not_yet_valid', 'ID token is not yet valid')
+    }
+    if (typeof claims.iat === 'number' && nowSec + tolerance < claims.iat) {
+      throw new OidcError('oidc_issued_in_future', 'ID token iat is in the future')
+    }
+    if (typeof claims.sub !== 'string' || claims.sub === '') {
+      throw new OidcError('oidc_missing_sub', 'ID token has no subject')
+    }
+    return {
+      subject: claims.sub,
+      issuer: claims.iss,
+      email: typeof claims.email === 'string' ? claims.email : undefined,
+      emailVerified: claims.email_verified === true,
+      name: typeof claims.name === 'string' ? claims.name : undefined,
+      claims,
+    }
+  }
+}
+
+export function createOidcVerifier(options: OidcVerifierOptions): OidcVerifier {
+  return new Verifier(options)
+}

@@ -3,6 +3,7 @@ import { JobError } from './errors'
 
 export { type CronSchedule, nextCronTime, parseCron } from './cron'
 export { JobError } from './errors'
+export { createSqliteJobQueue, type PersistentJobQueue } from './persistent'
 
 /**
  * Background jobs (SPE-47629). The embedded adapter is an
@@ -14,11 +15,12 @@ export { JobError } from './errors'
  * shutdown use) and `start()` (a timer that pumps on an interval).
  *
  * Time comes from an injectable clock, so delay/backoff/cron
- * behaviour is testable without real waiting. External queue
- * adapters (a broker, a hosted queue) implement the same
- * `JobQueue` surface; ordering promises here are the embedded
- * adapter's: FIFO among jobs due at the same time, serial
- * execution.
+ * behaviour is testable without real waiting. The persistent
+ * adapter (`./persistent`, v0.5.0) implements the same
+ * `JobQueue` surface over SQLite so queued work survives
+ * restarts; broker/hosted adapters implement the same surface;
+ * ordering promises here are the embedded adapter's: FIFO among
+ * jobs due at the same time, serial execution.
  */
 
 export interface Clock {

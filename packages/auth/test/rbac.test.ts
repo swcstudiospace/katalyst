@@ -1,0 +1,49 @@
+import { describe, expect, it } from '@rstest/core'
+import { createAuthorizer, ForbiddenError, ownerPolicy, toPrincipal } from '../src/index'
+
+const authorizer = createAuthorizer(
+  {
+    viewer: ['notes:read'],
+    editor: { inherits: ['viewer'], permissions: ['notes:write', 'notes:update'] },
+    admin: ['admin:*'],
+    superadmin: ['*'],
+  },
+  { note: ownerPolicy },
+)
+
+describe('rbac authorizer', () => {
+  it('grants exact, inherited, and wildcard permissions; denies everything else', () => {
+    const editor = { userId: 'u1', roles: ['editor'] }
+    expect(authorizer.can(editor, 'notes:read')).toBe(true)
+    expect(authorizer.can(editor, 'notes:write')).toBe(true)
+    expect(authorizer.can(editor, 'notes:delete')).toBe(false)
+    expect(authorizer.can(editor, 'admin:users')).toBe(false)
+    expect(authorizer.can({ userId: 'u2', roles: ['admin'] }, 'admin:users')).toBe(true)
+    expect(authorizer.can({ userId: 'u3', roles: ['superadmin'] }, 'anything:at-all')).toBe(true)
+    expect(authorizer.can({ userId: 'u4', roles: ['typo-role'] }, 'notes:read')).toBe(false)
+    expect(authorizer.permissionsFor(['editor'])).toEqual(
+      expect.arrayContaining(['notes:read', 'notes:write', 'notes:update']),
+    )
+  })
+
+  it('applies resource policies after the permission check', () => {
+    const editor = { userId: 'u1', roles: ['editor'] }
+    expect(authorizer.can(editor, 'notes:update', { type: 'note', ownerId: 'u1' })).toBe(true)
+    expect(authorizer.can(editor, 'notes:update', { type: 'note', ownerId: 'someone-else' })).toBe(
+      false,
+    )
+    expect(() =>
+      authorizer.assertCan(editor, 'notes:update', { type: 'note', ownerId: 'someone-else' }),
+    ).toThrow(ForbiddenError)
+    expect(() => authorizer.assertCan(editor, 'notes:read')).not.toThrow()
+  })
+
+  it('validates the role graph eagerly and adapts users to principals', () => {
+    expect(() => createAuthorizer({ broken: { inherits: ['ghost'], permissions: [] } })).toThrow(
+      /inherits undefined role/,
+    )
+    const principal = toPrincipal({ id: 'u9', email: 'x@y.z', createdAt: new Date(0) }, ['viewer'])
+    expect(principal).toEqual({ userId: 'u9', roles: ['viewer'] })
+    expect(authorizer.hasRole(principal, 'viewer')).toBe(true)
+  })
+})

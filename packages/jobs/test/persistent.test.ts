@@ -1,0 +1,102 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from '@rstest/core'
+import { createSqliteJobQueue } from '../src/index'
+
+/**
+ * Persistent queue (v0.5.0): identical JobQueue semantics to
+ * the in-process adapter, with survival proofs the embedded
+ * queue cannot offer — queued jobs, schedules, dead letters
+ * and counters outlive the queue instance (dispose + reopen
+ * on the same file).
+ */
+
+let fileCounter = 0
+function tempDbPath(): string {
+  fileCounter += 1
+  return join(mkdtempSync(join(tmpdir(), 'katalyst-jobs-')), `queue-${fileCounter}.db`)
+}
+
+describe('persistent queue', () => {
+  it('runs due jobs in enqueue order and persists completed stats', async () => {
+    const queue = createSqliteJobQueue(':memory:')
+    const seen: Array<string> = []
+    queue.register<{ label: string }>('record', (data) => {
+      seen.push(data.label)
+    })
+    await queue.enqueue('record', { label: 'first' })
+    await queue.enqueue('record', { label: 'second' })
+    await queue.drain()
+    expect(seen).toEqual(['first', 'second'])
+    expect(queue.stats()).toMatchObject({ completed: 2, due: 0, waiting: 0 })
+    queue.dispose()
+  })
+
+  it('survives dispose + reopen: queued jobs and dead letters persist', async () => {
+    const path = tempDbPath()
+    const first = createSqliteJobQueue(path)
+    first.register('boom', () => {
+      throw new Error('always fails')
+    })
+    first.register<{ ok: boolean }>('later', () => undefined)
+    await first.enqueue('boom', { n: 1 }, { maxAttempts: 1 })
+    await first.enqueue('later', { ok: true }, { delayMs: 60_000 })
+    await first.drain()
+    expect(first.deadLetters()).toHaveLength(1)
+    expect(first.stats()).toMatchObject({ waiting: 1, deadLettered: 1 })
+    first.dispose()
+
+    const reopened = createSqliteJobQueue(path)
+    const seen: Array<boolean> = []
+    reopened.register<{ ok: boolean }>('later', (data) => {
+      seen.push(data.ok)
+    })
+    expect(reopened.deadLetters()).toHaveLength(1)
+    expect(reopened.deadLetters()[0]?.error.message).toBe('always fails')
+    expect(reopened.stats()).toMatchObject({ waiting: 1, deadLettered: 1, completed: 0 })
+    reopened.dispose()
+    expect(seen).toEqual([])
+  })
+
+  it('retries with persisted attempt counts before dead-lettering', async () => {
+    let now = 1_700_000_000_000
+    const queue = createSqliteJobQueue(':memory:', { clock: { now: () => now } })
+    const attempts: Array<number> = []
+    queue.register('flaky', (_data, context) => {
+      attempts.push(context.attempt)
+      throw new Error('nope')
+    })
+    await queue.enqueue('flaky', null, { maxAttempts: 3, backoffMs: 1000 })
+    await queue.drain()
+    expect(attempts).toEqual([1])
+    now += 1000
+    await queue.drain()
+    expect(attempts).toEqual([1, 2])
+    now += 2000
+    await queue.drain()
+    expect(attempts).toEqual([1, 2, 3])
+    expect(queue.deadLetters()).toHaveLength(1)
+    expect(queue.stats()).toMatchObject({ completed: 0, deadLettered: 1 })
+    queue.dispose()
+  })
+
+  it('fires cron schedules on drain and rejects unserialisable data', async () => {
+    let now = new Date('2026-12-14T10:00:30').getTime()
+    const queue = createSqliteJobQueue(':memory:', { clock: { now: () => now } })
+    const seen: Array<string> = []
+    queue.register<{ tick: string }>('tick', (data) => {
+      seen.push(data.tick)
+    })
+    queue.schedule('tick', '* * * * *', { tick: 'tock' })
+    await queue.drain()
+    expect(seen).toEqual([])
+    now = new Date('2026-12-14T10:01:00').getTime()
+    await queue.drain()
+    expect(seen).toEqual(['tock'])
+    await expect(queue.enqueue('tick', { fn: () => 1 } as never)).rejects.toMatchObject({
+      code: 'unserializable_data',
+    })
+    queue.dispose()
+  })
+})

@@ -14,6 +14,14 @@ const { logger } = createObservability()
 export const serverEnvSchema = v.object({
   NODE_ENV: v.optional(v.string(), 'development'),
   PORT: v.optional(v.pipe(v.string(), v.regex(/^\d+$/, 'PORT must be a port number')), '3210'),
+  // Request security (v0.5.0). CSRF_SECRET signs the double-submit
+  // tokens; unset means a per-boot random secret (development
+  // posture — tokens die with the process). Set it in production.
+  CSRF_SECRET: v.optional(v.string()),
+  RATE_LIMIT_PER_MINUTE: v.optional(
+    v.pipe(v.string(), v.regex(/^\d+$/, 'RATE_LIMIT_PER_MINUTE must be a positive integer')),
+    '120',
+  ),
 })
 
 export async function loadServerEnv() {

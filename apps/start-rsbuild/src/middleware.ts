@@ -29,3 +29,48 @@ export const requestContextMiddleware = createMiddleware({ type: 'request' }).se
     return result
   },
 )
+
+// Security middleware (v0.5.0): policy lives in ./security, loaded lazily so
+// server-only imports never enter the client bundle.
+export const csrfMiddleware = createMiddleware({ type: 'request' }).server(
+  async ({ next, request }) => {
+    const { csrf, csrfRequestAllowed, csrfSessionKey, readCookie } = await import('./security')
+    if (!csrfRequestAllowed(request)) {
+      return Response.json({ error: 'csrf_failed' }, { status: 403 })
+    }
+    const result = await next()
+    const sessionKey = csrfSessionKey(request)
+    if (sessionKey !== null && request.method.toUpperCase() === 'GET') {
+      const existing = readCookie(request.headers.get('cookie'), csrf.cookieName)
+      if (existing === undefined || !csrf.verify(existing, sessionKey)) {
+        result.response.headers.append(
+          'set-cookie',
+          `${csrf.cookieName}=${encodeURIComponent(csrf.issue(sessionKey))}; Path=/; SameSite=Lax`,
+        )
+      }
+    }
+    return result
+  },
+)
+
+export const rateLimitMiddleware = createMiddleware({ type: 'request' }).server(
+  async ({ next, request }) => {
+    const { apiRateLimiter, rateLimitHeaders, rateLimitKey } = await import('./security')
+    const path = new URL(request.url).pathname
+    if (!path.startsWith('/api/')) {
+      return next()
+    }
+    const result = await apiRateLimiter.check(rateLimitKey(request))
+    if (!result.allowed) {
+      return Response.json(
+        { error: 'rate_limited' },
+        { status: 429, headers: rateLimitHeaders(result) },
+      )
+    }
+    const handled = await next()
+    for (const [name, value] of Object.entries(rateLimitHeaders(result))) {
+      handled.response.headers.set(name, value)
+    }
+    return handled
+  },
+)

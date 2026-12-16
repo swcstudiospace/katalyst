@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { AuthError } from './errors'
 import { hashPassword, verifyPassword } from './passwords'
 
 /**
@@ -19,10 +20,55 @@ import { hashPassword, verifyPassword } from './passwords'
  * the record; the secret proves possession, compared by hash in
  * constant time. A tampered token — forged id or forged secret —
  * authenticates as nobody.
+ *
+ * Federated sign-in, authorization and request-security
+ * primitives sit beside the credential core (v0.5.0): `./oidc`
+ * verifies provider ID tokens, `./rbac` decides what an
+ * authenticated principal may do, `./csrf` issues and verifies
+ * signed double-submit tokens, and `./rate-limit` bounds
+ * callers by key over any cache-shaped store.
  */
 
+export {
+  CsrfError,
+  type CsrfProtection,
+  type CsrfProtectionOptions,
+  createCsrfProtection,
+  readCookie,
+} from './csrf'
+export { AuthError } from './errors'
 export { createInMemoryAuthService, InMemoryCredentialStore, InMemorySessionStore } from './memory'
+export {
+  createOidcVerifier,
+  type OidcClaims,
+  OidcError,
+  type OidcFetch,
+  type OidcIdentity,
+  type OidcVerifier,
+  type OidcVerifierOptions,
+} from './oidc'
 export { hashPassword, verifyPassword } from './passwords'
+export {
+  createRateLimiter,
+  RateLimitError,
+  type RateLimiter,
+  type RateLimiterOptions,
+  type RateLimitResult,
+  type RateLimitStore,
+  rateLimitHeaders,
+} from './rate-limit'
+export {
+  type Authorizer,
+  createAuthorizer,
+  ForbiddenError,
+  ownerPolicy,
+  type Policy,
+  type PolicyResource,
+  type Principal,
+  type RoleDefinition,
+  type RoleDefinitions,
+  toPrincipal,
+} from './rbac'
 
 export interface UserRecord {
   id: string
@@ -67,16 +113,6 @@ export interface SessionStore {
   deleteSession(id: string): Promise<void>
   /** Returns how many sessions were removed. */
   deleteSessionsForUser(userId: string): Promise<number>
-}
-
-export class AuthError extends Error {
-  readonly code: string
-
-  constructor(code: string, message: string) {
-    super(message)
-    this.name = 'AuthError'
-    this.code = code
-  }
 }
 
 export class EmailTakenError extends AuthError {

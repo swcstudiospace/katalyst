@@ -1,0 +1,109 @@
+import { sign as cryptoSign, generateKeyPairSync } from 'node:crypto'
+import { describe, expect, it } from '@rstest/core'
+import { createOidcVerifier, type OidcFetch } from '../src/index'
+
+/**
+ * OIDC verifier (v0.5.0) against an in-process fake issuer: a
+ * real RSA keypair, real JWK export, real RS256 signatures —
+ * only the HTTP transport is doubled (discovery + JWKS).
+ */
+
+const ISSUER = 'https://issuer.example.test'
+const AUDIENCE = 'katalyst-test-client'
+
+const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+const publicJwk = publicKey.export({ format: 'jwk' }) as Record<string, unknown>
+const JWKS = { keys: [{ ...publicJwk, kid: 'test-key-1', use: 'sig', alg: 'RS256' }] }
+
+const fakeFetch: OidcFetch = (url) => {
+  if (url === `${ISSUER}/.well-known/openid-configuration`) {
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ issuer: ISSUER, jwks_uri: `${ISSUER}/jwks.json` }),
+    })
+  }
+  if (url === `${ISSUER}/jwks.json`) {
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(JWKS) })
+  }
+  return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) })
+}
+
+function base64url(value: unknown): string {
+  return Buffer.from(JSON.stringify(value), 'utf8').toString('base64url')
+}
+
+const NOW = new Date('2026-12-14T12:00:00Z')
+const nowSec = Math.floor(NOW.getTime() / 1000)
+
+function makeToken(claims: Record<string, unknown>, header: Record<string, unknown> = {}): string {
+  const fullHeader = { alg: 'RS256', kid: 'test-key-1', typ: 'JWT', ...header }
+  const signingInput = `${base64url(fullHeader)}.${base64url(claims)}`
+  if (fullHeader.alg === 'none') {
+    return `${signingInput}.`
+  }
+  const signature = cryptoSign('RSA-SHA256', Buffer.from(signingInput, 'utf8'), privateKey)
+  return `${signingInput}.${signature.toString('base64url')}`
+}
+
+function validClaims(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    iss: ISSUER,
+    sub: 'subject-123',
+    aud: AUDIENCE,
+    exp: nowSec + 600,
+    iat: nowSec - 10,
+    email: 'ada@example.com',
+    email_verified: true,
+    name: 'Ada',
+    ...overrides,
+  }
+}
+
+function verifier() {
+  return createOidcVerifier({
+    issuer: ISSUER,
+    audience: AUDIENCE,
+    fetch: fakeFetch,
+    now: () => NOW,
+  })
+}
+
+describe('oidc verifier', () => {
+  it('verifies a well-formed ID token and maps the identity', async () => {
+    const identity = await verifier().verifyIdToken(makeToken(validClaims()))
+    expect(identity.subject).toBe('subject-123')
+    expect(identity.email).toBe('ada@example.com')
+    expect(identity.emailVerified).toBe(true)
+    expect(identity.name).toBe('Ada')
+  })
+
+  it('rejects tampered signatures, expired tokens, and wrong iss/aud', async () => {
+    const good = makeToken(validClaims())
+    const tampered = `${good.slice(0, -4)}AAAA`
+    await expect(verifier().verifyIdToken(tampered)).rejects.toMatchObject({
+      code: 'oidc_bad_signature',
+    })
+    await expect(
+      verifier().verifyIdToken(makeToken(validClaims({ exp: nowSec - 3600 }))),
+    ).rejects.toMatchObject({ code: 'oidc_expired' })
+    await expect(
+      verifier().verifyIdToken(makeToken(validClaims({ iss: 'https://evil.example' }))),
+    ).rejects.toMatchObject({ code: 'oidc_bad_issuer' })
+    await expect(
+      verifier().verifyIdToken(makeToken(validClaims({ aud: 'someone-else' }))),
+    ).rejects.toMatchObject({ code: 'oidc_bad_audience' })
+  })
+
+  it('rejects alg=none, unknown kid, and malformed tokens', async () => {
+    await expect(
+      verifier().verifyIdToken(makeToken(validClaims(), { alg: 'none' })),
+    ).rejects.toMatchObject({ code: 'oidc_unsupported_alg' })
+    await expect(
+      verifier().verifyIdToken(makeToken(validClaims(), { kid: 'unknown-key' })),
+    ).rejects.toMatchObject({ code: 'oidc_unknown_kid' })
+    await expect(verifier().verifyIdToken('not-a-jwt')).rejects.toMatchObject({
+      code: 'oidc_malformed_token',
+    })
+  })
+})
