@@ -905,7 +905,7 @@ describe('review round5 regressions (F-34/F-35)', () => {
     expect(await cache.get('oldest34')).toBe('replaced')
   })
 
-  it('acquired waiter serves baseline-proven tokened undefined without re-running factory (F-35)', async () => {
+  it('acquired waiter does not serve an unobserved tokened envelope (F-38)', async () => {
     const fake = createFakeRedis()
     const key = 'k35'
     const ek = entryKey(key)
@@ -930,10 +930,56 @@ describe('review round5 regressions (F-34/F-35)', () => {
       calls += 1
       return 'waiter-value'
     }
-    await expect(b.getOrSet(key, factory)).resolves.toBeUndefined()
-    expect(calls).toBe(0)
-    // Sequential call over the same stored undefined recomputes (legacy).
+    // The injected token was never observed as a lock token by this
+    // waiter, so it is not this cohort's proven commit: factory runs.
     await expect(b.getOrSet(key, factory)).resolves.toBe('waiter-value')
     expect(calls).toBe(1)
+    // Sequential call peeks the value the factory just stored.
+    await expect(b.getOrSet(key, factory)).resolves.toBe('waiter-value')
+    expect(calls).toBe(1)
+  })
+
+  it('dead set CAS uses snapshot bytes, not a re-read that returns a concurrent re-set (F-39)', async () => {
+    const fake = createFakeRedis()
+    const ek = entryKey('k39')
+    await fake.execute(['SET', ek, JSON.stringify({ v: '"old"', e: null, t: [] })])
+    let gets = 0
+    const executor: RedisExecutor = {
+      async execute(args) {
+        if (args[0] === 'GET' && args[1] === ek) {
+          gets += 1
+          if (gets === 2) {
+            // Concurrent re-set landing after the snapshot read.
+            const replacement = JSON.stringify({ v: '"replaced"', e: null, t: [] })
+            await fake.execute(['SET', ek, replacement])
+            return replacement
+          }
+        }
+        return fake.execute(args)
+      },
+    }
+    const cache = createRedisCache({ executor })
+    await cache.set('k39', 'dead', { ttlMs: 0 })
+    expect(await cache.get('k39')).toBe('replaced')
+  })
+
+  it('delete fails closed without Lua CAS instead of a non-atomic re-GET+DEL (F-39)', async () => {
+    const fake = createFakeRedis()
+    const ek = entryKey('k39b')
+    let delCalls = 0
+    const executor: RedisExecutor = {
+      async execute(args) {
+        if (args[0] === 'EVAL' && args[3] === ek) {
+          throw new Error('NOSCRIPT: executor without Lua')
+        }
+        if (args[0] === 'DEL' && args[1] === ek) delCalls += 1
+        return fake.execute(args)
+      },
+    }
+    const cache = createRedisCache({ executor })
+    await cache.set('k39b', 'v')
+    await expect(cache.delete('k39b')).resolves.toBe(false)
+    expect(delCalls).toBe(0)
+    expect(await cache.get('k39b')).toBe('v')
   })
 })

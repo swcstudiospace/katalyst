@@ -142,6 +142,15 @@ const CLAUSE_KEYWORDS = new Set([
   'LEADING',
   'TRAILING',
   'PLACING',
+  // F-40: further standard bind-preceding keywords (POSITION(? IN ?)
+  // is parenthesized, but USING/AT/DEFAULT/END forms are not);
+  // `isBindAfterOperand` below also covers unlisted keywords followed
+  // by `)`/`,`/`;`/EOF or a clause keyword.
+  'POSITION',
+  'USING',
+  'AT',
+  'DEFAULT',
+  'END',
 ])
 
 /**
@@ -262,11 +271,18 @@ export function toPostgresPlaceholders(sql: string): string {
         // JDBC-style escape: `??` is a literal `?` (JSONB operator).
         out += '?'
         i += 2
+      } else if (isJsonbOperatorPosition(out) && isBindAfterOperand(sql, i)) {
+        // F-40: after an unlisted keyword, a `?` followed by `)`/`,`/`;`/
+        // EOF (where a JSONB operator would lack its right operand) or
+        // by a clause keyword (`... ? FOR ?`, `... ? FROM ...`) can only
+        // be a bind in valid SQL — translate it instead of throwing.
+        out += `$${++index}`
+        i += 1
       } else if (isJsonbOperatorPosition(out) && !isBareJsonbOperator(sql, i)) {
         // F-19/F-20: a bare `?` after an operand followed by a
-        // bind-shaped token (`?`/`$n`/nothing) is ambiguous — it may
-        // be the operator or a bind after an unlisted keyword. Fail
-        // closed; `??` is the unambiguous escape. Followed by a
+        // bind-shaped token (`?`/`$n`) is ambiguous — it may be the
+        // operator or a bind after an unlisted keyword. Fail closed;
+        // `??` is the unambiguous escape. Followed by a
         // literal/identifier/operator, it is the JSONB existence
         // operator in its natural Postgres spelling (`data ? 'k'`).
         throw new Error(
@@ -290,6 +306,17 @@ export function toPostgresPlaceholders(sql: string): string {
     i += 1
   }
   return out
+}
+
+/** F-40: a bare `?` at `i` after an operand is a bind (after an unlisted keyword) when the next non-space token is `)`/`,`/`;`/EOF — a JSONB operator there would lack a right operand — or a clause keyword that continues the surrounding construct (`FOR`/`FROM`/`IN`/...). */
+function isBindAfterOperand(sql: string, i: number): boolean {
+  let j = i + 1
+  while (j < sql.length && /\s/.test(sql[j] as string)) j += 1
+  if (j >= sql.length) return true
+  const next = sql[j] as string
+  if (next === ')' || next === ',' || next === ';') return true
+  const word = /^[A-Za-z_][A-Za-z0-9_]*/.exec(sql.slice(j))?.[0]
+  return word !== undefined && CLAUSE_KEYWORDS.has(word.toUpperCase())
 }
 
 /** F-20: a bare `?` at `i` (after an operand) is the JSONB existence operator when the next non-space token is a literal/identifier/operator, not a bind-shaped token (`?`, `$n`, or end of input) — so natural Postgres `data ? 'k'` / `data ?| [...]` translate, while `data ? ?` stays ambiguous. */
@@ -482,6 +509,29 @@ function savepointName(id: number): string {
   return name
 }
 
+/**
+ * Savepoint statements (F-41): the ONLY place savepoint SQL text is
+ * composed. Each helper re-validates the exact `katalyst_tx_<digits>`
+ * whitelist shape before interpolating (identifiers cannot be bind
+ * parameters), so no call site builds SQL by template interpolation
+ * and any future tainted name fails closed here.
+ */
+function assertSavepointName(name: string): string {
+  if (!/^katalyst_tx_\d+$/.test(name)) {
+    throw new Error(`Invalid savepoint name: ${name}`)
+  }
+  return name
+}
+function savepointStatement(name: string): string {
+  return `SAVEPOINT ${assertSavepointName(name)}`
+}
+function releaseSavepointStatement(name: string): string {
+  return `RELEASE ${assertSavepointName(name)}`
+}
+function rollbackToSavepointStatement(name: string): string {
+  return `ROLLBACK TO ${assertSavepointName(name)}`
+}
+
 interface TxFrame {
   depth: number
   active: boolean
@@ -663,7 +713,7 @@ class PostgresDatabase implements AsyncDatabase {
           const name = savepointName(savepointId)
           const frame = makeFrame(ctx.depth + 1, ctx)
           try {
-            await this.#client.query(`SAVEPOINT ${name}`)
+            await this.#client.query(savepointStatement(name))
           } catch (error) {
             // Never-created savepoint. F-22: ids are monotonic and never
             // reused — rewinding #savepointSeq could hand a live frame's
@@ -686,11 +736,11 @@ class PostgresDatabase implements AsyncDatabase {
           let hasCleanup = false
           try {
             if (!hasPrimary) {
-              await this.#client.query(`RELEASE ${name}`)
+              await this.#client.query(releaseSavepointStatement(name))
             } else {
               let rollbackToOk = true
               try {
-                await this.#client.query(`ROLLBACK TO ${name}`)
+                await this.#client.query(rollbackToSavepointStatement(name))
               } catch (e) {
                 rollbackToOk = false
                 hasCleanup = true
@@ -702,7 +752,7 @@ class PostgresDatabase implements AsyncDatabase {
               // broken below and the primary error is rethrown).
               if (rollbackToOk) {
                 try {
-                  await this.#client.query(`RELEASE ${name}`)
+                  await this.#client.query(releaseSavepointStatement(name))
                 } catch (e) {
                   if (!hasCleanup) {
                     hasCleanup = true

@@ -322,11 +322,17 @@ class RedisCacheImpl implements RedisCache {
     let env = envelope
     let expectedRaw: string | undefined
     if (env !== undefined) {
-      // CAS against the actual stored raw string (F-15): re-read and
-      // compare the parsed envelope, then DEL only that exact raw
-      // value. Re-stringifying `env` would miss stored envelopes
-      // differing only in key order/whitespace/extra fields.
-      const rawValue = await this.#cmd('GET', this.#entryKey(key))
+      // CAS against the bytes actually observed (F-39): when the
+      // caller supplied its snapshot (`expectedValue`, incl. absent/
+      // corrupt snapshots from #readSnapshot), that exact value is
+      // the expected raw — never a re-read, which could pick up a
+      // concurrent cross-instance re-set landing after the snapshot
+      // and delete it as if it were the expected envelope. Only
+      // callers with no snapshot fall back to a fresh read.
+      const rawValue =
+        expectedValue !== undefined
+          ? expectedValue
+          : await this.#cmd('GET', this.#entryKey(key))
       const raw = asString(rawValue)
       if (raw === null) {
         return this.#purgeRemoved(key, env, false)
@@ -380,10 +386,12 @@ class RedisCacheImpl implements RedisCache {
       deleted =
         asNumber(await this.#cmd('EVAL', CAS_DEL_SCRIPT, '1', this.#entryKey(key), expectedRaw)) > 0
     } catch {
-      // Executor without Lua CAS: fall back to re-check + DEL.
+      // Executor without Lua CAS (F-39): fail closed. A re-GET+DEL
+      // fallback is non-atomic — a concurrent cross-instance re-set
+      // landing between that GET and the DEL would be deleted — so
+      // never DEL here; only purge local indexes if already gone.
       const current = asString(await this.#cmd('GET', this.#entryKey(key)))
-      if (current !== expectedRaw) return current === null ? this.#purgeRemoved(key, env) : false
-      deleted = asNumber(await this.#cmd('DEL', this.#entryKey(key))) > 0
+      return current === null ? this.#purgeRemoved(key, env) : false
     }
     if (!deleted) {
       const current = asString(await this.#cmd('GET', this.#entryKey(key)))
@@ -812,23 +820,15 @@ class RedisCacheImpl implements RedisCache {
         // A tokened envelope bearing a different leader's token, and
         // any tokenless envelope, never proves commitment.
         const seenLockTokens = new Set<string>()
-        // F-29: provenance requires the stored token to equal a lock
-        // token actually observed. Token presence / change since a
-        // baseline does not prove the observed leader wrote it — an
+        // F-29/F-38: provenance requires the stored token to equal a lock
+        // token actually observed by this waiter. Token presence / change
+        // since a baseline does not prove the observed leader wrote it — an
         // unrelated concurrent writer's tokened value also satisfies
-        // that. No observed token => fail closed (leader-failed)
-        // rather than serve an unproven commit; a legit leader commit
-        // missed by capture is retried by the caller.
+        // that. No observed token => fail closed (leader-failed) rather
+        // than serve an unproven commit; a legit leader commit missed by
+        // capture is retried by the caller.
         const leaderTokenMatches = (stored: Envelope | undefined): boolean =>
           stored !== undefined && stored.o !== undefined && seenLockTokens.has(stored.o)
-        // F-35: baseline envelope at cohort start. A tokened envelope
-        // appearing after it proves a commit after our baseline even
-        // when we never observed the leader's lock token.
-        const baseline = await this.#readRawTolerant(key)
-        const isBaselineProvenCommit = (stored: Envelope | undefined): boolean =>
-          stored !== undefined &&
-          stored.o !== undefined &&
-          !(baseline !== undefined && envelopeEquals(baseline, stored))
         // Absolute cap independent of lock liveness, checked before
         // sleeping: token churn must not keep waiters polling forever.
         const absoluteDeadline = this.#clock.now() + 300_000
@@ -930,16 +930,18 @@ class RedisCacheImpl implements RedisCache {
           // now with no stored value: that leader failed. Fail closed (the lock is
           // released by the outer finally) rather than run factory a second time.
           if (!sawLeader) {
-            // F-35: #peek reports a stored undefined as a miss, so a
-            // tokened commit landing after our baseline and releasing
-            // before our SET NX succeeds would be missed. Serve a
-            // token-matched or baseline-proven commit instead of
-            // running factory a second time in this cohort.
+            // F-38: #peek reports a stored undefined as a miss, so a
+            // tokened commit landing and releasing before our SET NX
+            // succeeds would be missed. Serve it only when its token
+            // was actually observed by this waiter (leaderTokenMatches);
+            // any other tokened envelope — e.g. an unrelated writer's —
+            // is not this cohort's proven commit, so fall through and
+            // run factory instead of serving it.
             const stored = await this.#readRawTolerant(key)
             const tokenMatches = leaderTokenMatches(stored)
             if (
               stored !== undefined &&
-              (tokenMatches || isBaselineProvenCommit(stored)) &&
+              tokenMatches &&
               (stored.e === null || stored.e > this.#clock.now())
             ) {
               if (stored.u === 1) {

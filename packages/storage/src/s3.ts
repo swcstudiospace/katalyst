@@ -663,17 +663,15 @@ class S3Storage implements StorageAdapter {
         // body this probe exists to bound. Use only textUpTo, with a
         // wider second probe like put(): wider text proves truncation
         // at the cap; identical text proves the whole body fit.
-        xml = await response.textUpTo(maxListBytes)
+        // F-42: a single `textUpTo(max+1)` call only — never a wider
+        // second probe (a streamed double's reads are not repeatable:
+        // a truncated/empty second read would make an oversized body
+        // appear complete). Truncation is `> max` on that one read, so
+        // a complete body of exactly maxListBytes is accepted.
+        xml = await response.textUpTo(maxListBytes + 1)
         if (xml !== undefined) {
-          try {
-            const wider = await response.textUpTo(maxListBytes + 4)
-            if (wider !== undefined) {
-              listTruncated = wider !== xml
-              listTruncationKnown = true
-            }
-          } catch {
-            // Fall through to the re-encoded-length heuristic below.
-          }
+          listTruncated = Buffer.byteLength(xml, 'utf8') > maxListBytes
+          listTruncationKnown = true
         }
       }
       if (

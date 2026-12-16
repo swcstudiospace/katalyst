@@ -567,4 +567,30 @@ describe('S3 list bounded probe without textUpToDetailed (F-30)', () => {
     ).rejects.toMatchObject({ code: 's3_error' })
     expect(arrayBufferCalls).toBe(0)
   })
+
+  it('reads textUpTo only once for a non-repeatable streamed double (F-42)', async () => {
+    const small = `<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>a</Key></Contents></ListBucketResult>`
+    let calls = 0
+    const fetchOnce: S3Fetch = () =>
+      Promise.resolve({
+        ...response(200, small),
+        textUpTo: () => {
+          calls += 1
+          return Promise.resolve(calls === 1 ? small : '')
+        },
+      })
+    await expect(createS3Storage({ ...base, fetch: fetchOnce }).list()).resolves.toEqual(['a'])
+    expect(calls).toBe(1)
+  })
+
+  it('accepts a complete exactly-16MiB list body (F-42)', async () => {
+    const max = 16 * 1024 * 1024
+    const head = `<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>`
+    const tail = `</Key></Contents></ListBucketResult>`
+    const key = 'a'.repeat(max - Buffer.byteLength(head, 'utf8') - Buffer.byteLength(tail, 'utf8'))
+    const xml = `${head}${key}${tail}`
+    expect(Buffer.byteLength(xml, 'utf8')).toBe(max)
+    const fetchExact: S3Fetch = () => Promise.resolve(response(200, xml))
+    await expect(createS3Storage({ ...base, fetch: fetchExact }).list()).resolves.toEqual([key])
+  })
 })

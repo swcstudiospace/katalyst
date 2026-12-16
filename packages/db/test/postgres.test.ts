@@ -516,6 +516,22 @@ describe('review regressions (Round 1)', () => {
     expect(() => decodeCursor(paddedNum, 'number')).toThrow('Invalid pagination cursor')
   })
 
+  it('translates binds after unlisted keywords instead of rejecting them (F-40)', () => {
+    expect(toPostgresPlaceholders('SELECT SUBSTRING(x FROM ? FOR ?)')).toBe(
+      'SELECT SUBSTRING(x FROM $1 FOR $2)',
+    )
+    expect(toPostgresPlaceholders('SELECT XMLPARSE(DOCUMENT ?)')).toBe(
+      'SELECT XMLPARSE(DOCUMENT $1)',
+    )
+    expect(toPostgresPlaceholders('SELECT XMLPARSE(CONTENT ?)')).toBe(
+      'SELECT XMLPARSE(CONTENT $1)',
+    )
+    expect(toPostgresPlaceholders('SELECT POSITION(? IN ?)')).toBe('SELECT POSITION($1 IN $2)')
+    expect(toPostgresPlaceholders('SELECT OVERLAY(x PLACING ? FROM ?)')).toBe(
+      'SELECT OVERLAY(x PLACING $1 FROM $2)',
+    )
+  })
+
   it('paginate() requires a PRIMARY KEY or UNIQUE key (F-20)', async () => {
     const typed = createAsyncDb(createPostgresDatabase(scriptedClient([]).client))
     await expect(typed.select(users).paginate(users.c.name, { limit: 1 })).rejects.toThrow(
