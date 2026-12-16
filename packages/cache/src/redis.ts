@@ -140,7 +140,9 @@ function parseEnvelope(raw: string, key: string): Envelope {
     env.t.every((tag) => typeof tag === 'string') &&
     (env.o === undefined || typeof env.o === 'string')
   if (!valid) {
-    throw new CorruptEntryError(`Redis cache entry for "${key}" is corrupt (invalid envelope shape)`)
+    throw new CorruptEntryError(
+      `Redis cache entry for "${key}" is corrupt (invalid envelope shape)`,
+    )
   }
   return {
     v: env.v as string | null,
