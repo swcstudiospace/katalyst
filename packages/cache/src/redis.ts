@@ -318,6 +318,10 @@ class RedisCacheImpl implements RedisCache {
   }
 
   async #touch(key: string): Promise<void> {
+    // F-6: every LRU touch registers the key locally, so #keys never
+    // diverges from LRU membership (e.g. #peek touch:true on a key
+    // written by another instance).
+    this.#keys.add(key)
     const seq = asNumber(await this.#cmd('INCR', this.#seqKey))
     await this.#cmd('ZADD', this.#lruKey, String(seq), key)
   }
@@ -387,6 +391,8 @@ class RedisCacheImpl implements RedisCache {
       await this.#remove(key, old)
       if (old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
         this.#expirations += 1
+      } else if (old !== undefined) {
+        this.#evictions += 1
       }
       return
     }
@@ -416,6 +422,8 @@ class RedisCacheImpl implements RedisCache {
       await this.#remove(key, old)
       if (old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
         this.#expirations += 1
+      } else if (old !== undefined) {
+        this.#evictions += 1
       }
       return
     }

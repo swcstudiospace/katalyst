@@ -172,9 +172,12 @@ export function describeCacheContract(
       clock.advance(1)
       expect(await cache.get('frac')).toBeUndefined()
       const before = cache.stats().expirations
+      const beforeEvictions = cache.stats().evictions
       await cache.set('live', 'x')
       await cache.set('live', 'y', { ttlMs: 0 })
       expect(cache.stats().expirations).toBe(before)
+      // F-10: discarding a live entry via a dead store counts as an eviction.
+      expect(cache.stats().evictions).toBe(beforeEvictions + 1)
       expect(await cache.get('live')).toBeUndefined()
       // Dead set over an already-expired prior counts that expiration
       // exactly once (single purge path, no double-count).

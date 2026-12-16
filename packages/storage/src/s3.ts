@@ -493,16 +493,26 @@ class S3Storage implements StorageAdapter {
     // Only an anchored S3 error document counts (F-3): a legitimate
     // XML/binary 200 body mentioning <Error> anywhere is a success,
     // and a non-XML content-type body is never read as text at all.
-    // A failed body read surfaces as an error, never as an
-    // empty body that would report a 200-with-<Error> PUT success.
+    // F-7: never force a full buffered read of a large XML 200 body
+    // (an error document is small; bound the probe by content-length),
+    // and a failed body read must not turn a server-committed PUT
+    // into a StorageError.
     const putContentType = response.headers.get('content-type')
     const looksXml =
       putContentType === null ||
       putContentType.trim() === '' ||
       putContentType.toLowerCase().includes('xml')
-    if (looksXml) {
-      const putBody = await response.text()
-      if (isS3ErrorDocument(putBody, putContentType)) {
+    const declaredLength = Number(response.headers.get('content-length'))
+    const bodyTooLargeToProbe =
+      Number.isFinite(declaredLength) && declaredLength > 64 * 1024
+    if (looksXml && !bodyTooLargeToProbe) {
+      let putBody: string | undefined
+      try {
+        putBody = await response.text()
+      } catch {
+        putBody = undefined
+      }
+      if (putBody !== undefined && isS3ErrorDocument(putBody, putContentType)) {
         throw new StorageError('s3_error', `S3 PUT ${key} failed`)
       }
     }

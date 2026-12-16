@@ -229,6 +229,37 @@ describe('s3 adapter signing', () => {
       fetch: errDoc,
     })
     await expect(s2.put('x.txt', 'hi')).rejects.toMatchObject({ code: 's3_error' })
+    // F-7: a large XML 200 body is not read, and a failed body read
+    // does not fail a server-committed PUT.
+    const largeBody: S3Fetch = () =>
+      Promise.resolve({
+        ...response(200, 'x'.repeat(70_000), {
+          'content-type': 'application/xml',
+          'content-length': '70000',
+        }),
+        text: () => Promise.reject(new Error('must not read large body')),
+      })
+    const sLarge = createS3Storage({
+      bucket: 'b',
+      region: 'us-east-1',
+      accessKeyId: 'k',
+      secretAccessKey: 's',
+      fetch: largeBody,
+    })
+    await expect(sLarge.put('x.txt', 'hi')).resolves.toMatchObject({ key: 'x.txt' })
+    const brokenBody: S3Fetch = () =>
+      Promise.resolve({
+        ...response(200, '<Result/>', { 'content-type': 'application/xml' }),
+        text: () => Promise.reject(new Error('connection reset')),
+      })
+    const sBroken = createS3Storage({
+      bucket: 'b',
+      region: 'us-east-1',
+      accessKeyId: 'k',
+      secretAccessKey: 's',
+      fetch: brokenBody,
+    })
+    await expect(sBroken.put('x.txt', 'hi')).resolves.toMatchObject({ key: 'x.txt' })
     const cdataKey: S3Fetch = () =>
       Promise.resolve(
         response(

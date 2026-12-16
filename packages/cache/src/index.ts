@@ -169,6 +169,10 @@ class MemoryCache implements Cache {
       this.#remove(key)
       if (wasExpired) {
         this.#expirations += 1
+      } else if (old !== undefined) {
+        // F-10: a dead store discarding a live entry is visible in
+        // stats (an eviction), not silently uncounted.
+        this.#evictions += 1
       }
       return Promise.resolve()
     }

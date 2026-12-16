@@ -203,6 +203,9 @@ export function toPostgresPlaceholders(sql: string): string {
   let prevValue = false
   let prevJsonOperator = false
   let prevWasPlaceholder = false
+  void prevValue
+  void prevJsonOperator
+  void prevWasPlaceholder
   while (i < sql.length) {
     const ch = sql[i] as string
     const next = sql[i + 1] ?? ''
@@ -252,57 +255,10 @@ export function toPostgresPlaceholders(sql: string): string {
         prevWasPlaceholder = false
         continue
       }
-      let p = i - 1
-      while (p >= 0 && /\s/.test(sql[p] as string)) {
-        p -= 1
-      }
-      let wordStart = p
-      while (wordStart >= 0 && /[A-Za-z0-9_]/.test(sql[wordStart] as string)) {
-        wordStart -= 1
-      }
-      const prevWord = sql.slice(wordStart + 1, p + 1).toUpperCase()
-      const hasValueBefore = prevValue && !CLAUSE_KEYWORDS.has(prevWord)
-      let operandAt = i + 1
-      while (operandAt < sql.length && /\s/.test(sql[operandAt] as string)) {
-        operandAt += 1
-      }
-      const operand = sql[operandAt] ?? ''
-      // A following clause keyword (LIMIT ? OFFSET ?, ? LIMIT ?)
-      // is not a JSONB operand (F-5).
-      const operandWord =
-        /^[A-Za-z_][A-Za-z0-9_]*/.exec(sql.slice(operandAt))?.[0]?.toUpperCase() ?? ''
-      const operandIsKeyword = CLAUSE_KEYWORDS.has(operandWord)
-      // A quoted literal, an unquoted identifier, a following
-      // placeholder/'(', or an operator suffix proves the JSONB
-      // operator: `data ? key` is valid Postgres JSONB-existence
-      // with a column operand and must pass through unchanged
-      // (rewriting it to `data $1 key` would be invalid SQL). A
-      // bare `?` in operand position (after `=`/`,`/`(`/a clause
-      // keyword) never reaches this branch as a value-`?`, so
-      // bind parameters are still never silently consumed; the
-      // `??` escape remains available for ambiguous contexts.
-      const hasOperand =
-        !operandIsKeyword &&
-        (operand === "'" ||
-          operand === '"' ||
-          operand === '?' ||
-          operand === '(' ||
-          /[A-Za-z_]/.test(operand) ||
-          (operand === '$' && skipDollarQuotedEnd(sql, operandAt) !== -1))
-      const hasOpSuffix = operand === '|' || operand === '&' || operand === '@'
-      if (
-        !prevWasPlaceholder &&
-        !prevJsonOperator &&
-        hasValueBefore &&
-        (next === '|' || next === '&' || next === '@' || hasOpSuffix || hasOperand)
-      ) {
-        out += ch
-        i += 1
-        prevValue = true
-        prevJsonOperator = true
-        prevWasPlaceholder = false
-        continue
-      }
+      // F-8: a bare `?` is always a bind placeholder. The JSONB
+      // existence operator must be written with the `??` escape
+      // above, so a caller porting SQLite `?` binds (e.g.
+      // `WHERE data ? ?`) never silently loses a parameter.
       // Placeholder immediately followed by a JSONB suffix (`?|`, `?&`, `?@`):
       // the `?` is a bind placeholder and the suffix completes the operator
       // after it, e.g. `? ?| ?` -> `$1 $2 ?| $3` (F-2).
@@ -404,7 +360,11 @@ function countDollarParams(sql: string): number {
         !/[A-Za-z0-9_$]/.test(prevCh) &&
         sql.indexOf(opener[0], i + opener[0].length) === -1
       ) {
-        return count + 1
+        // F-9: count it and keep scanning after the opener instead
+        // of short-circuiting, so subsequent $n are not masked.
+        count += 1
+        i += opener[0].length
+        continue
       }
       const stop = skipDollarQuotedEnd(sql, i)
       if (stop !== -1) {
