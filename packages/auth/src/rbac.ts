@@ -102,7 +102,8 @@ class AuthorizerImpl implements Authorizer {
     const cacheKey = [...roles].sort().join('\n')
     const cached = this.#cache.get(cacheKey)
     if (cached) {
-      return cached
+      // Hand out a copy: callers must not mutate the cached instance.
+      return [...cached]
     }
     const permissions = new Set<string>()
     const visited = new Set<string>()
@@ -127,7 +128,7 @@ class AuthorizerImpl implements Authorizer {
     }
     const expanded = [...permissions]
     this.#cache.set(cacheKey, expanded)
-    return expanded
+    return [...expanded]
   }
 
   hasRole(principal: Principal, role: string): boolean {
@@ -143,8 +144,18 @@ class AuthorizerImpl implements Authorizer {
     }
     if (resource !== undefined) {
       const policy = this.#policies.get(resource.type)
-      if (policy !== undefined && !policy({ principal, permission, resource })) {
-        return false
+      if (policy !== undefined) {
+        // `can` never throws: a buggy policy fails closed (deny)
+        // instead of crashing the guarded handler.
+        let allowedByPolicy: boolean
+        try {
+          allowedByPolicy = policy({ principal, permission, resource })
+        } catch {
+          return false
+        }
+        if (!allowedByPolicy) {
+          return false
+        }
       }
     }
     return true

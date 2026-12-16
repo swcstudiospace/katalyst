@@ -1,0 +1,296 @@
+{
+  "briefHash": "da779eeca332bc66052533187ae729484ccc4c4ac4b4a33093da78a21283b908",
+  "verdict": {
+    "briefHash": "da779eeca332bc66052533187ae729484ccc4c4ac4b4a33093da78a21283b908",
+    "repo": "swcstudiospace/katalyst",
+    "pr": 36,
+    "headSha": "57aeecb56dc8fd8684e39f450682233f7a8a53b0",
+    "round": 1,
+    "score": {
+      "score": 4,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 0,
+      "openMinors": 1,
+      "openNits": 0,
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 36,
+        "headSha": "57aeecb56dc8fd8684e39f450682233f7a8a53b0",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "apps/start-rsbuild/src/security.ts"
+        },
+        "title": "Unauthenticated store-exhaustion bypass of the anonymous global rate-limit ceiling: rotating self-chosen visitor cookies fills the per-key rate-limiter store so new legitimate callers fail closed with",
+        "body": "Unauthenticated store-exhaustion bypass of the anonymous global rate-limit ceiling: rotating self-chosen visitor cookies fills the per-key rate-limiter store so new legitimate callers fail closed with 429.\n\nChain: 1) anonymousVisitorKey() accepts any client-supplied katalyst-anon value matching /^[A-Za-z0-9_-]{16,64}$/ as a trusted rate-limit identity, with no proof it was server-minted. 2) checkApiRateLimit() calls apiRateLimiter.check(key) BEFORE anonymousGlobalRateLimiter.check('anonymous-global'), so every distinct visitor id creates/consumes a per-key entry even after the global 10x ceiling would deny the request. 3) The in-memory store in packages/auth/src/rate-limit.ts caps tracked keys at 10,000 live entries and, when full, reports new keys over-limit (fail closed) rather than evicting. 4) An unauthenticated attacker sends >10,000 /api/* requests with fresh random katalyst-anon cookies within a 60s window (global limiter returns 429s but does not stop per-key insertion). 5) New anonymous visitors cannot sign in and returning authenticated sessions whose fixed window has expired are denied as new keys, sustaining API denial of service by refilling each window despite the global anonymous limiter intended to bound cookie rotation.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Independent code signals: security.ts accepts unverified visitor cookies and checks the per-key limiter before the global ceiling; rate-limit.ts MemoryStore enforces a 10,000-key cap with fail-closed denial for new keys\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "4 parts across 20 files"
+      },
+      {
+        "stage": "ember",
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/katalyst/katalyst (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nrun ended with Failed: model did not reach a terminal state within 1 step(s))"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: ‘claude’: No such file or directory"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "1 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (20 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "1 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/katalyst/katalyst (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nrun ended with Failed: model did not reach a terminal state within 1 step(s))"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797405650957,
+    "signature": "decb8ef8c6abfb8b8940f39baee6af80096bda6c9cc1cb96f261387360348a2b"
+  },
+  "panelScore": {
+    "score": 4,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 1,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 2,
+    "openMinors": 6,
+    "openNits": 0,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "0 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "apps/start-rsbuild/src/security.ts|security|Unauthenticated store-exhaustion bypass of the anonymous global rate-limit ceiling: rotating self-chosen visitor cookies"
+    ],
+    "incumbentOnly": [
+      "apps/start-rsbuild/src/middleware.ts|correctness|csrfMiddleware only mints/rotates the visitor and CSRF cookies on GET. A client whose first interaction is HEAD/OPTIONS ",
+      "apps/start-rsbuild/src/security.ts|correctness|checkApiRateLimit increments the per-key limiter before the global anonymous limiter. When the global ceiling denies, th",
+      "packages/auth/src/oidc.ts|security|OIDC claim time checks only apply when nbf/iat are numbers; a correctly-signed token with non-numeric (string) nbf/iat b",
+      "packages/auth/src/rbac.ts|correctness|can() is documented as never throwing, but a registered Policy callback that throws propagates out of can()/assertCan() ",
+      "packages/auth/src/rbac.ts|security|permissionsFor returns the cached array instance directly. A caller mutating the returned ReadonlyArray (e.g. pushing '*",
+      "packages/jobs/src/index.ts|correctness|In-process cron handling now coalesces all missed occurrences into a single job (and after >10000 misses stamps it at no",
+      "packages/jobs/src/persistent.ts|correctness|#nextCounter performs UPDATE then SELECT without a transaction. Two processes sharing the same SQLite file can interleav",
+      "packages/jobs/src/persistent.ts|correctness|Persistent close() sets #closed=true before draining, but #fireSchedules() early-returns when #closed, so cron schedules"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/katalyst-36-57aeecb56dc8",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

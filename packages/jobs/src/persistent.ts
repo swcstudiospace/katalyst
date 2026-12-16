@@ -137,11 +137,13 @@ class SqliteJobQueue implements PersistentJobQueue {
   #timer: ReturnType<typeof setInterval> | undefined
   #pumping: Promise<void> | undefined
   #closed = false
+  #closing = false
   #disposed = false
 
   constructor(path: string, options: JobQueueOptions) {
     this.#db = new DatabaseSync(path)
     this.#db.exec('PRAGMA foreign_keys = ON')
+    this.#db.exec('PRAGMA busy_timeout = 5000')
     if (path !== ':memory:') {
       this.#db.exec('PRAGMA journal_mode = WAL')
     }
@@ -170,10 +172,12 @@ class SqliteJobQueue implements PersistentJobQueue {
   }
 
   #nextCounter(name: 'seq' | 'counter' | 'completed'): number {
-    this.#db.prepare('UPDATE katalyst_counters SET value = value + 1 WHERE name = ?').run(name)
-    const row = this.#db.prepare('SELECT value FROM katalyst_counters WHERE name = ?').get(name) as
-      | { value: number }
-      | undefined
+    // Single-statement UPDATE ... RETURNING: increment-and-read is
+    // atomic, so two processes sharing the file cannot both read
+    // back the same incremented value (duplicate job ids/seq).
+    const row = this.#db
+      .prepare('UPDATE katalyst_counters SET value = value + 1 WHERE name = ? RETURNING value')
+      .get(name) as { value: number } | undefined
     return Number(row?.value ?? 0)
   }
 
@@ -304,16 +308,19 @@ class SqliteJobQueue implements PersistentJobQueue {
 
   async close(options?: { timeoutMs?: number }): Promise<void> {
     this.#closed = true
+    this.#closing = true
     if (this.#timer !== undefined) {
       clearInterval(this.#timer)
       this.#timer = undefined
     }
     if (this.#disposed) {
+      this.#closing = false
       return
     }
-    const timeoutMs = options?.timeoutMs ?? 5000
-    const deadline = Date.now() + timeoutMs
-    for (;;) {
+    try {
+      const timeoutMs = options?.timeoutMs ?? 5000
+      const deadline = Date.now() + timeoutMs
+      for (;;) {
       if (this.#disposed) {
         return
       }
@@ -348,6 +355,9 @@ class SqliteJobQueue implements PersistentJobQueue {
         return
       }
       await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+    } finally {
+      this.#closing = false
     }
   }
 
@@ -415,7 +425,7 @@ class SqliteJobQueue implements PersistentJobQueue {
   }
 
   #fireSchedules(): void {
-    if (this.#closed) {
+    if (this.#closed && !this.#closing) {
       return
     }
     const now = this.#clock.now()
@@ -433,33 +443,30 @@ class SqliteJobQueue implements PersistentJobQueue {
       const schedule = parseCron(row.expression)
       const options = row.options === null ? undefined : (JSON.parse(row.options) as EnqueueOptions)
       let nextAt = row.next_at
-      let latestFireAt: number | undefined
-      let missed = 0
+      const fireAts: Array<number> = []
       while (nextAt <= now) {
-        latestFireAt = nextAt
-        missed += 1
-        if (missed > MAX_CRON_CATCHUP_ITERATIONS) {
+        fireAts.push(nextAt)
+        if (fireAts.length > MAX_CRON_CATCHUP_ITERATIONS) {
           // Long outage/clock jump: fast-forward to the next
-          // occurrence after now instead of stepping every missed
-          // minute (coalescing above still fires one job). The
-          // coalesced job fires at `now`, not at the ~10001st
-          // missed occurrence `latestFireAt` currently holds.
-          latestFireAt = now
+          // occurrence after now with a single job at `now`
+          // instead of enqueuing an unbounded catch-up backlog.
+          fireAts.length = 0
+          fireAts.push(now)
           nextAt = nextCronTime(schedule, new Date(now)).getTime()
           break
         }
         nextAt = nextCronTime(schedule, new Date(nextAt)).getTime()
       }
-      // Coalesce all missed occurrences into one job at the latest fire time.
-      if (latestFireAt !== undefined) {
+      // One job per missed occurrence, each stamped at its own fire time.
+      for (const fireAt of fireAts) {
         this.#insertJob({
           name: row.name,
           dataText: row.data,
           attempts: 0,
           maxAttempts: options?.maxAttempts ?? 3,
           backoffMs: options?.backoffMs ?? 1000,
-          runAt: latestFireAt,
-          enqueuedAt: latestFireAt,
+          runAt: fireAt,
+          enqueuedAt: fireAt,
         })
       }
       this.#db.prepare('UPDATE katalyst_schedules SET next_at = ? WHERE n = ?').run(nextAt, row.n)

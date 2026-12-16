@@ -139,6 +139,7 @@ class InProcessJobQueue implements JobQueue {
   #timer: ReturnType<typeof setInterval> | undefined
   #pumping: Promise<void> | undefined
   #closed = false
+  #closing = false
 
   constructor(options: JobQueueOptions) {
     this.#clock = options.clock ?? systemClock
@@ -227,21 +228,26 @@ class InProcessJobQueue implements JobQueue {
 
   async close(options?: { timeoutMs?: number }): Promise<void> {
     this.#closed = true
+    this.#closing = true
     if (this.#timer !== undefined) {
       clearInterval(this.#timer)
       this.#timer = undefined
     }
-    const timeoutMs = options?.timeoutMs ?? 5000
-    const deadline = Date.now() + timeoutMs
-    for (;;) {
-      await this.drain()
-      if (this.#active === 0 && !this.#entries.some((entry) => entry.runAt <= this.#clock.now())) {
-        return
+    try {
+      const timeoutMs = options?.timeoutMs ?? 5000
+      const deadline = Date.now() + timeoutMs
+      for (;;) {
+        await this.drain()
+        if (this.#active === 0 && !this.#entries.some((entry) => entry.runAt <= this.#clock.now())) {
+          return
+        }
+        if (Date.now() >= deadline) {
+          return
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5))
       }
-      if (Date.now() >= deadline) {
-        return
-      }
-      await new Promise((resolve) => setTimeout(resolve, 5))
+    } finally {
+      this.#closing = false
     }
   }
 
@@ -271,28 +277,26 @@ class InProcessJobQueue implements JobQueue {
 
   /** Fire any cron schedules whose minute has arrived, enqueueing their jobs. */
   #fireSchedules(): void {
-    if (this.#closed) {
+    if (this.#closed && !this.#closing) {
       return
     }
     const now = this.#clock.now()
     for (const entry of this.#schedules) {
-      let latestFireAt: number | undefined
-      let missed = 0
+      const fireAts: Array<number> = []
       while (entry.nextAt <= now) {
-        latestFireAt = entry.nextAt
-        missed += 1
-        if (missed > MAX_CRON_CATCHUP_ITERATIONS) {
-          // Coalesced job fires at `now` (the latest missed occurrence
-          // is unknown without stepping every miss), not at the
-          // ~10001st missed occurrence `latestFireAt` currently holds.
-          latestFireAt = now
+        fireAts.push(entry.nextAt)
+        if (fireAts.length > MAX_CRON_CATCHUP_ITERATIONS) {
+          // Long outage: fast-forward with a single job at `now`
+          // instead of enqueuing an unbounded catch-up backlog.
+          fireAts.length = 0
+          fireAts.push(now)
           entry.nextAt = nextCronTime(entry.schedule, new Date(now)).getTime()
           break
         }
         entry.nextAt = nextCronTime(entry.schedule, new Date(entry.nextAt)).getTime()
       }
-      // Coalesce all missed occurrences into one job at the latest fire time.
-      if (latestFireAt !== undefined) {
+      // One job per missed occurrence, each stamped at its own fire time.
+      for (const fireAt of fireAts) {
         this.#counter += 1
         this.#seq += 1
         this.#entries.push({
@@ -302,9 +306,9 @@ class InProcessJobQueue implements JobQueue {
           attempts: 0,
           maxAttempts: entry.options?.maxAttempts ?? 3,
           backoffMs: entry.options?.backoffMs ?? 1000,
-          runAt: latestFireAt,
+          runAt: fireAt,
           seq: this.#seq,
-          enqueuedAt: latestFireAt,
+          enqueuedAt: fireAt,
         })
       }
     }

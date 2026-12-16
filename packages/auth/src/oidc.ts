@@ -357,11 +357,30 @@ class Verifier implements OidcVerifier {
     if ((audiences.length > 1 || claims.azp !== undefined) && claims.azp !== this.#audience) {
       throw new OidcError('oidc_bad_azp', 'ID token azp does not match this client')
     }
-    if (typeof claims.exp !== 'number' || nowSec > claims.exp + tolerance) {
+    if (
+      typeof claims.exp !== 'number' ||
+      !Number.isFinite(claims.exp) ||
+      nowSec > claims.exp + tolerance
+    ) {
       throw new OidcError('oidc_expired', 'ID token is expired')
+    }
+    // A present-but-non-numeric nbf/iat is malformed, not absent:
+    // silently skipping the check would let a correctly-signed
+    // token with string claims bypass the time bounds entirely.
+    if (
+      claims.nbf !== undefined &&
+      (typeof claims.nbf !== 'number' || !Number.isFinite(claims.nbf))
+    ) {
+      throw new OidcError('oidc_not_yet_valid', 'ID token is not yet valid')
     }
     if (typeof claims.nbf === 'number' && nowSec + tolerance < claims.nbf) {
       throw new OidcError('oidc_not_yet_valid', 'ID token is not yet valid')
+    }
+    if (
+      claims.iat !== undefined &&
+      (typeof claims.iat !== 'number' || !Number.isFinite(claims.iat))
+    ) {
+      throw new OidcError('oidc_issued_in_future', 'ID token iat is in the future')
     }
     if (typeof claims.iat === 'number' && nowSec + tolerance < claims.iat) {
       throw new OidcError('oidc_issued_in_future', 'ID token iat is in the future')

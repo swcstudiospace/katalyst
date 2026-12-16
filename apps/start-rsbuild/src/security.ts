@@ -244,12 +244,17 @@ export async function rateLimitKey(request: Request): Promise<string> {
  */
 export async function checkApiRateLimit(request: Request) {
   const key = await rateLimitKey(request)
-  const result = await apiRateLimiter.check(key)
-  if (!result.allowed || key.startsWith('session:')) {
-    return result
+  if (key.startsWith('session:')) {
+    return apiRateLimiter.check(key)
   }
+  // Global ceiling first: a globally-denied request must not also
+  // consume the caller's per-key budget (it would stay throttled
+  // per-key after the global window resets).
   const global = await anonymousGlobalRateLimiter.check('anonymous-global')
-  return global.allowed ? result : global
+  if (!global.allowed) {
+    return global
+  }
+  return apiRateLimiter.check(key)
 }
 
 export { rateLimitHeaders, readCookie }

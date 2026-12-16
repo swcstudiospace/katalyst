@@ -95,6 +95,18 @@ describe('oidc verifier', () => {
     ).rejects.toMatchObject({ code: 'oidc_bad_audience' })
   })
 
+  it('rejects non-numeric nbf/iat claims instead of skipping the time checks', async () => {
+    await expect(
+      verifier().verifyIdToken(makeToken(validClaims({ nbf: String(nowSec - 3600) }))),
+    ).rejects.toMatchObject({ code: 'oidc_not_yet_valid' })
+    await expect(
+      verifier().verifyIdToken(makeToken(validClaims({ iat: String(nowSec - 3600) }))),
+    ).rejects.toMatchObject({ code: 'oidc_issued_in_future' })
+    await expect(
+      verifier().verifyIdToken(makeToken(validClaims({ exp: String(nowSec + 600) }))),
+    ).rejects.toMatchObject({ code: 'oidc_expired' })
+  })
+
   it('rejects alg=none, unknown kid, and malformed tokens', async () => {
     await expect(
       verifier().verifyIdToken(makeToken(validClaims(), { alg: 'none' })),

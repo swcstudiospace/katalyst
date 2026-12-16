@@ -45,7 +45,11 @@ export const csrfMiddleware = createMiddleware({ type: 'request' }).server(
       return Response.json({ error: 'csrf_failed' }, { status: 403 })
     }
     const result = await next()
-    if (request.method.toUpperCase() === 'GET') {
+    // Mint/rotate on every safe response, not just GET: a client
+    // whose first (or only) requests are HEAD/OPTIONS must still
+    // receive its visitor + CSRF cookie pair.
+    const method = request.method.toUpperCase()
+    if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
       const { sessionKey, visitorCookieId } = await csrfSessionKeyForMint(request)
       const secure =
         new URL(request.url).protocol === 'https:' || process.env.NODE_ENV === 'production'

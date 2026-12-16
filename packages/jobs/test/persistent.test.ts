@@ -100,7 +100,7 @@ describe('persistent queue', () => {
     queue.dispose()
   })
 
-  it('rejects circular and non-plain data, coalesces missed cron fires, and rejects enqueue after dispose', async () => {
+  it('rejects circular and non-plain data, fires each missed cron occurrence, and rejects enqueue after dispose', async () => {
     let now = new Date('2026-12-14T10:00:30').getTime()
     const queue = createSqliteJobQueue(':memory:', { clock: { now: () => now } })
     const seen: Array<string> = []
@@ -121,7 +121,8 @@ describe('persistent queue', () => {
     queue.schedule('tick', '* * * * *', { tick: 'tock' })
     now = new Date('2026-12-14T10:10:00').getTime()
     await queue.drain()
-    expect(seen).toEqual(['tock'])
+    // 10:01..10:10 — one execution per missed occurrence.
+    expect(seen).toEqual(Array.from({ length: 10 }, () => 'tock'))
     queue.dispose()
     await expect(queue.enqueue('tick', { tick: 'late' })).rejects.toMatchObject({
       code: 'queue_closed',
@@ -234,7 +235,8 @@ describe('persistent queue', () => {
       seen.push(data.tick)
     })
     await reopened.drain()
-    expect(seen).toEqual(['tock'])
+    // 10:01..10:05 — one execution per missed occurrence.
+    expect(seen).toEqual(Array.from({ length: 5 }, () => 'tock'))
     reopened.dispose()
   })
 

@@ -50,4 +50,27 @@ describe('rbac authorizer', () => {
     expect(principal).toEqual({ userId: 'u9', roles: ['viewer'] })
     expect(authorizer.hasRole(principal, 'viewer')).toBe(true)
   })
+
+  it('does not let callers corrupt the permission cache by mutating the returned array', () => {
+    const granted = authorizer.permissionsFor(['viewer']) as Array<string>
+    granted.push('*')
+    expect(authorizer.permissionsFor(['viewer'])).not.toContain('*')
+    expect(authorizer.can({ userId: 'u5', roles: ['viewer'] }, 'admin:users')).toBe(false)
+  })
+
+  it('fails closed instead of throwing when a policy callback throws', () => {
+    const guarded = createAuthorizer(
+      { viewer: ['notes:read'] },
+      {
+        note: () => {
+          throw new Error('buggy policy')
+        },
+      },
+    )
+    const principal = { userId: 'u6', roles: ['viewer'] }
+    expect(guarded.can(principal, 'notes:read', { type: 'note', ownerId: 'u6' })).toBe(false)
+    expect(() => guarded.assertCan(principal, 'notes:read', { type: 'note', ownerId: 'u6' })).toThrow(
+      ForbiddenError,
+    )
+  })
 })
