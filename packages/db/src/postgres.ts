@@ -221,14 +221,9 @@ export function toPostgresPlaceholders(sql: string): string {
         // JDBC-style escape: `??` is a literal `?` (JSONB operator).
         out += '?'
         i += 2
-      } else if (!isOperandPosition(out)) {
-        // After a value, a bare `?` is the Postgres JSONB
-        // existence operator (`data ? 'k'`, `data ?| ?`,
-        // `data ?& ?`, `data @? ?`): emit it (and any following
-        // `|`/`&`) literally; the next `?` is the operand bind.
-        out += '?'
-        i += 1
       } else {
+        // A bare `?` is always a positional bind. The JSONB existence
+        // operator is written `??` (`data ?? 'k'`), which emits `?`.
         out += `$${++index}`
         i += 1
       }

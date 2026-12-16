@@ -61,19 +61,19 @@ describe('postgres placeholders', () => {
     )
     // F-20: natural JSONB operators after a value stay literal;
     // only their operand binds.
-    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ? 'k'")).toBe(
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ?? 'k'")).toBe(
       "SELECT * FROM t WHERE data ? 'k'",
     )
-    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ?| ?')).toBe(
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ??| ?')).toBe(
       'SELECT * FROM t WHERE data ?| $1',
     )
-    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ?& ?')).toBe(
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ??& ?')).toBe(
       'SELECT * FROM t WHERE data ?& $1',
     )
-    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data @? ?')).toBe(
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data @?? ?')).toBe(
       'SELECT * FROM t WHERE data @? $1',
     )
-    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a = ? ?| ?')).toBe(
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a = ? ??| ?')).toBe(
       'SELECT * FROM t WHERE a = $1 ?| $2',
     )
   })
@@ -83,19 +83,19 @@ describe('postgres placeholders', () => {
     // the following ? binds its key operand.
     expect(toPostgresPlaceholders('SELECT ?')).toBe('SELECT $1')
     expect(toPostgresPlaceholders('SELECT (?, ?)')).toBe('SELECT ($1, $2)')
-    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ? 'k'")).toBe(
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ?? 'k'")).toBe(
       "SELECT * FROM t WHERE data ? 'k'",
     )
-    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ?| ?')).toBe(
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ??| ?')).toBe(
       'SELECT * FROM t WHERE data ?| $1',
     )
-    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ?& ?')).toBe(
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ??& ?')).toBe(
       'SELECT * FROM t WHERE data ?& $1',
     )
-    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data @? ?')).toBe(
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data @?? ?')).toBe(
       'SELECT * FROM t WHERE data @? $1',
     )
-    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a = ? ?| ?')).toBe(
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a = ? ??| ?')).toBe(
       'SELECT * FROM t WHERE a = $1 ?| $2',
     )
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE a @> ? AND b <@ ?')).toBe(
@@ -190,7 +190,7 @@ describe('review regressions (Round 1)', () => {
     expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ?? 'k'")).toBe(
       "SELECT * FROM t WHERE data ? 'k'",
     )
-    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ?| ?')).toBe(
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ??| ?')).toBe(
       'SELECT * FROM t WHERE data ?| $1',
     )
   })
@@ -340,7 +340,7 @@ describe('review regressions (Round 1)', () => {
     expect(calls).toHaveLength(0)
     await expect(db.exec('SELECT $1')).rejects.toThrow('exec() takes no parameters')
     expect(calls).toHaveLength(0)
-    await expect(db.exec('SELECT * FROM t WHERE a = ? ?| ?')).rejects.toThrow(
+    await expect(db.exec('SELECT * FROM t WHERE a = ? ??| ?')).rejects.toThrow(
       'exec() takes no parameters',
     )
     await expect(db.exec("SELECT data ?? 'k'")).resolves.toBeUndefined()
@@ -375,11 +375,11 @@ describe('review regressions (Round 1)', () => {
   })
 
   it('keeps ? after a string literal as JSONB operator, rejects null cursors and duplicate join tables', () => {
-    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ? 'k'")).toBe(
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ?? 'k'")).toBe(
       "SELECT * FROM t WHERE data ? 'k'",
     )
-    expect(toPostgresPlaceholders("SELECT 'x' ? ?")).toBe("SELECT 'x' ? $1")
-    expect(toPostgresPlaceholders("SELECT * FROM t WHERE 'k' ? 'x', ?")).toBe(
+    expect(toPostgresPlaceholders("SELECT 'x' ?? ?")).toBe("SELECT 'x' ? $1")
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE 'k' ?? 'x', ?")).toBe(
       "SELECT * FROM t WHERE 'k' ? 'x', $1",
     )
     expect(() => encodeCursor(null)).toThrow('NULL')
