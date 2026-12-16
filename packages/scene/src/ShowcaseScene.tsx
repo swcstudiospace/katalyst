@@ -283,6 +283,12 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       // context callback fires through this holder so it never
       // touches a not-yet-initialised binding.
       let restoredRepaint: (() => void) | null = null
+      // Restore seen before `restoredRepaint` is wired (e.g. during
+      // the `createShowcaseScene` await, when `activeScene` is
+      // still null or labels/cubes are not yet repaintable):
+      // deferred and replayed through the full repaint below,
+      // never a bare `update()` that leaves stale cubes/labels.
+      let restorePending = false
       let contextLost = false
       // Shared clock origin (assigned where the frame loop starts):
       // context-restore repaints must use the same relative base as
@@ -303,8 +309,12 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
             activeScene?.resize()
             if (restoredRepaint) {
               restoredRepaint()
-            } else if (activeScene && !reducedMotion) {
-              activeScene.update(scrubShown, (performance.now() - clockStart) / 1000)
+            } else {
+              // Full repaint not wired yet: defer (replayed below
+              // once `restoredRepaint` exists and `clockStart` is
+              // reset; the reduced-motion branch paints the still
+              // frame via `paintStill`, not absolute elapsed).
+              restorePending = true
             }
           },
         })
@@ -679,6 +689,16 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
               )
               setPartial({ telemetry: field.snapshot() })
             })
+        }
+      }
+
+      // Replay a restore deferred during scene creation, now that
+      // the full repaint exists and `clockStart` has been reset
+      // above (same relative base as the frame loop).
+      if (restorePending) {
+        restorePending = false
+        if (!contextLost) {
+          restoredRepaint?.()
         }
       }
 

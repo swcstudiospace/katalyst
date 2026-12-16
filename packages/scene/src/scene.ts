@@ -68,11 +68,13 @@ const INK = {
 export const FIELD_SCALE = 0.9
 
 /**
- * BREAKING in v0.5.1: `spikes` and `rotorSegments` were repurposed
- * from the pre-lattice engine (crown pieces / ring count) to lattice
- * counts when `shellVertices`/`coreNodes` were added. Consumers must
- * migrate: thread-core nodes → `coreNodes`, shell vertices →
- * `shellVertices`; no alias preserves the old crown/ring meaning.
+ * BREAKING in v0.5.1: `spikes` and `rotorSegments` were REMOVED
+ * (not repurposed) when `shellVertices`/`coreNodes` were added.
+ * Keeping them with lattice values silently broke consumers that
+ * sized or copied from the old crown/ring counts. Removal is the
+ * guard: TS consumers get a compile error, JS consumers get
+ * `undefined` instead of a wrong number. Migrate: thread-core
+ * nodes → `coreNodes`, shell vertices → `shellVertices`.
  */
 export interface SceneCounts {
   /** Physics cubes in the field (instanced). */
@@ -81,17 +83,6 @@ export interface SceneCounts {
   shellVertices: number
   /** Thread-core nodes lit by pool load (outer-shell vertices). */
   coreNodes: number
-  /**
-   * @deprecated Breaking repurpose in v0.5.1 (was crown pieces):
-   * now the pointed thread-core node count. Use `coreNodes`.
-   */
-  spikes: number
-  /**
-   * @deprecated Breaking repurpose in v0.5.1 (was ring count):
-   * now rotating lattice segments (3 shells × 12 edge beams).
-   * Use `shellVertices`/`coreNodes` for lattice geometry counts.
-   */
-  rotorSegments: number
 }
 
 /** One named model anchor projected to canvas CSS pixels. */
@@ -481,7 +472,7 @@ export async function createShowcaseScene(
   // static-hero path instead of reaching compile/render unhandled.
   const gl = renderer.getContext()
   const precisionOk = [gl.VERTEX_SHADER, gl.FRAGMENT_SHADER].every((stage) =>
-    [gl.HIGH_FLOAT, gl.MEDIUM_FLOAT].every((tier) => {
+    [gl.HIGH_FLOAT, gl.MEDIUM_FLOAT].some((tier) => {
       const format = gl.getShaderPrecisionFormat(stage, tier)
       return format !== null && format.precision !== 0
     }),
@@ -654,8 +645,9 @@ export async function createShowcaseScene(
   const anchorScratch = new THREE.Vector3()
   const pingQuatScratch = new THREE.Quaternion()
   // Scratch pick objects reused across calls: picking runs on the
-  // pointermove hot path, so it must not allocate per event. Callers
-  // consume the returned vector immediately (copy/read), never retain.
+  // pointermove hot path. `pickHit` itself never escapes
+  // `pickWorldPoint` (which returns a fresh copy), so callers may
+  // safely retain the returned vector across later picks.
   const pickRaycaster = new THREE.Raycaster()
   const pickNdc = new THREE.Vector2()
   const pickNormal = new THREE.Vector3()
@@ -667,17 +659,21 @@ export async function createShowcaseScene(
   // racing second pick would then observe corrupted coordinates.
   const pickLocal = new THREE.Vector3()
   const pickWorldPoint = (nx: number, ny: number): THREE.Vector3 | null => {
-    // Refresh world matrices first: picks run on pointermove between
-    // frames (idle-slept, pre-first-render), where matrixWorld from
-    // the last render — or identity before any render — would drift
-    // from the transforms the cubes are actually shown with.
-    scene.updateMatrixWorld(true)
+    // Use the matrixWorld values from the last render — the frame
+    // actually shown. `getWorldDirection`/`worldToLocal` refresh
+    // only their own ancestor chains. A full-graph
+    // `scene.updateMatrixWorld(true)` here ran on every
+    // pointermove (reticle hover), forcing a scene traversal per
+    // mousemove event.
     pickNdc.set(nx, ny)
     pickRaycaster.setFromCamera(pickNdc, camera)
     // Plane through the field centre, facing the camera.
     camera.getWorldDirection(pickNormal)
     pickPlane.setFromNormalAndCoplanarPoint(pickNormal, pickOrigin)
-    return pickRaycaster.ray.intersectPlane(pickPlane, pickHit)
+    const hit = pickRaycaster.ray.intersectPlane(pickPlane, pickHit)
+    // Fresh copy: returning the shared `pickHit` scratch would let
+    // a retained reference be corrupted by the next pick.
+    return hit === null ? null : hit.clone()
   }
   const onCanvasPointer = (event: PointerEvent): void => {
     burst = 1
@@ -749,8 +745,6 @@ export async function createShowcaseScene(
     cubes: cubeCount,
     shellVertices: 24,
     coreNodes: CORE_NODE_POSITIONS.length,
-    spikes: CORE_NODE_POSITIONS.length,
-    rotorSegments: 36,
   }
 
   return {
