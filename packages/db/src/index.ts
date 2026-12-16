@@ -65,6 +65,7 @@ export {
 export {
   and,
   assertSortDirection,
+  condition,
   type Condition,
   countStatement,
   createDb,

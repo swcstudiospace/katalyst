@@ -7,6 +7,7 @@ import {
   type Condition,
   countStatement,
   cursorExpectedType,
+  cursorValueForEncode,
   decodeCursor,
   deleteStatement,
   encodeCursor,
@@ -216,6 +217,19 @@ export function toPostgresPlaceholders(sql: string): string {
       }
     }
     if (ch === '?') {
+      // Explicit JSONB-operator escape (F-9): `??` always emits a
+      // literal `?` operator, never a placeholder, regardless of
+      // surrounding context. Bare `?` after a value is reserved
+      // for the JSONB existence operator (e.g. `col ? key` means
+      // jsonb_exists); write positional binds as `col = ?`.
+      if (next === '?') {
+        out += '?'
+        i += 2
+        prevValue = true
+        prevJsonOperator = true
+        prevWasPlaceholder = false
+        continue
+      }
       let p = i - 1
       while (p >= 0 && /\s/.test(sql[p] as string)) {
         p -= 1
@@ -438,6 +452,8 @@ class PostgresDatabase implements AsyncDatabase {
    * parameter exec cannot supply) is rejected here instead of being
    * sent to the server unbound. Multi-statement strings are passed
    * through the simple-query protocol, matching SQLite exec.
+   * Never pass untrusted input here: multi-statement execution is
+   * intentional (F-10) and is SQL injection if the text is tainted.
    */
   async exec(sql: string): Promise<void> {
     this.#assertUsable()
@@ -608,9 +624,10 @@ class PostgresDatabase implements AsyncDatabase {
           continue
         }
         if (this.#activeFrame !== undefined) {
-          throw new Error(
-            'Concurrent transaction branches on a single Postgres session are not supported; await top-level transactions sequentially',
-          )
+          // Leaked-context caller arriving while a fresh transaction
+          // is active (F-23): re-enqueue as top-level instead of
+          // throwing, mirroring the nested path's `continue`.
+          continue
         }
         await this.#client.query('BEGIN')
         const frame: TxFrame = {
@@ -705,6 +722,7 @@ export class AsyncInsertBuilder<T extends TableDef> {
     this.#table = table
   }
 
+  /** Replaces any previously set rows (mirrors the sync builder, F-11). */
   values(row: InsertOf<T>): this {
     this.#rows = [row]
     return this
@@ -787,7 +805,14 @@ export class AsyncSelectBuilder<T extends TableDef> {
   }
 
   async get(): Promise<RowOf<T> | undefined> {
-    return (await this.limit(1).all())[0]
+    // Non-mutating (F-11): reusing this builder after get() keeps its limit.
+    const statement = selectStatement(this.#table, {
+      condition: this.#condition,
+      order: this.#order,
+      limit: 1,
+      offset: this.#offset,
+    })
+    return (await this.#db.all<RowOf<T>>(statement.sql, statement.params))[0]
   }
 
   async count(): Promise<number> {
@@ -814,6 +839,7 @@ export class AsyncSelectBuilder<T extends TableDef> {
     )
   }
 
+  /** Keyset pagination; rows with NULL keys are excluded on every page (F-11). */
   async paginate<K extends string | number>(
     key: ColumnRef<K>,
     options: { limit: number; after?: string; direction?: 'asc' | 'desc' },
@@ -843,7 +869,9 @@ export class AsyncSelectBuilder<T extends TableDef> {
     return {
       rows,
       nextCursor:
-        fetched.length > limit && lastRow ? encodeCursor(lastRow[key.name] as SqlValue) : null,
+        fetched.length > limit && lastRow
+          ? encodeCursor(cursorValueForEncode(lastRow[key.name]))
+          : null,
     }
   }
 }

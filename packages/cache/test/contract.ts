@@ -98,6 +98,19 @@ export function describeCacheContract(
       expect(calls).toBe(1)
     })
 
+    it('getOrSet treats a cached undefined as a hit (F-3)', async () => {
+      const { cache } = make()
+      let calls = 0
+      const factory = () => {
+        calls += 1
+        return undefined as unknown as string
+      }
+      await cache.getOrSet('u', factory)
+      expect(await cache.has('u')).toBe(true)
+      expect(await cache.getOrSet('u', factory)).toBeUndefined()
+      expect(calls).toBe(1)
+    })
+
     it('getOrSet caches nothing when the factory rejects', async () => {
       const { cache } = make()
       await expect(

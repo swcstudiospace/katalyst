@@ -47,6 +47,13 @@ export interface Cache {
    * Read-through: returns the cached value, or runs `factory`
    * once (concurrent callers share the in-flight call), caches
    * its result, and returns it. A rejected factory caches nothing.
+   *
+   * A cached `undefined` is a hit: `getOrSet` returns it without
+   * re-running `factory` until expiry/delete. `get()` returns
+   * `undefined` for both a miss and a cached `undefined` — use
+   * `has()` to distinguish absence. (Breaking semantic change
+   * from versions that recomputed when the cached value was
+   * `undefined`.)
    */
   getOrSet<T>(key: string, factory: () => Promise<T> | T, options?: SetOptions): Promise<T>
   /** Remove every entry carrying `tag`; returns how many were removed. */

@@ -100,7 +100,24 @@ function xmlUnescape(value: string): string {
   })
 }
 
-function xmlValues(xml: string, tag: string): Array<string> {
+/** Reject dot-segments/backslash/NUL/slashes in a list prefix (F-16); a trailing slash (partial segment) is allowed. */
+function assertValidPrefix(prefix: string): void {
+  if (prefix.includes('\0') || prefix.includes('\\') || prefix.startsWith('/')) {
+    throw new StorageError('invalid_key', `Invalid storage prefix: ${JSON.stringify(prefix)}`)
+  }
+  for (const segment of prefix.split('/')) {
+    if (segment === '.' || segment === '..') {
+      throw new StorageError('invalid_key', `Invalid storage prefix: ${JSON.stringify(prefix)}`)
+    }
+  }
+}
+
+function xmlValues(xmlIn: string, tag: string): Array<string> {
+  // Accept prefixed tags (`<s3:Key>`) from namespaced stores (F-18).
+  const xml = xmlIn.replace(
+    new RegExp(`<(/?)[A-Za-z_][\\w.-]*:${tag}(?=[\\s>])`, 'g'),
+    `<$1${tag}`,
+  )
   const values: Array<string> = []
   const pattern = new RegExp(
     `<${tag}(?:\\s[^>]*)?>(?:<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>|([^<]*))</${tag}>`,
@@ -121,6 +138,17 @@ class S3Storage implements StorageAdapter {
   readonly #pathPrefix: string
 
   constructor(options: S3StorageOptions) {
+    // Bucket names that could normalize away in URL construction (F-16).
+    if (
+      !options.bucket ||
+      options.bucket === '.' ||
+      options.bucket === '..' ||
+      options.bucket.includes('/') ||
+      options.bucket.includes('\\') ||
+      options.bucket.includes('\0')
+    ) {
+      throw new StorageError('invalid_bucket', `Invalid S3 bucket: ${JSON.stringify(options.bucket)}`)
+    }
     // Derive the endpoint base and canonical path prefix once, from the
     // URL-normalized (percent-encoded) pathname, so the signed canonical
     // URI is byte-identical to the path actually sent.
@@ -149,7 +177,6 @@ class S3Storage implements StorageAdapter {
   ): Promise<S3Response> {
     const { bucket, region, endpoint } = this.#options
     const urlPath = `/${encodeRfc3986(bucket)}${key === undefined ? '' : `/${encodeKey(key)}`}`
-    const canonicalUri = `${this.#pathPrefix}${urlPath}`
     const query = options.query ?? {}
     const canonicalQuery = Object.keys(query)
       .map((name) => ({ name, encName: encodeRfc3986(name), encValue: encodeRfc3986(query[name] ?? '') }))
@@ -164,6 +191,8 @@ class S3Storage implements StorageAdapter {
     // once via URL, so userinfo/default-port normalization matches
     // what platform fetch derives its Host header from).
     const requestUrl = new URL(`${endpoint}${urlPath}${canonicalQuery ? `?${canonicalQuery}` : ''}`)
+    // Sign the URL-normalized pathname actually sent (F-16), not the pre-normalization path.
+    const canonicalUri = requestUrl.pathname
     const url = requestUrl.href
     const host = requestUrl.host
     const body = options.body ?? new Uint8Array(0)
@@ -180,7 +209,8 @@ class S3Storage implements StorageAdapter {
     // duplicate the signed `host`; the endpoint host is authoritative.
     for (const [name, value] of Object.entries(options.headers ?? {})) {
       const lower = name.toLowerCase()
-      if (lower !== 'host') headers[lower] = value
+      // Transmit exactly the normalized value that is signed (F-17).
+      if (lower !== 'host') headers[lower] = value.trim().replace(/\s+/g, ' ')
     }
     const signedNames = Object.keys(headers).sort()
     const canonicalHeaders = signedNames
@@ -205,13 +235,14 @@ class S3Storage implements StorageAdapter {
     const signature = hmac(signingKey, stringToSign).toString('hex')
     const authorization = `AWS4-HMAC-SHA256 Credential=${this.#options.accessKeyId}/${scope}, SignedHeaders=${signedNames.join(';')}, Signature=${signature}`
 
-    // Transmit the signed host explicitly: relying on fetch to
-    // re-derive Host from the URL lets an injected S3Fetch or a
-    // proxy normalise userinfo/port differently, sending a Host
-    // that differs from the signed one and failing SigV4.
+    // Sign `host` but do not transmit it (F-17): platform fetch
+    // forbids/overrides explicit Host headers; the URL determines
+    // the sent Host, and the signature covers the URL's host.
+    const transmitted: Record<string, string> = { ...headers, authorization }
+    delete transmitted.host
     return this.#fetch(url, {
       method,
-      headers: { ...headers, authorization },
+      headers: transmitted,
       ...(options.body ? { body } : {}),
     })
   }
@@ -245,6 +276,12 @@ class S3Storage implements StorageAdapter {
       body: bytes,
       headers: options?.contentType ? { 'content-type': options.contentType } : {},
     })
+    // Some S3-compatible stores return 200 with an <Error> body on PUT (F-20).
+    const putBody = await response.text().catch(() => '')
+    if (/<Error[\s>]/.test(putBody)) {
+      throw new StorageError('s3_error', `S3 PUT ${key} failed: ${putBody.slice(0, 200)}`)
+    }
+    // updatedAt is the client clock here, not a server Last-Modified (F-20); use stat() for server time.
     return {
       key,
       size: bytes.byteLength,
@@ -276,6 +313,7 @@ class S3Storage implements StorageAdapter {
   }
 
   async list(prefix = ''): Promise<Array<string>> {
+    assertValidPrefix(prefix)
     const keys: Array<string> = []
     let continuation: string | undefined
     for (;;) {
@@ -291,8 +329,8 @@ class S3Storage implements StorageAdapter {
         throw new StorageError('s3_error', `S3 list failed: ${xml.slice(0, 200)}`)
       }
       keys.push(...xmlValues(xml, 'Key'))
-      const truncated = xmlValues(xml, 'IsTruncated')[0] === 'true'
-      continuation = xmlValues(xml, 'NextContinuationToken')[0]
+      const truncated = xmlValues(xml, 'IsTruncated')[0]?.trim() === 'true'
+      continuation = xmlValues(xml, 'NextContinuationToken')[0]?.trim()
       if (!truncated) {
         break
       }
@@ -315,7 +353,13 @@ class S3Storage implements StorageAdapter {
       return null
     }
     const sizeHeader = response.headers.get('content-length')
-    const parsedSize = sizeHeader === null ? Number.NaN : Number(sizeHeader)
+    if (sizeHeader !== null && sizeHeader.trim() === '') {
+      throw new StorageError(
+        's3_error',
+        `S3 stat ${key} returned an invalid content-length: ${sizeHeader}`,
+      )
+    }
+    const parsedSize = sizeHeader === null ? Number.NaN : Number(sizeHeader.trim())
     // Missing content-length (proxy-stripped) reads as size 0 rather
     // than failing stat on an existing object (F-14).
     const size = sizeHeader === null ? 0 : parsedSize

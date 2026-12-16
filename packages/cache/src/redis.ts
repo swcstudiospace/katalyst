@@ -9,6 +9,12 @@ import type { Cache, CacheStats, MemoryCacheOptions, SetOptions } from './index'
  * clock, tag invalidation, LRU eviction where a read counts as
  * use) hold against a shared server, not just in-process.
  *
+ * Breaking-change note: the `maxEntries` bound and `stats().size`
+ * are per-instance (each instance owns its LRU/expiry indexes), so
+ * N instances sharing one server/prefix can hold up to
+ * N*maxEntries entries in total. Sharing a server does not share
+ * capacity.
+ *
  * Transport is dependency-free: pass any `RedisExecutor` (an
  * existing client wrapper, or a test double), or let the
  * adapter open its own RESP connection from `connection`
@@ -181,14 +187,23 @@ class RedisCacheImpl implements RedisCache {
     this.#keys.delete(key)
   }
 
+  /** SREM `tags` only when the current envelope (re-read now) does not carry the tag, so a stale envelope cannot strip a concurrent re-set's tag membership (F-5). */
+  async #dropStaleTagMembership(key: string, tags: ReadonlyArray<string>): Promise<void> {
+    if (tags.length === 0) return
+    const current = await this.#readRaw(key).catch(() => undefined)
+    for (const tag of tags) {
+      if (!current?.t.includes(tag)) {
+        await this.#cmd('SREM', this.#tagKey(tag), key)
+      }
+    }
+  }
+
   async #remove(key: string, envelope?: Envelope): Promise<boolean> {
     const env = envelope ?? (await this.#readRaw(key))
     const deleted = asNumber(await this.#cmd('DEL', this.#entryKey(key))) > 0
     await this.#cmd('ZREM', this.#lruKey, key)
     await this.#cmd('ZREM', this.#expKey, key)
-    for (const tag of env?.t ?? []) {
-      await this.#cmd('SREM', this.#tagKey(tag), key)
-    }
+    await this.#dropStaleTagMembership(key, env?.t ?? [])
     this.#keys.delete(key)
     return deleted
   }
@@ -315,9 +330,7 @@ class RedisCacheImpl implements RedisCache {
       }
       return
     }
-    for (const tag of old?.t ?? []) {
-      await this.#cmd('SREM', this.#tagKey(tag), key)
-    }
+    const staleTags = (old?.t ?? []).filter((tag) => !tags.includes(tag))
     if (old === undefined) {
       await this.#purgeStaleMembership(key)
     }
@@ -336,6 +349,7 @@ class RedisCacheImpl implements RedisCache {
     for (const tag of tags) {
       await this.#cmd('SADD', this.#tagKey(tag), key)
     }
+    await this.#dropStaleTagMembership(key, staleTags)
     this.#keys.add(key)
     await this.#sweepExpired(key)
     // Re-read ZCARD each round: #remove may find the entry already
@@ -430,6 +444,10 @@ class RedisCacheImpl implements RedisCache {
       // resets the deadline instead of dooming waiters to throw
       // and race to become competing leaders.
       let deadline = Date.now() + 30_000
+      // Absolute cap independent of lock liveness (F-6): a leader
+      // renewing forever with a hung factory must not keep waiters
+      // polling forever; waiters time out and may retry the call.
+      const absoluteDeadline = Date.now() + 300_000
       let acquired = false
       for (;;) {
         const peeked = await this.#peek<T>(key, { touch: false })
@@ -451,6 +469,7 @@ class RedisCacheImpl implements RedisCache {
         if (after.found) return hit(after.value)
         const lockAlive = asString(await this.#cmd('GET', lockKey).catch(() => null))
         if (lockAlive === null) continue
+        if (Date.now() > absoluteDeadline) break
         deadline = Date.now() + 30_000
       }
       if (!acquired) {
@@ -615,10 +634,25 @@ function encodeCommand(args: ReadonlyArray<string>): Buffer {
   return Buffer.concat(parts)
 }
 
+/** Caps against a compromised/buggy server forcing unbounded memory/CPU (F-7). */
+const MAX_RESP_BULK_BYTES = 64 * 1024 * 1024
+const MAX_RESP_ARRAY_ITEMS = 1_000_000
+const MAX_RESP_DEPTH = 32
+const MAX_BUFFERED_BYTES = 64 * 1024 * 1024
+
 function parseResp(
   buffer: Buffer,
   offset: number,
+  depth = 0,
 ): { value: RespValue | Error; next: number } | null {
+  if (depth > MAX_RESP_DEPTH) {
+    // Consume only the type line; the caller destroys the socket on error replies via waiter rejection path is not automatic, so treat as protocol error value.
+    const eol = buffer.indexOf('\r\n', offset)
+    return {
+      value: new Error('Redis protocol error: array nesting too deep'),
+      next: eol === -1 ? buffer.length : eol + 2,
+    }
+  }
   if (offset >= buffer.length) {
     return null
   }
@@ -652,7 +686,7 @@ function parseResp(
     if (length === -1) {
       return { value: null, next: afterLine }
     }
-    if (length < -1) {
+    if (length < -1 || length > MAX_RESP_BULK_BYTES) {
       return { value: new Error(`Redis protocol error: invalid bulk length: ${line}`), next: afterLine }
     }
     if (buffer.length < afterLine + length + 2) {
@@ -674,11 +708,14 @@ function parseResp(
     if (count === -1) {
       return { value: null, next: afterLine }
     }
+    if (count > MAX_RESP_ARRAY_ITEMS) {
+      return { value: new Error(`Redis protocol error: invalid array length: ${line}`), next: afterLine }
+    }
     const items: Array<RespValue> = []
     let cursor = afterLine
     let firstError: Error | undefined
     for (let i = 0; i < count; i += 1) {
-      const item = parseResp(buffer, cursor)
+      const item = parseResp(buffer, cursor, depth + 1)
       if (item === null) {
         return null
       }
@@ -717,13 +754,21 @@ function assertDatabaseIndex(value: unknown, source: string): number {
   return value
 }
 
+function safeDecodeURIComponent(value: string, source: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    throw new Error(`Invalid Redis connection ${source}: malformed percent-encoding`)
+  }
+}
+
 function resolveConnection(options: RedisConnectionOptions): ResolvedConnection {
   let fromUrl: Partial<ResolvedConnection> = {}
   if (options.url) {
     const url = new URL(options.url)
     let database = 0
     if (url.pathname.length > 1) {
-      const segment = decodeURIComponent(url.pathname.slice(1))
+      const segment = safeDecodeURIComponent(url.pathname.slice(1), 'URL')
       // Fail fast in the constructor: Number('/abc')/Number('/1.5')
       // would otherwise be sent as `SELECT NaN`/`SELECT 1.5` on
       // first use, far from the bad URL.
@@ -735,15 +780,23 @@ function resolveConnection(options: RedisConnectionOptions): ResolvedConnection 
     fromUrl = {
       host: url.hostname,
       port: url.port ? Number(url.port) : 6379,
-      username: url.username ? decodeURIComponent(url.username) : undefined,
-      password: url.password ? decodeURIComponent(url.password) : undefined,
+      username: url.username ? safeDecodeURIComponent(url.username, 'URL userinfo') : undefined,
+      password: url.password ? safeDecodeURIComponent(url.password, 'URL userinfo') : undefined,
       database,
       tls: url.protocol === 'rediss:',
     }
   }
+  const host = options.host ?? fromUrl.host ?? '127.0.0.1'
+  const port = options.port ?? fromUrl.port ?? 6379
+  if (!host) {
+    throw new Error('Invalid Redis host: host must not be empty')
+  }
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`Invalid Redis port: ${String(port)} (expected an integer 1-65535)`)
+  }
   return {
-    host: options.host ?? fromUrl.host ?? '127.0.0.1',
-    port: options.port ?? fromUrl.port ?? 6379,
+    host,
+    port,
     username: options.username ?? fromUrl.username,
     password: options.password ?? fromUrl.password,
     database:
@@ -795,7 +848,13 @@ class TcpRedisExecutor implements RedisExecutor {
       return this.#socket
     }
     if (this.#connecting) {
-      return this.#connecting
+      const joining = this.#connecting
+      try {
+        return await joining
+      } catch (error) {
+        if (this.#connecting === joining) this.#connecting = undefined
+        throw error
+      }
     }
     this.#connecting = (async () => {
       const { host, port, tls } = this.#connection
@@ -814,23 +873,28 @@ class TcpRedisExecutor implements RedisExecutor {
       socket.on('error', (error: Error) => this.#onSocketDown(socket, error))
       socket.on('close', () => this.#onSocketDown(socket, new Error('Redis connection closed')))
       await new Promise<void>((resolve, reject) => {
-        const timeoutMs =
-          this.#connection.commandTimeoutMs > 0 ? this.#connection.commandTimeoutMs : 10_000
-        const timer = setTimeout(() => {
-          socket.destroy(new Error('Redis connection timed out'))
-          reject(new Error('Redis connection timed out'))
-        }, timeoutMs)
-        timer.unref?.()
+        // commandTimeoutMs=0 disables the connect timeout too, matching the documented per-command semantics (F-8); the socket itself is ref'd until connect settles.
+        const timeoutMs = this.#connection.commandTimeoutMs
+        const timer =
+          timeoutMs > 0
+            ? setTimeout(() => {
+                socket.destroy(new Error('Redis connection timed out'))
+                reject(new Error('Redis connection timed out'))
+              }, timeoutMs)
+            : undefined
+        const clear = () => {
+          if (timer !== undefined) clearTimeout(timer)
+        }
         socket.once('connect', () => {
-          clearTimeout(timer)
+          clear()
           resolve()
         })
         socket.once('error', (error: Error) => {
-          clearTimeout(timer)
+          clear()
           reject(error)
         })
         socket.once('close', () => {
-          clearTimeout(timer)
+          clear()
           reject(new Error('Redis connection closed'))
         })
       })
@@ -915,6 +979,11 @@ class TcpRedisExecutor implements RedisExecutor {
       return
     }
     let buffer = Buffer.concat([this.#buffers.get(socket) ?? Buffer.alloc(0), chunk])
+    if (buffer.length > MAX_BUFFERED_BYTES) {
+      this.#buffers.delete(socket)
+      socket.destroy(new Error('Redis protocol error: buffered reply exceeds maximum size'))
+      return
+    }
     for (;;) {
       const parsed = parseResp(buffer, 0)
       if (parsed === null) {
@@ -1023,7 +1092,21 @@ class TcpRedisExecutor implements RedisExecutor {
         throw new Error('Redis executor is closed')
       }
       if (this.#socket === socket) {
-        return this.#rawOn(socket, args)
+        try {
+          return await this.#rawOn(socket, args)
+        } catch (error) {
+          // Socket died between #ensure() and #rawOn: retry on the next generation like the mismatch branch below (F-8).
+          if (
+            error instanceof Error &&
+            error.message.includes('socket is not connected') &&
+            attempt < 9 &&
+            !this.#closed
+          ) {
+            await new Promise((resolve) => setTimeout(resolve, 5))
+            continue
+          }
+          throw error
+        }
       }
       await new Promise((resolve) => setTimeout(resolve, 5))
     }

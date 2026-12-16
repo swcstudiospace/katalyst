@@ -107,19 +107,6 @@ function createFakeRedis(): RedisExecutor {
           return Promise.resolve(set(key).delete(rest[0] ?? '') ? 1 : 0)
         case 'SMEMBERS':
           return Promise.resolve([...(sets.get(key) ?? new Set())])
-        case 'SCAN': {
-          const matchAt = args.indexOf('MATCH')
-          const pattern = matchAt >= 0 ? (args[matchAt + 1] ?? '*') : '*'
-          const prefix = pattern.replace(/\*$/, '')
-          const all = [...strings.keys(), ...zsets.keys(), ...sets.keys()].filter((k) =>
-            k.startsWith(prefix),
-          )
-          const start = Number(key) || 0
-          const pageSize = 2
-          const page = all.slice(start, start + pageSize)
-          const next = start + pageSize < all.length ? String(start + pageSize) : '0'
-          return Promise.resolve([next, page])
-        }
         case 'EVAL': {
           // Generic: EVAL <script> <numkeys> <KEY...> <ARGV...>
           const script = key

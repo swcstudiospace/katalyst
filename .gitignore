@@ -7,7 +7,6 @@ target/
 *.log
 
 # Runtime artifacts (WS5 SOTA-03): swarm engagement log + planning probe
-.muse-review-artifacts/
 .swarm/
 .planning/.write-probe
 

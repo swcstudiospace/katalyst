@@ -349,6 +349,19 @@ describe('review regressions (Round 1)', () => {
     ).rejects.toThrow('Invalid pagination cursor')
   })
 
+  it('reserves bare ? after a value for JSONB and supports ?? escape (F-9); numeric-string cursors decode for number columns (F-14)', () => {
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a ?? b AND c = ?')).toBe(
+      'SELECT * FROM t WHERE a ? b AND c = $1',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a ? b AND c = ?')).toBe(
+      'SELECT * FROM t WHERE a ? b AND c = $1',
+    )
+    const numeric = Buffer.from(JSON.stringify({ v: '42', t: 'string' }), 'utf8').toString(
+      'base64url',
+    )
+    expect(decodeCursor(numeric, 'number')).toBe(42)
+  })
+
   it('does not mistake $ inside an identifier for a dollar quote (F-9)', () => {
     expect(toPostgresPlaceholders('SELECT a$b$c, ?')).toBe('SELECT a$b$c, $1')
     expect(toPostgresPlaceholders('SELECT $tag$?$tag$, ?')).toBe('SELECT $tag$?$tag$, $1')

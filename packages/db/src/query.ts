@@ -36,6 +36,25 @@ function makeCondition(sql: string, params: ReadonlyArray<SqlValue>): Condition 
   return Object.freeze(condition)
 }
 
+/**
+ * Migration path for formerly structural callers (F-2, breaking):
+ * hand-built `{sql, params}` literals and JSON-revived conditions
+ * are rejected by the `*Statement` functions; re-mint them via
+ * `condition()` (which validates and brands) or the typed helpers.
+ */
+export function condition(sql: string, params: ReadonlyArray<SqlValue> = []): Condition {
+  if (typeof sql !== 'string' || sql.length === 0) {
+    throw new Error('condition() needs a non-empty SQL fragment')
+  }
+  for (const p of params) {
+    const t = typeof p
+    if (!(p === null || t === 'string' || t === 'number' || t === 'bigint' || p instanceof Uint8Array)) {
+      throw new Error('condition() params must be SqlValue values')
+    }
+  }
+  return makeCondition(sql, [...params])
+}
+
 function assertCondition(condition: unknown): asserts condition is Condition {
   const c = condition as { sql?: unknown; params?: unknown } | null
   if (
@@ -191,7 +210,25 @@ export function sortOrder<V>(ref: ColumnRef<V>, direction: SortDirection = 'asc'
     typeof ref?.name !== 'string' ||
     ref.name.length === 0
   ) {
-    throw new Error('Invalid column reference for ordering')
+    // Legacy/minimal stubs carrying only `qualified` (F-12): parse
+    // the two quoted identifiers and rebuild from them rather than
+    // trusting the raw string.
+    const m =
+      typeof ref?.qualified === 'string'
+        ? /^"((?:[^"]|"")*)"\."((?:[^"]|"")*)"$/.exec(ref.qualified)
+        : null
+    if (!m) {
+      throw new Error('Invalid column reference for ordering')
+    }
+    const table = (m[1] as string).replaceAll('""', '"')
+    const name = (m[2] as string).replaceAll('""', '"')
+    if (table.length === 0 || name.length === 0) {
+      throw new Error('Invalid column reference for ordering')
+    }
+    return {
+      column: { table, name, qualified: `${quoteIdentifier(table)}.${quoteIdentifier(name)}` },
+      direction: dir,
+    }
   }
   return {
     column: {
@@ -231,13 +268,33 @@ export function quoteIdentifier(name: string): string {
   return `"${name.replaceAll('"', '""')}"`
 }
 
+/** Breaking (F-12): keys absent from the schema `columns` map now throw here instead of reaching the DB. Schemas must declare every inserted/updated column. */
 function assertKnownColumn(table: TableDef, key: string): void {
   if (!Object.hasOwn(table.columns, key)) {
     throw new Error(`Unknown column "${key}" for table "${table.name}"`)
   }
 }
 
+/** Alias collision guard (F-15): `a__b`+`c` and `a`+`b__c` both alias to `a__b__c`; reject instead of silently overwriting in flat rows. */
+function assertNoAliasCollision(tables: ReadonlyArray<TableDef>): void {
+  const seen = new Map<string, string>()
+  for (const table of tables) {
+    for (const col of Object.keys(table.columns)) {
+      const alias = `${table.name}${JOIN_ALIAS_SEPARATOR}${col}`
+      const source = `${table.name}.${col}`
+      const prior = seen.get(alias)
+      if (prior !== undefined && prior !== source) {
+        throw new Error(
+          `Duplicate joined column alias "${alias}" for "${prior}" and "${source}": rename the table or column`,
+        )
+      }
+      seen.set(alias, source)
+    }
+  }
+}
+
 export function joinedColumns(tables: ReadonlyArray<TableDef>): string {
+  assertNoAliasCollision(tables)
   return tables
     .flatMap((table) =>
       Object.keys(table.columns).map(
@@ -276,6 +333,7 @@ export function unjoinRow(
   joins: ReadonlyArray<JoinSpec> = [],
 ): Record<string, Record<string, unknown> | null> {
   assertUniqueTableNames(tables)
+  assertNoAliasCollision(tables)
   const kindByName = new Map(joins.map((join) => [join.table.name, join.kind] as const))
   const out: Record<string, Record<string, unknown> | null> = {}
   for (const table of tables) {
@@ -346,7 +404,9 @@ export function insertStatement(
     assertKnownColumn(table, k)
   }
   // Explicit undefined inserts NULL, matching updateStatement (pre-diff semantics);
-  // omitting the key entirely is what triggers DEFAULT.
+  // omitting the key entirely is what triggers DEFAULT. Beware
+  // spreading request bodies: `{name: undefined}` stores NULL, not
+  // the column DEFAULT (F-13).
   const present = keys
   if (present.length === 0) {
     return {
@@ -423,9 +483,27 @@ export function decodeCursor(cursor: string, expected?: 'string' | 'number'): Sq
     throw new Error('Invalid pagination cursor')
   }
   if (expected !== undefined && typeof v !== expected) {
+    // Drivers may return int8/bigint keys as strings (F-14):
+    // a numeric string is a valid number-column cursor.
+    if (
+      expected === 'number' &&
+      typeof v === 'string' &&
+      /^-?\d+(?:\.\d+)?$/.test(v) &&
+      Number.isFinite(Number(v))
+    ) {
+      return Number(v)
+    }
+    if (expected === 'string' && typeof v === 'number') {
+      return String(v)
+    }
     throw new Error('Invalid pagination cursor')
   }
   return v as SqlValue
+}
+
+/** Normalize a fetched key for `encodeCursor`: bigint driver values become their decimal string (decoded back to number for integer columns, F-14). */
+export function cursorValueForEncode(value: unknown): SqlValue {
+  return (typeof value === 'bigint' ? String(value) : value) as SqlValue
 }
 
 /** Runtime key type for a column ref, from the table's declared column type. */
@@ -591,7 +669,12 @@ export class JoinedSelectBuilder<A extends TableDef, B extends TableDef> {
   }
 
   get(): JoinedRow<A, B> | undefined {
-    return this.limit(1).all()[0]
+    // Non-mutating (F-11): a reused builder keeps its configured limit.
+    const statement = selectStatement(this.#base, { ...this.#spec(), limit: 1 })
+    const tables = this.#tables()
+    return this.#db
+      .all(statement.sql, [...statement.params])
+      .map((flat) => unjoinRow(tables, flat, this.#joins) as JoinedRow<A, B>)[0]
   }
 
   count(): number {
@@ -672,7 +755,9 @@ export class SelectBuilder<T extends TableDef> {
   }
 
   get(): RowOf<T> | undefined {
-    return this.limit(1).all()[0]
+    // Non-mutating (F-11): a reused builder keeps its configured limit.
+    const statement = selectStatement(this.#table, { ...this.#spec(), limit: 1 })
+    return this.#db.all<RowOf<T>>(statement.sql, [...statement.params])[0]
   }
 
   count(): number {
@@ -719,7 +804,9 @@ export class SelectBuilder<T extends TableDef> {
     const rows = fetched.slice(0, limit)
     const lastRow = rows[rows.length - 1] as Record<string, unknown> | undefined
     const nextCursor =
-      fetched.length > limit && lastRow ? encodeCursor(lastRow[key.name] as SqlValue) : null
+      fetched.length > limit && lastRow
+        ? encodeCursor(cursorValueForEncode(lastRow[key.name]))
+        : null
     return { rows, nextCursor }
   }
 }
