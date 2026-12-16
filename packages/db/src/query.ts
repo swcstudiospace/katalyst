@@ -299,9 +299,7 @@ export function quoteIdentifier(name: string): string {
 export function assertPaginableKey(table: TableDef, key: ColumnRef<unknown>): void {
   const col = (table.columns as Record<string, unknown>)[key.name]
   if (col === undefined) {
-    throw new Error(
-      `paginate() key "${key.name}" on "${table.name}" is not a known column`,
-    )
+    throw new Error(`paginate() key "${key.name}" on "${table.name}" is not a known column`)
   }
 }
 

@@ -32,8 +32,7 @@ function response(
         bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
       ),
     text: () => Promise.resolve(new TextDecoder().decode(bytes)),
-    textUpTo: (maxBytes) =>
-      Promise.resolve(new TextDecoder().decode(bytes.subarray(0, maxBytes))),
+    textUpTo: (maxBytes) => Promise.resolve(new TextDecoder().decode(bytes.subarray(0, maxBytes))),
   }
 }
 

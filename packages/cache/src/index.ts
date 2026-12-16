@@ -169,7 +169,7 @@ class MemoryCache implements Cache {
     // F-26/F-18: reject TTLs beyond Redis' PX int64 range in both adapters instead of silently accepting/exp overflow.
     // 2^63 is the smallest JS number beyond int64 max (2^63-1 rounds to it), so the bound is >= 2^63.
     // Return a rejected Promise (not a synchronous throw) to match RedisCache.set()'s async contract (F-15).
-    if (deadPx !== undefined && Number.isFinite(deadPx) && deadPx >= 9_223_372_036_854_775_808) {
+    if (deadPx !== undefined && Number.isFinite(deadPx) && deadPx >= 2 ** 63) {
       return Promise.reject(new RangeError(`ttlMs is too large: ${ttlMs}`))
     }
     if (

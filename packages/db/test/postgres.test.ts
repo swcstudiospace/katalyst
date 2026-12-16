@@ -128,9 +128,9 @@ describe('postgres placeholders', () => {
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE x COLLATE ?')).toBe(
       'SELECT * FROM t WHERE x COLLATE $1',
     )
-    expect(
-      toPostgresPlaceholders('SELECT sum(x) OVER (ORDER BY ts ROWS ? PRECEDING) FROM t'),
-    ).toBe('SELECT sum(x) OVER (ORDER BY ts ROWS $1 PRECEDING) FROM t')
+    expect(toPostgresPlaceholders('SELECT sum(x) OVER (ORDER BY ts ROWS ? PRECEDING) FROM t')).toBe(
+      'SELECT sum(x) OVER (ORDER BY ts ROWS $1 PRECEDING) FROM t',
+    )
     expect(
       toPostgresPlaceholders('SELECT sum(x) OVER (ORDER BY ts RANGE ? FOLLOWING) FROM t'),
     ).toBe('SELECT sum(x) OVER (ORDER BY ts RANGE $1 FOLLOWING) FROM t')

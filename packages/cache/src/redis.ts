@@ -456,7 +456,7 @@ class RedisCacheImpl implements RedisCache {
     // PX 0/Infinity, which Redis rejects.
     const px = ttlMs === undefined ? undefined : Math.ceil(ttlMs)
     // F-18: 9223372036854775807 (2^63-1) rounds to 2^63 as a JS number, so >= 2^63 is the correct bound.
-    if (px !== undefined && Number.isFinite(px) && px >= 9_223_372_036_854_775_808) {
+    if (px !== undefined && Number.isFinite(px) && px >= 2 ** 63) {
       throw new RangeError(`ttlMs is too large: ${ttlMs}`)
     }
     if (px !== undefined && (!Number.isFinite(px) || px <= 0)) {
@@ -522,39 +522,39 @@ class RedisCacheImpl implements RedisCache {
     }
     await this.#cmd(...setArgs)
     try {
-    await this.#touch(key)
-    if (expiresAt === null) {
-      await this.#cmd('ZREM', this.#expKey, key)
-    } else {
-      await this.#cmd('ZADD', this.#expKey, String(expiresAt), key)
-    }
-    for (const tag of tags) {
-      await this.#cmd('SADD', this.#tagKey(tag), key)
-    }
-    await this.#dropStaleTagMembership(key, staleTags)
-    this.#keys.add(key)
-    await this.#sweepExpired(key)
-    // Re-read ZCARD each round: #remove may find the entry already
-    // gone (PX-expired) while concurrent touches change the set, so a
-    // locally decremented size can diverge from the actual count.
-    while (asNumber(await this.#cmd('ZCARD', this.#lruKey)) > this.#maxEntries) {
-      const [oldest] = asArray(await this.#cmd('ZRANGE', this.#lruKey, '0', '0'))
-      if (oldest === undefined) {
-        break
-      }
-      if (await this.#remove(oldest)) {
-        this.#evictions += 1
+      await this.#touch(key)
+      if (expiresAt === null) {
+        await this.#cmd('ZREM', this.#expKey, key)
       } else {
-        // F-16: #remove failed its CAS because a concurrently replaced
-        // envelope must not be deleted, so the entry and its LRU member
-        // both survive — re-picking the same oldest would spin forever
-        // under continued writes to that key. Drop only this instance's
-        // LRU membership (the live replacement stays readable) so ZCARD
-        // strictly decreases and the loop always progresses.
-        await this.#cmd('ZREM', this.#lruKey, oldest)
-        this.#keys.delete(oldest)
+        await this.#cmd('ZADD', this.#expKey, String(expiresAt), key)
       }
-    }
+      for (const tag of tags) {
+        await this.#cmd('SADD', this.#tagKey(tag), key)
+      }
+      await this.#dropStaleTagMembership(key, staleTags)
+      this.#keys.add(key)
+      await this.#sweepExpired(key)
+      // Re-read ZCARD each round: #remove may find the entry already
+      // gone (PX-expired) while concurrent touches change the set, so a
+      // locally decremented size can diverge from the actual count.
+      while (asNumber(await this.#cmd('ZCARD', this.#lruKey)) > this.#maxEntries) {
+        const [oldest] = asArray(await this.#cmd('ZRANGE', this.#lruKey, '0', '0'))
+        if (oldest === undefined) {
+          break
+        }
+        if (await this.#remove(oldest)) {
+          this.#evictions += 1
+        } else {
+          // F-16: #remove failed its CAS because a concurrently replaced
+          // envelope must not be deleted, so the entry and its LRU member
+          // both survive — re-picking the same oldest would spin forever
+          // under continued writes to that key. Drop only this instance's
+          // LRU membership (the live replacement stays readable) so ZCARD
+          // strictly decreases and the loop always progresses.
+          await this.#cmd('ZREM', this.#lruKey, oldest)
+          this.#keys.delete(oldest)
+        }
+      }
     } catch (error) {
       // F-18: roll back the just-stored envelope (CAS on its exact
       // envelope) so a failed set() never leaves a readable value
@@ -1136,10 +1136,12 @@ function parseResp(
         // incomplete, so return null to keep the whole reply buffered
         // (returning the error with next=buffer.length would discard
         // its prefix and reparse the next chunk mid-element).
+        if (firstError === undefined) {
+          return null
+        }
         const isProtocolError =
-          firstError !== undefined &&
-          (firstError.message.startsWith('Redis protocol error') ||
-            firstError.message.startsWith('Unknown RESP'))
+          firstError.message.startsWith('Redis protocol error') ||
+          firstError.message.startsWith('Unknown RESP')
         return isProtocolError ? { value: firstError, next: buffer.length } : null
       }
       // Consume every remaining element before surfacing a nested
@@ -1649,15 +1651,30 @@ class TcpRedisExecutor implements RedisExecutor {
           // attempt executed but its reply was lost, the retry sees the
           // caller's own lock and returns nil instead of becoming leader.
           const command = (args[0] ?? '').toUpperCase()
-          const conditionalSet =
-            command === 'SET' && args.some((arg) => arg.toUpperCase() === 'NX')
+          const conditionalSet = command === 'SET' && args.some((arg) => arg.toUpperCase() === 'NX')
           const idempotent =
             !conditionalSet &&
             new Set([
-              'GET', 'SET', 'DEL', 'ZRANGE', 'ZRANGEBYSCORE', 'ZCARD',
-              'SMEMBERS', 'ZADD', 'SADD', 'ZREM', 'SREM', 'PEXPIRE',
+              'GET',
+              'SET',
+              'DEL',
+              'ZRANGE',
+              'ZRANGEBYSCORE',
+              'ZCARD',
+              'SMEMBERS',
+              'ZADD',
+              'SADD',
+              'ZREM',
+              'SREM',
+              'PEXPIRE',
             ]).has(command)
-          if (error instanceof Error && socketError && generationGone && idempotent && !this.#closed) {
+          if (
+            error instanceof Error &&
+            socketError &&
+            generationGone &&
+            idempotent &&
+            !this.#closed
+          ) {
             // Back off: #ensure() may hand back a fresh socket that
             // dies before #rawOn every time; retrying is attempt-
             // counted above, but must not tight-loop reconnects.
