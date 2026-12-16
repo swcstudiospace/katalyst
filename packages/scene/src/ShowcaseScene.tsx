@@ -790,7 +790,12 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         }
         // Replay a restore repaint deferred by a raced re-loss:
         // restoreRaf!==0 while one is already scheduled.
-        if (restorePending && activeScene && restoredRepaint && restoreRaf === 0) {
+        if (
+          restorePending &&
+          activeScene &&
+          (restoredRepaint as (() => void) | null) !== null &&
+          restoreRaf === 0
+        ) {
           scheduleRestoredRepaint()
         }
         const controls = controlsRef.current
