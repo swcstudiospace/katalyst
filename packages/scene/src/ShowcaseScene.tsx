@@ -95,8 +95,10 @@ function afterFirstPaint(): Promise<void> {
 function webglAvailable(): boolean {
   try {
     const probe = document.createElement('canvas')
-    const ctx = (probe.getContext('webgl2') ??
-      probe.getContext('webgl')) as WebGLRenderingContext | WebGL2RenderingContext | null
+    const ctx = (probe.getContext('webgl2') ?? probe.getContext('webgl')) as
+      | WebGLRenderingContext
+      | WebGL2RenderingContext
+      | null
     if (!ctx) {
       return false
     }
@@ -283,9 +285,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       }
       if (!webglAvailable()) {
         setPartial({ status: 'no-webgl' })
-        pushNotes(
-          standingNote(currentNotes, 'WebGL unavailable — showing the static hero.'),
-        )
+        pushNotes(standingNote(currentNotes, 'WebGL unavailable — showing the static hero.'))
         return
       }
 
@@ -657,12 +657,9 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
             // from the client coords instead of the stale pending rect.
             refreshCanvasRect()
             const r = canvasRect ?? pending.rect
-            const nx =
-              r.width === 0 ? pending.nx : ((pending.clientX - r.left) / r.width) * 2 - 1
+            const nx = r.width === 0 ? pending.nx : ((pending.clientX - r.left) / r.width) * 2 - 1
             const ny =
-              r.height === 0
-                ? pending.ny
-                : -(((pending.clientY - r.top) / r.height) * 2 - 1)
+              r.height === 0 ? pending.ny : -(((pending.clientY - r.top) / r.height) * 2 - 1)
             const inside =
               pending.clientX >= r.left &&
               pending.clientX <= r.right &&

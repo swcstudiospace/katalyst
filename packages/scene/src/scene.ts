@@ -265,7 +265,7 @@ function instanced(
  * cube of the given half-extent, centred on the group origin.
  */
 function buildShell(
-  m: EngineMaterials,
+  _m: EngineMaterials,
   half: number,
   material: THREE.Material,
   nodeMaterial: THREE.Material,
@@ -484,8 +484,7 @@ export async function createShowcaseScene(
 ): Promise<ShowcaseScene> {
   const cubeCount = clampCubeCount(options.cubeCount)
   const prefersReducedMotion =
-    options.reducedMotion ??
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    options.reducedMotion ?? window.matchMedia('(prefers-reduced-motion: reduce)').matches
   // No WebGL probe canvas (motion-playbook 06): construct the real
   // renderer and let a throw be the signal — the mount maps it to
   // the static-hero fallback. Shader-error polling is off in
@@ -517,9 +516,7 @@ export async function createShowcaseScene(
   // a degraded driver may throw from getContext /
   // getShaderPrecisionFormat itself, and that must classify as
   // no-webgl, never escape as an untyped error before compile.
-  const hasUsablePrecision = (
-    context: WebGLRenderingContext | WebGL2RenderingContext,
-  ): boolean => {
+  const hasUsablePrecision = (context: WebGLRenderingContext | WebGL2RenderingContext): boolean => {
     try {
       return [context.HIGH_FLOAT, context.MEDIUM_FLOAT].some((tier) =>
         [context.VERTEX_SHADER, context.FRAGMENT_SHADER].every((stage) => {
@@ -696,7 +693,7 @@ export async function createShowcaseScene(
     canvas.removeEventListener('webglcontextlost', onContextLost)
     canvas.removeEventListener('webglcontextrestored', onContextRestored)
     window.removeEventListener('resize', onDensityChange)
-    densityQuery?.removeEventListener('change', onDensityChange)
+    ;(densityQuery as MediaQueryList | null)?.removeEventListener('change', onDensityChange)
     // A degraded precision format surfaces here as three's own
     // TypeError dereferencing `getShaderPrecisionFormat(...)`
     // during compile — the exact failure the probe exists to
@@ -883,9 +880,7 @@ export async function createShowcaseScene(
       // not called, so the next delta would otherwise include the
       // whole gap and jump the tumble instead of resuming in place.
       const cubeDt =
-        lastCubeTimeSec === undefined
-          ? 0
-          : Math.min(MAX_DT, Math.max(0, timeSec - lastCubeTimeSec))
+        lastCubeTimeSec === undefined ? 0 : Math.min(MAX_DT, Math.max(0, timeSec - lastCubeTimeSec))
       lastCubeTimeSec = timeSec
       // Burst integrates into the clock incrementally (like
       // shellSpin): it speeds the clock going forward instead of
