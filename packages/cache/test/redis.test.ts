@@ -597,6 +597,30 @@ describe('review round1 regressions (F-15/F-17/F-18)', () => {
   })
 })
 
+describe('tcp executor does not retry SET NX on lost reply (F-17)', () => {
+  it('executes a conditional SET NX once when the reply is lost', async () => {
+    let sets = 0
+    const server = createServer((socket) => {
+      socket.once('data', () => {
+        sets += 1
+        if (sets === 1) socket.destroy()
+        else socket.write('$-1\r\n')
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('no test server address')
+    const executor = createRedisExecutor({ host: '127.0.0.1', port: address.port, commandTimeoutMs: 2000 })
+    try {
+      await expect(executor.execute(['SET', 'lock', 'tok', 'NX', 'PX', '10000'])).rejects.toThrow()
+      expect(sets).toBe(1)
+    } finally {
+      await executor.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+})
+
 describe('cross-instance leader failure (F-6)', () => {
   it('a waiter behind a failed leader fails closed and never runs factory', async () => {
     const executor = createFakeRedis()

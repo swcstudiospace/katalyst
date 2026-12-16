@@ -248,6 +248,13 @@ export function describeCacheContract(
       expect(await cache.has('u')).toBe(false)
     })
 
+    it('set with ttlMs >= 2^63 rejects (not throws synchronously) with RangeError (F-15/F-18)', async () => {
+      const { cache } = make()
+      await expect(cache.set('k', 'v', { ttlMs: 2 ** 63 })).rejects.toThrow(RangeError)
+      await expect(cache.set('k', 'v', { ttlMs: Number.MAX_VALUE })).rejects.toThrow(RangeError)
+      expect(await cache.get('k')).toBeUndefined()
+    })
+
     it('clear() empties everything', async () => {
       const { cache } = make()
       await cache.set('a', 1, { tags: ['t'] })

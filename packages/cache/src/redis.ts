@@ -455,7 +455,8 @@ class RedisCacheImpl implements RedisCache {
     // non-finite) is already dead and must never be sent as
     // PX 0/Infinity, which Redis rejects.
     const px = ttlMs === undefined ? undefined : Math.ceil(ttlMs)
-    if (px !== undefined && Number.isFinite(px) && px > 9_223_372_036_854_775_807) {
+    // F-18: 9223372036854775807 (2^63-1) rounds to 2^63 as a JS number, so >= 2^63 is the correct bound.
+    if (px !== undefined && Number.isFinite(px) && px >= 9_223_372_036_854_775_808) {
       throw new RangeError(`ttlMs is too large: ${ttlMs}`)
     }
     if (px !== undefined && (!Number.isFinite(px) || px <= 0)) {
@@ -1621,10 +1622,18 @@ class TcpRedisExecutor implements RedisExecutor {
           const generationGone = this.#socket !== socket || socket.destroyed
           // F-27: a lost reply may mean the command already executed;
           // retry only idempotent commands, never INCR/EVAL/LPUSH etc.
-          const idempotent = new Set([
-            'GET', 'SET', 'DEL', 'ZRANGE', 'ZRANGEBYSCORE', 'ZCARD',
-            'SMEMBERS', 'ZADD', 'SADD', 'ZREM', 'SREM', 'PEXPIRE',
-          ]).has((args[0] ?? '').toUpperCase())
+          // F-17: a conditional SET NX must not be retried — if the first
+          // attempt executed but its reply was lost, the retry sees the
+          // caller's own lock and returns nil instead of becoming leader.
+          const command = (args[0] ?? '').toUpperCase()
+          const conditionalSet =
+            command === 'SET' && args.some((arg) => arg.toUpperCase() === 'NX')
+          const idempotent =
+            !conditionalSet &&
+            new Set([
+              'GET', 'SET', 'DEL', 'ZRANGE', 'ZRANGEBYSCORE', 'ZCARD',
+              'SMEMBERS', 'ZADD', 'SADD', 'ZREM', 'SREM', 'PEXPIRE',
+            ]).has(command)
           if (error instanceof Error && socketError && generationGone && idempotent && !this.#closed) {
             // Back off: #ensure() may hand back a fresh socket that
             // dies before #rawOn every time; retrying is attempt-

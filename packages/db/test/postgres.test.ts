@@ -103,6 +103,12 @@ describe('postgres placeholders', () => {
     )
   })
 
+  it('binds ? after BY/DISTINCT instead of treating it as JSONB (F-16)', () => {
+    expect(toPostgresPlaceholders('SELECT * FROM t ORDER BY ?')).toBe('SELECT * FROM t ORDER BY $1')
+    expect(toPostgresPlaceholders('SELECT * FROM t GROUP BY ?')).toBe('SELECT * FROM t GROUP BY $1')
+    expect(toPostgresPlaceholders('SELECT DISTINCT ? FROM t')).toBe('SELECT DISTINCT $1 FROM t')
+  })
+
   it('rejects named @param placeholders', () => {
     expect(() => toPostgresPlaceholders('SELECT * FROM t WHERE a = @a')).toThrow('positional')
   })

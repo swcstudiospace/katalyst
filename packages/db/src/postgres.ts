@@ -116,6 +116,8 @@ const CLAUSE_KEYWORDS = new Set([
   'FOR',
   'ORDER',
   'GROUP',
+  'BY',
+  'DISTINCT',
   'HAVING',
   'WINDOW',
   'OVER',
