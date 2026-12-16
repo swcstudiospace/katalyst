@@ -109,6 +109,27 @@ describe('postgres placeholders', () => {
     expect(toPostgresPlaceholders('SELECT DISTINCT ? FROM t')).toBe('SELECT DISTINCT $1 FROM t')
   })
 
+  it('binds ? after TO/ZONE/INTERVAL/ESCAPE/PRECEDING/FOLLOWING instead of treating it as JSONB (F-15)', () => {
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE x SIMILAR TO ?')).toBe(
+      'SELECT * FROM t WHERE x SIMILAR TO $1',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE ts AT TIME ZONE ? > ?')).toBe(
+      'SELECT * FROM t WHERE ts AT TIME ZONE $1 > $2',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE created < now() - INTERVAL ?')).toBe(
+      'SELECT * FROM t WHERE created < now() - INTERVAL $1',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE x LIKE ? ESCAPE ?')).toBe(
+      'SELECT * FROM t WHERE x LIKE $1 ESCAPE $2',
+    )
+    expect(
+      toPostgresPlaceholders('SELECT sum(x) OVER (ORDER BY ts ROWS ? PRECEDING) FROM t'),
+    ).toBe('SELECT sum(x) OVER (ORDER BY ts ROWS $1 PRECEDING) FROM t')
+    expect(
+      toPostgresPlaceholders('SELECT sum(x) OVER (ORDER BY ts RANGE ? FOLLOWING) FROM t'),
+    ).toBe('SELECT sum(x) OVER (ORDER BY ts RANGE $1 FOLLOWING) FROM t')
+  })
+
   it('rejects named @param placeholders', () => {
     expect(() => toPostgresPlaceholders('SELECT * FROM t WHERE a = @a')).toThrow('positional')
   })

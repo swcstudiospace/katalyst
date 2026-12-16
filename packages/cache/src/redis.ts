@@ -544,6 +544,15 @@ class RedisCacheImpl implements RedisCache {
       }
       if (await this.#remove(oldest)) {
         this.#evictions += 1
+      } else {
+        // F-16: #remove failed its CAS because a concurrently replaced
+        // envelope must not be deleted, so the entry and its LRU member
+        // both survive — re-picking the same oldest would spin forever
+        // under continued writes to that key. Drop only this instance's
+        // LRU membership (the live replacement stays readable) so ZCARD
+        // strictly decreases and the loop always progresses.
+        await this.#cmd('ZREM', this.#lruKey, oldest)
+        this.#keys.delete(oldest)
       }
     }
     } catch (error) {

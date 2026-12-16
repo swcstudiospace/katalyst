@@ -122,6 +122,16 @@ const CLAUSE_KEYWORDS = new Set([
   'WINDOW',
   'OVER',
   'PARTITION',
+  // F-15: keywords that can directly precede a bind (`x SIMILAR TO ?`,
+  // `ts AT TIME ZONE ?`, `INTERVAL ?`, `LIKE ? ESCAPE ?`, window-frame
+  // offsets `ROWS ? PRECEDING` / `RANGE ? FOLLOWING`); without them a
+  // following `?` reads as the JSONB existence operator and stays unbound.
+  'TO',
+  'ZONE',
+  'INTERVAL',
+  'ESCAPE',
+  'PRECEDING',
+  'FOLLOWING',
 ])
 
 /**

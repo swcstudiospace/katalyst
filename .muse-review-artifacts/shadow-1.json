@@ -1,10 +1,10 @@
 {
-  "briefHash": "c299ac553ee14820347d1b37268b4d056a42961d5c7290f58a311e79e14a6e63",
+  "briefHash": "eeae9c14b67675a7ee3e6f25707888d21431e410d748e751a34691519ce19832",
   "verdict": {
-    "briefHash": "c299ac553ee14820347d1b37268b4d056a42961d5c7290f58a311e79e14a6e63",
+    "briefHash": "eeae9c14b67675a7ee3e6f25707888d21431e410d748e751a34691519ce19832",
     "repo": "swcstudiospace/katalyst",
     "pr": 35,
-    "headSha": "abd640deaaf2c040f21d39c46cf5a661f8e0b377",
+    "headSha": "9523db0bdbe76b48a9e7776a26500ba360301d40",
     "round": 1,
     "score": {
       "score": 4,
@@ -25,13 +25,13 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "abd640deaaf2c040f21d39c46cf5a661f8e0b377",
+        "headSha": "9523db0bdbe76b48a9e7776a26500ba360301d40",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "packages/db/src/postgres.ts",
-          "lineStart": 573,
+          "lineStart": 575,
           "side": "RIGHT"
         },
         "title": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become",
@@ -183,8 +183,8 @@
         }
       ]
     },
-    "synthesisAt": 1797444668618,
-    "signature": "7190304636c0c968bf99a93ddb6aa07153e43e72eba14c24c2e86cde8a58f628"
+    "synthesisAt": 1797445214744,
+    "signature": "5e3acd426dddb9e59177205b3dc5c00695bb44c157dabbb61950ee2dfbb21e64"
   },
   "panelScore": {
     "score": 4,
@@ -201,13 +201,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 1.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 3,
-    "openMinors": 2,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -225,7 +225,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "4 finding(s) from 4 match(es) on added lines (13 file(s) scanned, engine pinned-download)"
+      "detail": "4 finding(s) from 4 match(es) on added lines (14 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -239,10 +239,9 @@
     ],
     "panelOnly": [],
     "incumbentOnly": [
-      "packages/cache/src/index.ts|correctness|MemoryCache.set() throws RangeError synchronously for ttlMs above the Redis PX range instead of returning a rejected Pro",
-      "packages/cache/src/redis.ts|correctness|The int64 TTL guard compares against the literal 9223372036854775807, which rounds to 2^63 as a JS number, so px equal t",
-      "packages/cache/src/redis.ts|runtime|TcpRedisExecutor.execute retries lost replies by bare command name and treats every SET as idempotent, including the get",
-      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders misclassifies binds after common keywords missing from CLAUSE_KEYWORDS: isJsonbOperatorPosition t"
+      ".muse-review-artifacts/shadow-1.json|simplification|A generated CI review artifact (with a stale headSha abd640deaaf2c040f21d39c46cf5a661f8e0b377, not the PR head) is commi",
+      "packages/cache/src/redis.ts|runtime|The eviction loop can spin without progress: when #remove(oldest) returns false because its CAS found a different (concu",
+      "packages/db/src/postgres.ts|correctness|CLAUSE_KEYWORDS is missing common keywords that can precede a bind, e.g. TO in `x SIMILAR TO ?`, ZONE in `ts AT TIME ZON"
     ]
   },
   "perLens": [
@@ -272,7 +271,7 @@
       "raised": 1,
       "matched": 1,
       "precision": 1,
-      "recall": 0.2
+      "recall": 0.25
     },
     {
       "lens": "adversary",
@@ -283,7 +282,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-35-abd640deaaf2",
+    "runId": "ci-swcstudiospace/katalyst-35-9523db0bdbe7",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

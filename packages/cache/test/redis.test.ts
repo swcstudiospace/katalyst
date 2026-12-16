@@ -167,6 +167,35 @@ describe('redis per-instance eviction (review F-9)', () => {
     expect(await b.get('b1')).toBeUndefined()
     expect(await b.get('b3')).toBe(5)
   })
+
+  it('eviction loop progresses when CAS keeps finding a concurrent replacement (F-16)', async () => {
+    const fake = createFakeRedis()
+    const entryKey = `katalyst:cache:v:${Buffer.from('oldest', 'utf8').toString('base64url')}`
+    let armed = false
+    const executor: RedisExecutor = {
+      async execute(args) {
+        // Simulate a cross-instance re-set of `oldest` landing between
+        // #remove's GET and its CAS delete, on every attempt.
+        if (armed && args[0] === 'EVAL' && args[3] === entryKey) {
+          await fake.execute([
+            'SET',
+            entryKey,
+            JSON.stringify({ v: JSON.stringify('replaced'), e: null, t: [] }),
+          ])
+        }
+        return fake.execute(args)
+      },
+    }
+    const cache = createRedisCache({ executor, maxEntries: 2 })
+    await cache.set('oldest', 'first')
+    await cache.set('second', 2)
+    armed = true
+    await cache.set('third', 3)
+    expect(await cache.get('third')).toBe(3)
+    // The concurrent replacement was never deleted, only untracked here.
+    expect(await cache.get('oldest')).toBe('replaced')
+    expect(cache.stats().size).toBeLessThanOrEqual(3)
+  })
 })
 
 describe('redis getOrSet cross-instance (F-6)', () => {
