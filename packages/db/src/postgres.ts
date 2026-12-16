@@ -280,7 +280,11 @@ class PostgresDatabase implements AsyncDatabase {
     return false
   }
 
-  #enqueue(tail: Promise<void>): { prior: Promise<void>; current: Promise<void>; release: () => void } {
+  #enqueue(tail: Promise<void>): {
+    prior: Promise<void>
+    current: Promise<void>
+    release: () => void
+  } {
     let release: () => void = () => undefined
     const current = new Promise<void>((resolve) => {
       release = resolve

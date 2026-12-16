@@ -97,11 +97,8 @@ class RedisCacheImpl implements RedisCache {
     this.#clock = options.clock ?? { now: () => Date.now() }
     this.#defaultTtlMs = options.defaultTtlMs
     this.#maxEntries = options.maxEntries ?? 1000
-    const uuid = (
-      globalThis as { crypto?: { randomUUID?: () => string } }
-    ).crypto?.randomUUID?.()
-    this.#instanceId =
-      uuid ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+    const uuid = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.()
+    this.#instanceId = uuid ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
   }
 
   #entryKey(key: string): string {
@@ -381,7 +378,7 @@ class RedisCacheImpl implements RedisCache {
     let removed = 0
     for (const key of keys) {
       const env = await this.#readRaw(key)
-      if (env !== undefined && env.t.includes(tag)) {
+      if (env?.t.includes(tag)) {
         if (await this.#remove(key, env)) {
           removed += 1
         }
@@ -598,10 +595,7 @@ class TcpRedisExecutor implements RedisExecutor {
       try {
         const { username, password, database } = this.#connection
         if (password !== undefined) {
-          await this.#rawOn(
-            socket,
-            username ? ['AUTH', username, password] : ['AUTH', password],
-          )
+          await this.#rawOn(socket, username ? ['AUTH', username, password] : ['AUTH', password])
         }
         if (database !== 0) {
           await this.#rawOn(socket, ['SELECT', String(database)])

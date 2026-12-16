@@ -1,3 +1,4 @@
+import { describe, expect, it } from '@rstest/core'
 import { createRedisCache, createRedisExecutor, type RedisExecutor } from '../src/index'
 import { createFakeClock, describeCacheContract } from './contract'
 

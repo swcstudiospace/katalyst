@@ -289,19 +289,19 @@ describe('review regressions (Round 1)', () => {
 
   it('unjoinRow with join specs keeps all-NULL inner/base rows', async () => {
     const flat = {
-      'users__id': 1,
-      'users__email': 'a@b.c',
-      'users__name': 'A',
-      'users__age': null,
-      'users__createdAt': 0,
-      'notes__id': null,
-      'notes__userId': null,
-      'notes__body': null,
+      users__id: 1,
+      users__email: 'a@b.c',
+      users__name: 'A',
+      users__age: null,
+      users__createdAt: 0,
+      notes__id: null,
+      notes__userId: null,
+      notes__body: null,
     }
     const joined = unjoinRow([users, notes], flat, [
       { table: notes, kind: 'inner', on: onEq(notes.c.userId, users.c.id) },
     ])
-    expect(joined['notes']).toEqual({ id: null, userId: null, body: null })
+    expect(joined.notes).toEqual({ id: null, userId: null, body: null })
 
     const { client } = scriptedClient([{ rows: [flat], rowCount: 1 }])
     const typed = createAsyncDb(createPostgresDatabase(client))

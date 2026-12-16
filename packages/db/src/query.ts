@@ -133,7 +133,7 @@ export function quoteIdentifier(name: string): string {
 }
 
 function assertKnownColumn(table: TableDef, key: string): void {
-  if (!Object.prototype.hasOwnProperty.call(table.columns, key)) {
+  if (!Object.hasOwn(table.columns, key)) {
     throw new Error(`Unknown column "${key}" for table "${table.name}"`)
   }
 }
@@ -174,8 +174,7 @@ export function unjoinRow(
       }
     }
     const kind = kindByName.get(table.name)
-    out[table.name] =
-      allNull && (joins.length === 0 || kind === 'left') ? null : row
+    out[table.name] = allNull && (joins.length === 0 || kind === 'left') ? null : row
   }
   return out
 }
@@ -282,11 +281,7 @@ export function decodeCursor(cursor: string): SqlValue {
     throw new Error('Invalid pagination cursor')
   }
   const v = (parsed as { v: unknown }).v
-  if (
-    v !== null &&
-    typeof v !== 'string' &&
-    !(typeof v === 'number' && Number.isFinite(v))
-  ) {
+  if (v !== null && typeof v !== 'string' && !(typeof v === 'number' && Number.isFinite(v))) {
     throw new Error('Invalid pagination cursor')
   }
   return v as SqlValue
