@@ -472,3 +472,14 @@ describe('redis injected-clock PX and bulk terminator (F-15/F-17)', () => {
     }
   })
 })
+
+describe('redis expiration accounting on replace (F-2)', () => {
+  it('counts an expiration when getOrSet recomputes over an expired entry', async () => {
+    const clock = createFakeClock()
+    const cache = createRedisCache({ executor: createFakeRedis(), clock })
+    await cache.set('k', 'old', { ttlMs: 10 })
+    clock.advance(11)
+    await expect(cache.getOrSet('k', () => 'fresh')).resolves.toBe('fresh')
+    expect(cache.stats().expirations).toBe(1)
+  })
+})

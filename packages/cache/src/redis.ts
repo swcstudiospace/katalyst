@@ -482,6 +482,12 @@ class RedisCacheImpl implements RedisCache {
     if (old === undefined) {
       await this.#purgeStaleMembership(key)
     }
+    // F-2: a store that replaces an expired envelope is the next real set
+    // that encounters the dead entry; #peek is side-effect-free, so this
+    // is where that expiration is counted (exactly once).
+    if (old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
+      this.#expirations += 1
+    }
     const setArgs = ['SET', this.#entryKey(key), JSON.stringify(envelope)]
     // PX backstop (F-4) only under the default real clock (F-15): physical PX runs on the server's real time, so against an injected (e.g. frozen/manual) clock it would expire a logically-live entry once real elapsed time passes px, diverging from MemoryCache. With an injected clock the envelope expiry (enforced lazily on read/sweep) is authoritative and no PX is sent; with the default clock both run on real time and PX backstops the envelope.
     if (px !== undefined && !this.#clockIsInjected) {
