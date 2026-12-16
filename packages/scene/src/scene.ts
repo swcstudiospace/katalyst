@@ -109,6 +109,8 @@ export interface ShowcaseScene {
   counts: SceneCounts
   /** Advance the spine (scrub 0..1) and ambient clock, then render. */
   update: (scrub: number, timeSec: number) => void
+  /** Jump the intro dolly to its settled end pose (reduced-motion stills). Idempotent. */
+  settleIntro: () => void
   /** Push fresh cube positions; interleaved [px,py,pz,vx,vy,vz]×N. */
   setCubes: (state: Float64Array, timeSec: number) => void
   /** Pointer lean in −1..1; smoothed internally, no per-move animation. */
@@ -510,7 +512,6 @@ export async function createShowcaseScene(
   )
   if (!precisionOk) {
     renderer.dispose()
-    renderer.forceContextLoss()
     throw new SceneWebGLUnavailableError('WebGL shader precision format unavailable')
   }
 
@@ -939,6 +940,11 @@ export async function createShowcaseScene(
 
       renderer.render(scene, camera)
     },
+    settleIntro(): void {
+      ambient = Math.max(ambient, 12)
+      lastTimeSec = 0
+      dolly.position.z = 7 * Math.exp(-ambient * 0.5)
+    },
     resize(): void {
       applySize()
       syncAspect()
@@ -979,9 +985,9 @@ export async function createShowcaseScene(
       })
       rig.materials.shadow.map?.dispose()
       renderer.dispose()
-      // Release the GPU context straight away instead of waiting
-      // for GC (playbook 06) — matters on SPA navigation back/forth.
-      renderer.forceContextLoss()
+      // Never forceContextLoss() here: the canvas may be reused by a
+      // remount (React StrictMode mount-cleanup-mount), and a lost
+      // context would poison the next renderer over the same node.
     },
   }
 }

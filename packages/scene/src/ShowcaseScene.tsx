@@ -363,7 +363,13 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         return
       }
       const active = scene
-      setPartial({ status: 'ready' })
+      if (contextLost) {
+        // Lost during creation: keep the no-webgl fallback. The
+        // restore callback flips to ready and repaints on return.
+        restorePending = true
+      } else {
+        setPartial({ status: 'ready' })
+      }
 
       // DOM labels follow the rig anchors: project (no layout
       // reads), move by transform only, heights cached (Spectrum
@@ -398,6 +404,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         // visibility return).
         field.settle()
         active.setCubes(field.currentState, 0)
+        active.settleIntro()
         active.update(0.5, 0)
         projectLabels()
       }
@@ -519,14 +526,6 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         refreshCanvasRect()
         resolveReticle()
       }
-      onCanvasLeave = (): void => {
-        if (reticleEl) {
-          reticleEl.style.visibility = 'hidden'
-        }
-      }
-      canvas.addEventListener('pointerenter', onCanvasEnter)
-      canvas.addEventListener('pointerleave', onCanvasLeave)
-
       let reticleRaf = 0
       let pendingReticle: {
         nx: number
@@ -535,6 +534,17 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         clientY: number
         rect: DOMRect
       } | null = null
+      onCanvasLeave = (): void => {
+        pendingReticle = null
+        cancelAnimationFrame(reticleRaf)
+        reticleRaf = 0
+        if (reticleEl) {
+          reticleEl.style.visibility = 'hidden'
+        }
+      }
+      canvas.addEventListener('pointerenter', onCanvasEnter)
+      canvas.addEventListener('pointerleave', onCanvasLeave)
+
       onPointer = (event: PointerEvent) => {
         if (!canvasRect) {
           refreshCanvasRect()
@@ -667,7 +677,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         window.addEventListener(type, onWakeInput, { passive: true })
       }
       idleTimer = window.setInterval(() => {
-        if (cancelled || asleep || document.hidden || controlsRef.current.paused) {
+        if (reducedMotion || cancelled || asleep || document.hidden || controlsRef.current.paused) {
           return
         }
         if (performance.now() - lastInputAt > 6000) {
@@ -754,7 +764,15 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
 
       if (reducedMotion) {
         // One still frame: scrub and ambient stay off, physics idles.
-        paintStill()
+        // Deferred double-rAF: React must commit the ready-state
+        // label spans before projectLabels can position them.
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            if (!cancelled && !contextLost) {
+              paintStill()
+            }
+          })
+        })
         pushHud()
       } else {
         raf = requestAnimationFrame(frame)
@@ -997,7 +1015,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
           {visibleNote(hud.notes) && hud.status === 'ready' ? (
             <p className="showcase-note">{visibleNote(hud.notes)}</p>
           ) : null}
-          {hud.asleep && hud.status === 'ready' ? (
+          {hud.asleep && !hud.reducedMotion && hud.status === 'ready' ? (
             <p className="showcase-note">Idle — stage sleeping. Scroll or move to wake.</p>
           ) : null}
           {hud.reducedMotion && hud.status === 'ready' ? (
