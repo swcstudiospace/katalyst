@@ -537,9 +537,7 @@ describe('S3 PUT error-document probe with unknown length (F-14)', () => {
   })
   it('does not treat a fully-read invalid-UTF8 body as truncated by re-encoded length (F-16)', async () => {
     const binaryBody: S3Fetch = () =>
-      Promise.resolve(
-        response(200, Buffer.concat([Buffer.from('<'), Buffer.alloc(30_000, 0xff)])),
-      )
+      Promise.resolve(response(200, Buffer.concat([Buffer.from('<'), Buffer.alloc(30_000, 0xff)])))
     const s3 = createS3Storage({ ...base, fetch: binaryBody })
     await expect(s3.put('x.txt', 'hi')).resolves.toMatchObject({ key: 'x.txt' })
   })
@@ -549,14 +547,16 @@ describe('S3 list bounded probe without textUpToDetailed (F-30)', () => {
   const base = { bucket: 'b', region: 'us-east-1', accessKeyId: 'k', secretAccessKey: 's' }
   it('never re-reads via arrayBuffer() and bounds an oversized body via textUpTo', async () => {
     let arrayBufferCalls = 0
-    const streamed = (body: string): S3Fetch => () =>
-      Promise.resolve({
-        ...response(200, body),
-        arrayBuffer: () => {
-          arrayBufferCalls += 1
-          return Promise.reject(new Error('body already consumed'))
-        },
-      })
+    const streamed =
+      (body: string): S3Fetch =>
+      () =>
+        Promise.resolve({
+          ...response(200, body),
+          arrayBuffer: () => {
+            arrayBufferCalls += 1
+            return Promise.reject(new Error('body already consumed'))
+          },
+        })
     const small = `<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>a</Key></Contents></ListBucketResult>`
     await expect(createS3Storage({ ...base, fetch: streamed(small) }).list()).resolves.toEqual([
       'a',

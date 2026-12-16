@@ -274,9 +274,7 @@ class RedisCacheImpl implements RedisCache {
   }
 
   /** Snapshot for CAS removal (F-34): the envelope/read bytes actually observed (rawValue null = proven absence; non-null with no envelope = corrupt bytes), so #remove never re-reads and deletes a concurrent re-set. */
-  async #readSnapshot(
-    key: string,
-  ): Promise<{ envelope: Envelope | undefined; rawValue: unknown }> {
+  async #readSnapshot(key: string): Promise<{ envelope: Envelope | undefined; rawValue: unknown }> {
     const rawValue = await this.#cmd('GET', this.#entryKey(key))
     const raw = asString(rawValue)
     if (raw === null) return { envelope: undefined, rawValue: null }
@@ -330,9 +328,7 @@ class RedisCacheImpl implements RedisCache {
       // and delete it as if it were the expected envelope. Only
       // callers with no snapshot fall back to a fresh read.
       const rawValue =
-        expectedValue !== undefined
-          ? expectedValue
-          : await this.#cmd('GET', this.#entryKey(key))
+        expectedValue !== undefined ? expectedValue : await this.#cmd('GET', this.#entryKey(key))
       const raw = asString(rawValue)
       if (raw === null) {
         return this.#purgeRemoved(key, env, false)
@@ -352,9 +348,7 @@ class RedisCacheImpl implements RedisCache {
     } else {
       // CAS against the bytes the caller actually read when supplied (F-19 corrupt paths), not a re-read that could delete a valid re-set.
       const rawValue =
-        expectedValue !== undefined
-          ? expectedValue
-          : await this.#cmd('GET', this.#entryKey(key))
+        expectedValue !== undefined ? expectedValue : await this.#cmd('GET', this.#entryKey(key))
       const raw = asString(rawValue)
       if (raw === null) {
         await this.#cmd('ZREM', this.#lruKey, key)
@@ -608,7 +602,12 @@ class RedisCacheImpl implements RedisCache {
       // MemoryCache, with no second purge path to double-count.
       const snap = await this.#readSnapshot(key)
       const removed = await this.#remove(key, snap.envelope, snap.rawValue)
-      if (removed && snap.envelope !== undefined && snap.envelope.e !== null && snap.envelope.e <= this.#clock.now()) {
+      if (
+        removed &&
+        snap.envelope !== undefined &&
+        snap.envelope.e !== null &&
+        snap.envelope.e <= this.#clock.now()
+      ) {
         this.#expirations += 1
       } else if (removed && snap.envelope !== undefined) {
         this.#evictions += 1

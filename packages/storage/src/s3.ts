@@ -564,9 +564,7 @@ class S3Storage implements StorageAdapter {
     // Truncation is bytes-read based (F-16), not re-encoded length.
     if (
       putBody !== undefined &&
-      (probeTruncationKnown
-        ? probeTruncated
-        : Buffer.byteLength(putBody, 'utf8') >= probeLimit)
+      (probeTruncationKnown ? probeTruncated : Buffer.byteLength(putBody, 'utf8') >= probeLimit)
     ) {
       const trimmed = putBody.replace(/^﻿/, '').trimStart()
       const inconclusive =

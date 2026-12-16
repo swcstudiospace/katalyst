@@ -261,9 +261,7 @@ export function toPostgresPlaceholders(sql: string): string {
       // already fail the adjacency test because out ends with '>'.
       if (
         (out.endsWith('#') && !out.endsWith('##')) ||
-        (trimmedOut.endsWith('@') &&
-          !trimmedOut.endsWith('@@') &&
-          !trimmedOut.endsWith('<@'))
+        (trimmedOut.endsWith('@') && !trimmedOut.endsWith('@@') && !trimmedOut.endsWith('<@'))
       ) {
         out += '?'
         i += 1

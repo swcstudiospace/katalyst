@@ -160,9 +160,7 @@ describe('postgres placeholders', () => {
       toPostgresPlaceholders('SELECT sum(x) OVER (ORDER BY ts GROUPS ? PRECEDING) FROM t'),
     ).toBe('SELECT sum(x) OVER (ORDER BY ts GROUPS $1 PRECEDING) FROM t')
     // F-36: binds after BOTH/LEADING/TRAILING (TRIM) and PLACING (OVERLAY).
-    expect(toPostgresPlaceholders('SELECT TRIM(BOTH ? FROM x)')).toBe(
-      'SELECT TRIM(BOTH $1 FROM x)',
-    )
+    expect(toPostgresPlaceholders('SELECT TRIM(BOTH ? FROM x)')).toBe('SELECT TRIM(BOTH $1 FROM x)')
     expect(toPostgresPlaceholders('SELECT TRIM(LEADING ? FROM x)')).toBe(
       'SELECT TRIM(LEADING $1 FROM x)',
     )
@@ -523,9 +521,7 @@ describe('review regressions (Round 1)', () => {
     expect(toPostgresPlaceholders('SELECT XMLPARSE(DOCUMENT ?)')).toBe(
       'SELECT XMLPARSE(DOCUMENT $1)',
     )
-    expect(toPostgresPlaceholders('SELECT XMLPARSE(CONTENT ?)')).toBe(
-      'SELECT XMLPARSE(CONTENT $1)',
-    )
+    expect(toPostgresPlaceholders('SELECT XMLPARSE(CONTENT ?)')).toBe('SELECT XMLPARSE(CONTENT $1)')
     expect(toPostgresPlaceholders('SELECT POSITION(? IN ?)')).toBe('SELECT POSITION($1 IN $2)')
     expect(toPostgresPlaceholders('SELECT OVERLAY(x PLACING ? FROM ?)')).toBe(
       'SELECT OVERLAY(x PLACING $1 FROM $2)',
