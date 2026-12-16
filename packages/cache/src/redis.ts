@@ -273,6 +273,21 @@ class RedisCacheImpl implements RedisCache {
     }
   }
 
+  /** Snapshot for CAS removal (F-34): the envelope/read bytes actually observed (rawValue null = proven absence; non-null with no envelope = corrupt bytes), so #remove never re-reads and deletes a concurrent re-set. */
+  async #readSnapshot(
+    key: string,
+  ): Promise<{ envelope: Envelope | undefined; rawValue: unknown }> {
+    const rawValue = await this.#cmd('GET', this.#entryKey(key))
+    const raw = asString(rawValue)
+    if (raw === null) return { envelope: undefined, rawValue: null }
+    try {
+      return { envelope: parseEnvelope(raw, key), rawValue }
+    } catch (error) {
+      if (isCorruptEntryError(error)) return { envelope: undefined, rawValue }
+      throw error
+    }
+  }
+
   /** Removal of orphan membership for a missing entry (F-3): own LRU/expiry indexes plus every shared `t:*` set, re-checking the entry is still gone before each SREM so a concurrent re-set keeps its membership. */
   async #purgeStaleMembership(key: string): Promise<void> {
     // Own indexes only (F-6): a full SCAN of every `t:*` set on each
@@ -550,8 +565,9 @@ class RedisCacheImpl implements RedisCache {
       // it in LRU/expiry indexes. Count an expiration only when the
       // prior entry was itself already expired (F-1): removing a
       // live entry via an explicit dead set is a delete, not an expiry.
-      const old = await this.#readRawTolerant(key)
-      const removed = await this.#remove(key, old)
+      const snap = await this.#readSnapshot(key)
+      const old = snap.envelope
+      const removed = await this.#remove(key, snap.envelope, snap.rawValue)
       if (removed && old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
         this.#expirations += 1
       } else if (removed && old !== undefined) {
@@ -582,10 +598,11 @@ class RedisCacheImpl implements RedisCache {
       // an expiration only when the prior entry was itself expired,
       // exactly once — mirroring the dead-ttl branch above and
       // MemoryCache, with no second purge path to double-count.
-      const removed = await this.#remove(key, old)
-      if (removed && old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
+      const snap = await this.#readSnapshot(key)
+      const removed = await this.#remove(key, snap.envelope, snap.rawValue)
+      if (removed && snap.envelope !== undefined && snap.envelope.e !== null && snap.envelope.e <= this.#clock.now()) {
         this.#expirations += 1
-      } else if (removed && old !== undefined) {
+      } else if (removed && snap.envelope !== undefined) {
         this.#evictions += 1
       }
       return
@@ -636,7 +653,8 @@ class RedisCacheImpl implements RedisCache {
         if (oldest === undefined) {
           break
         }
-        if (await this.#remove(oldest)) {
+        const snap = await this.#readSnapshot(oldest)
+        if (await this.#remove(oldest, snap.envelope, snap.rawValue)) {
           this.#evictions += 1
         } else {
           // F-16: #remove failed its CAS because a concurrently replaced
@@ -803,6 +821,14 @@ class RedisCacheImpl implements RedisCache {
         // missed by capture is retried by the caller.
         const leaderTokenMatches = (stored: Envelope | undefined): boolean =>
           stored !== undefined && stored.o !== undefined && seenLockTokens.has(stored.o)
+        // F-35: baseline envelope at cohort start. A tokened envelope
+        // appearing after it proves a commit after our baseline even
+        // when we never observed the leader's lock token.
+        const baseline = await this.#readRawTolerant(key)
+        const isBaselineProvenCommit = (stored: Envelope | undefined): boolean =>
+          stored !== undefined &&
+          stored.o !== undefined &&
+          !(baseline !== undefined && envelopeEquals(baseline, stored))
         // Absolute cap independent of lock liveness, checked before
         // sleeping: token churn must not keep waiters polling forever.
         const absoluteDeadline = this.#clock.now() + 300_000
@@ -903,6 +929,29 @@ class RedisCacheImpl implements RedisCache {
           // F-6: this call already observed a live leader, and the lock is free
           // now with no stored value: that leader failed. Fail closed (the lock is
           // released by the outer finally) rather than run factory a second time.
+          if (!sawLeader) {
+            // F-35: #peek reports a stored undefined as a miss, so a
+            // tokened commit landing after our baseline and releasing
+            // before our SET NX succeeds would be missed. Serve a
+            // token-matched or baseline-proven commit instead of
+            // running factory a second time in this cohort.
+            const stored = await this.#readRawTolerant(key)
+            const tokenMatches = leaderTokenMatches(stored)
+            if (
+              stored !== undefined &&
+              (tokenMatches || isBaselineProvenCommit(stored)) &&
+              (stored.e === null || stored.e > this.#clock.now())
+            ) {
+              if (stored.u === 1) {
+                return hit(undefined as T)
+              }
+              try {
+                return hit(JSON.parse(stored.v as string) as T)
+              } catch {
+                // Unparseable value: fall through and run factory.
+              }
+            }
+          }
           if (sawLeader) {
             // F-16: #peek reports a stored `undefined` as a miss, so
             // reaching here after acquiring the lock does not prove

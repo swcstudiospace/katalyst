@@ -852,3 +852,88 @@ describe('redis non-UTF8 corrupt entries and TLS connect (F-17/F-15)', () => {
     }
   })
 })
+
+describe('review round5 regressions (F-34/F-35)', () => {
+  const entryKey = (key: string) =>
+    `katalyst:cache:v:${Buffer.from(key, 'utf8').toString('base64url')}`
+
+  it('dead set over an absent snapshot does not delete a concurrent re-set (F-34)', async () => {
+    const fake = createFakeRedis()
+    const ek = entryKey('k34')
+    await fake.execute(['SET', ek, JSON.stringify({ v: '"new"', e: null, t: [] })])
+    let armed = true
+    const executor: RedisExecutor = {
+      execute(args) {
+        if (armed && args[0] === 'GET' && args[1] === ek) {
+          armed = false
+          return Promise.resolve(null)
+        }
+        return fake.execute(args)
+      },
+    }
+    const cache = createRedisCache({ executor })
+    await cache.set('k34', 'dead', { ttlMs: 0 })
+    expect(await cache.get('k34')).toBe('new')
+  })
+
+  it('eviction snapshot CAS does not delete a re-set landing before its GET (F-34)', async () => {
+    const fake = createFakeRedis()
+    const ek = entryKey('oldest34')
+    let armed = false
+    let oldRaw = ''
+    const executor: RedisExecutor = {
+      execute(args) {
+        if (armed && args[0] === 'GET' && args[1] === ek) {
+          armed = false
+          return Promise.resolve(oldRaw)
+        }
+        return fake.execute(args)
+      },
+    }
+    const cache = createRedisCache({ executor, maxEntries: 2 })
+    await cache.set('oldest34', 'first')
+    await cache.set('second34', 2)
+    oldRaw = (await fake.execute(['GET', ek])) as string
+    await fake.execute([
+      'SET',
+      ek,
+      JSON.stringify({ v: JSON.stringify('replaced'), e: null, t: [] }),
+    ])
+    armed = true
+    await cache.set('third34', 3)
+    expect(await cache.get('third34')).toBe(3)
+    expect(await cache.get('oldest34')).toBe('replaced')
+  })
+
+  it('acquired waiter serves baseline-proven tokened undefined without re-running factory (F-35)', async () => {
+    const fake = createFakeRedis()
+    const key = 'k35'
+    const ek = entryKey(key)
+    const lockKey = `katalyst:cache:lock:${Buffer.from(key, 'utf8').toString('base64url')}`
+    let injected = false
+    const bExecutor: RedisExecutor = {
+      async execute(args) {
+        if (!injected && args[0] === 'SET' && args[1] === lockKey && args.includes('NX')) {
+          injected = true
+          await fake.execute([
+            'SET',
+            ek,
+            JSON.stringify({ v: null, u: 1, e: null, t: [], o: 'leader-token-35' }),
+          ])
+        }
+        return fake.execute(args)
+      },
+    }
+    const b = createRedisCache({ executor: bExecutor })
+    let calls = 0
+    const factory = () => {
+      calls += 1
+      return 'waiter-value'
+    }
+    await expect(b.getOrSet(key, factory)).resolves.toBeUndefined()
+    expect(calls).toBe(0)
+    // Sequential call over the same stored undefined recomputes (legacy).
+    await expect(b.getOrSet(key, factory)).resolves.toBe('waiter-value')
+    expect(calls).toBe(1)
+  })
+})

@@ -5,6 +5,7 @@ dist/
 target/
 .DS_Store
 *.log
+.muse-review-artifacts/
 
 # Runtime artifacts (WS5 SOTA-03): swarm engagement log + planning probe
 .swarm/

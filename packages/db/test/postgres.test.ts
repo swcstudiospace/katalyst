@@ -159,6 +159,19 @@ describe('postgres placeholders', () => {
     expect(
       toPostgresPlaceholders('SELECT sum(x) OVER (ORDER BY ts GROUPS ? PRECEDING) FROM t'),
     ).toBe('SELECT sum(x) OVER (ORDER BY ts GROUPS $1 PRECEDING) FROM t')
+    // F-36: binds after BOTH/LEADING/TRAILING (TRIM) and PLACING (OVERLAY).
+    expect(toPostgresPlaceholders('SELECT TRIM(BOTH ? FROM x)')).toBe(
+      'SELECT TRIM(BOTH $1 FROM x)',
+    )
+    expect(toPostgresPlaceholders('SELECT TRIM(LEADING ? FROM x)')).toBe(
+      'SELECT TRIM(LEADING $1 FROM x)',
+    )
+    expect(toPostgresPlaceholders('SELECT TRIM(TRAILING ? FROM x)')).toBe(
+      'SELECT TRIM(TRAILING $1 FROM x)',
+    )
+    expect(toPostgresPlaceholders('SELECT OVERLAY(x PLACING ? FROM y)')).toBe(
+      'SELECT OVERLAY(x PLACING $1 FROM y)',
+    )
   })
 
   it('rejects named @param placeholders', () => {

@@ -136,6 +136,12 @@ const CLAUSE_KEYWORDS = new Set([
   'FOLLOWING',
   'RANGE',
   'GROUPS',
+  // F-36: keywords that directly precede a bind in TRIM/OVERLAY
+  // (`TRIM(BOTH ? FROM x)`, `OVERLAY(x PLACING ? FROM y)`).
+  'BOTH',
+  'LEADING',
+  'TRAILING',
+  'PLACING',
 ])
 
 /**
