@@ -123,6 +123,7 @@ class RedisCacheImpl implements RedisCache {
   readonly #executor: RedisExecutor
   readonly #prefix: string
   readonly #clock: { now(): number }
+  readonly #clockIsInjected: boolean
   readonly #defaultTtlMs: number | undefined
   readonly #maxEntries: number
   readonly #inflight = new Map<string, Promise<unknown>>()
@@ -140,6 +141,7 @@ class RedisCacheImpl implements RedisCache {
   constructor(options: RedisCacheOptions) {
     this.#executor = options.executor ?? new TcpRedisExecutor(options.connection ?? {})
     this.#prefix = options.keyPrefix ?? 'katalyst:cache:'
+    this.#clockIsInjected = options.clock !== undefined
     this.#clock = options.clock ?? { now: () => Date.now() }
     this.#defaultTtlMs = options.defaultTtlMs
     this.#maxEntries = options.maxEntries ?? 1000
@@ -481,8 +483,8 @@ class RedisCacheImpl implements RedisCache {
       await this.#purgeStaleMembership(key)
     }
     const setArgs = ['SET', this.#entryKey(key), JSON.stringify(envelope)]
-    // Always PX (F-4): Redis-side physical expiry backstops the envelope's logical expiry, so entries cannot live indefinitely when an injected clock is skewed/replaced.
-    if (px !== undefined) {
+    // PX backstop (F-4) only under the default real clock (F-15): physical PX runs on the server's real time, so against an injected (e.g. frozen/manual) clock it would expire a logically-live entry once real elapsed time passes px, diverging from MemoryCache. With an injected clock the envelope expiry (enforced lazily on read/sweep) is authoritative and no PX is sent; with the default clock both run on real time and PX backstops the envelope.
+    if (px !== undefined && !this.#clockIsInjected) {
       setArgs.push('PX', String(px))
     }
     await this.#cmd(...setArgs)
@@ -1015,6 +1017,14 @@ function parseResp(
     }
     if (buffer.length < payloadEnd + termLen) {
       return null
+    }
+    // A CR terminator must be followed by LF (F-17): consuming any
+    // other byte as the second terminator byte misframes the stream.
+    if (termByte === 0x0d && buffer[payloadEnd + 1] !== 0x0a) {
+      return {
+        value: new Error('Redis protocol error: invalid bulk terminator'),
+        next: buffer.length,
+      }
     }
     return {
       // Bulk strings are bytes: copy them out as a Buffer so

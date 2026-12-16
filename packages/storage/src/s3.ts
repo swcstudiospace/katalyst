@@ -556,6 +556,7 @@ class S3Storage implements StorageAdapter {
   async list(prefix = ''): Promise<Array<string>> {
     assertValidPrefix(prefix)
     const keys: Array<string> = []
+    const seenContinuationTokens = new Set<string>()
     let continuation: string | undefined
     for (;;) {
       const response = await this.#checked('GET', undefined, {
@@ -601,6 +602,11 @@ class S3Storage implements StorageAdapter {
           'S3 list returned IsTruncated=true with no continuation token',
         )
       }
+      // A repeated/unchanged token (F-16) would loop forever on the same page.
+      if (seenContinuationTokens.has(continuation)) {
+        throw new StorageError('s3_error', 'S3 list returned a repeated continuation token')
+      }
+      seenContinuationTokens.add(continuation)
     }
     return keys
       .filter((key) => key.startsWith(prefix))

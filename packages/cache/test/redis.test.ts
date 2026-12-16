@@ -61,10 +61,10 @@ function createFakeRedis(): RedisExecutor {
             return Promise.resolve(null)
           strings.set(key, rest[0] ?? '')
           const pxAt = rest.indexOf('PX')
-          // The double runs on the real clock while the contract suites inject a
-          // fake one, so physical PX applies to lock keys only (SET NX PX); entry
-          // expiry is the envelope's logical expiry that the contract verifies.
-          if (pxAt >= 0 && rest.includes('NX')) {
+          // Honor PX on every key (F-15), as a real server does: the
+          // adapter must not send PX for entry keys under an injected
+          // clock, and this double must not mask it if it does.
+          if (pxAt >= 0) {
             expiries.set(key, Date.now() + Number(rest[pxAt + 1]))
           } else {
             expiries.delete(key)
@@ -438,5 +438,37 @@ describe('fake redis EVAL generic KEYS/ARGV (F-9)', () => {
     expect(await fake.execute(['EVAL', renew, '1', 'tok', 'lock', '10000'])).toBe(0)
     await new Promise((r) => setTimeout(r, 50))
     expect(await fake.execute(['GET', 'lock'])).toBe('tok')
+  })
+})
+
+describe('redis injected-clock PX and bulk terminator (F-15/F-17)', () => {
+  it('does not physically expire a logically-live entry under a frozen clock', async () => {
+    const clock = createFakeClock()
+    const cache = createRedisCache({ executor: createFakeRedis(), clock })
+    await cache.set('frac', 'v', { ttlMs: 0.5 })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(await cache.get('frac')).toBe('v')
+    clock.advance(1)
+    expect(await cache.get('frac')).toBeUndefined()
+  })
+
+  it('rejects a CR bulk terminator not followed by LF', async () => {
+    const server = createServer((socket) => {
+      socket.once('data', () => socket.write('$3\r\nabc\rX'))
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('no test server address')
+    const executor = createRedisExecutor({
+      host: '127.0.0.1',
+      port: address.port,
+      commandTimeoutMs: 2000,
+    })
+    try {
+      await expect(executor.execute(['PING'])).rejects.toThrow(/terminator|protocol/)
+    } finally {
+      await executor.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
   })
 })

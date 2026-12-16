@@ -303,7 +303,8 @@ function countDollarParams(sql: string): number {
         continue
       }
       const digits = /^\$\d+/.exec(sql.slice(i))
-      if (digits) {
+      // Same previous-character guard as skipDollarQuotedEnd (F-18): $n inside an identifier (a$1) is not a bound parameter.
+      if (digits && !/[A-Za-z0-9_$]/.test(prevCh)) {
         count += 1
         i += digits[0].length
         continue

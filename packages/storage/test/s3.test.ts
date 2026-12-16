@@ -198,6 +198,26 @@ describe('s3 adapter signing', () => {
       fetch: truncated,
     })
     await expect(s2.list()).rejects.toMatchObject({ code: 's3_error' })
+    // F-16: a repeated continuation token must fail instead of looping.
+    let listCalls = 0
+    const repeated: S3Fetch = () => {
+      listCalls += 1
+      return Promise.resolve(
+        response(
+          200,
+          '<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>tok</NextContinuationToken><Contents><Key>a</Key></Contents></ListBucketResult>',
+        ),
+      )
+    }
+    const s3 = createS3Storage({
+      bucket: 'b',
+      region: 'us-east-1',
+      accessKeyId: 'k',
+      secretAccessKey: 's',
+      fetch: repeated,
+    })
+    await expect(s3.list()).rejects.toMatchObject({ code: 's3_error' })
+    expect(listCalls).toBe(2)
   })
 
   it('put/list anchored error-document checks (F-3/F-13)', async () => {
