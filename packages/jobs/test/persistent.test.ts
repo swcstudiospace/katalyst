@@ -118,5 +118,15 @@ describe('persistent queue', () => {
     expect(seen).toEqual(['tock'])
     queue.dispose()
     await expect(queue.enqueue('tick', { tick: 'late' })).rejects.toMatchObject({ code: 'queue_closed' })
+    expect(() => queue.schedule('tick', '* * * * *', { tick: 'late' })).toThrow(
+      expect.objectContaining({ code: 'queue_closed' }),
+    )
+    const closed = createSqliteJobQueue(':memory:')
+    closed.register('tick', () => undefined)
+    await closed.close()
+    expect(() => closed.schedule('tick', '* * * * *', { tick: 'late' })).toThrow(
+      expect.objectContaining({ code: 'queue_closed' }),
+    )
+    closed.dispose()
   })
 })

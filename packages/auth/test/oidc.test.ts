@@ -133,4 +133,49 @@ describe('oidc verifier', () => {
     await expect(v.verifyIdToken(makeToken(validClaims(), { kid: 'nope-2' }))).rejects.toMatchObject({ code: 'oidc_unknown_kid' })
     expect(jwksFetches).toBe(2) // initial load + one rate-limited kid-miss refresh
   })
+
+  it('validates azp whenever present, even with a single audience', async () => {
+    await expect(
+      verifier().verifyIdToken(makeToken(validClaims({ azp: 'someone-else' }))),
+    ).rejects.toMatchObject({ code: 'oidc_bad_azp' })
+    await expect(
+      verifier().verifyIdToken(makeToken(validClaims({ azp: AUDIENCE }))),
+    ).resolves.toMatchObject({ subject: 'subject-123' })
+  })
+
+  it('wraps malformed discovery/JWKS payloads as OidcError, not TypeError', async () => {
+    const nullDiscovery: OidcFetch = () =>
+      Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(null) })
+    await expect(
+      createOidcVerifier({ issuer: ISSUER, audience: AUDIENCE, fetch: nullDiscovery, now: () => NOW }).verifyIdToken(
+        makeToken(validClaims()),
+      ),
+    ).rejects.toMatchObject({ code: 'oidc_discovery_failed' })
+    const nullJwks: OidcFetch = (url) => {
+      if (url.endsWith('/jwks.json')) {
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(null) })
+      }
+      return fakeFetch(url)
+    }
+    await expect(
+      createOidcVerifier({ issuer: ISSUER, audience: AUDIENCE, fetch: nullJwks, now: () => NOW }).verifyIdToken(
+        makeToken(validClaims()),
+      ),
+    ).rejects.toMatchObject({ code: 'oidc_jwks_failed' })
+    const nullKeyEntry: OidcFetch = (url) => {
+      if (url.endsWith('/jwks.json')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({ keys: [null, JWKS.keys[0] as unknown] }),
+        })
+      }
+      return fakeFetch(url)
+    }
+    await expect(
+      createOidcVerifier({ issuer: ISSUER, audience: AUDIENCE, fetch: nullKeyEntry, now: () => NOW }).verifyIdToken(
+        makeToken(validClaims()),
+      ),
+    ).resolves.toMatchObject({ subject: 'subject-123' })
+  })
 })

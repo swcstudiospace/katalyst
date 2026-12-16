@@ -85,6 +85,19 @@ describe('rate limiter', () => {
     expect(results.filter((r) => r.allowed)).toHaveLength(2)
   })
 
+  it('evicts expired rotated keys instead of growing without bound', async () => {
+    let now = new Date('2026-12-14T00:00:00Z')
+    const limiter = createRateLimiter({ limit: 1, windowMs: 1000, now: () => now })
+    for (let i = 0; i < 600; i += 1) {
+      await limiter.check(`rotated-${i}`)
+    }
+    now = new Date(now.getTime() + 2000)
+    // Expired entries are swept on later writes; rechecked keys start fresh.
+    for (let i = 0; i < 600; i += 1) {
+      expect((await limiter.check(`rotated-${i}`)).allowed).toBe(true)
+    }
+  })
+
   it('assert throws with the denial result attached', async () => {
     const limiter = createRateLimiter({ limit: 1, windowMs: 1000 })
     await limiter.assert('k')

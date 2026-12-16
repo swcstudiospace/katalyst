@@ -21,6 +21,10 @@ describe('rbac authorizer', () => {
     expect(authorizer.can({ userId: 'u2', roles: ['admin'] }, 'admin:users')).toBe(true)
     expect(authorizer.can({ userId: 'u3', roles: ['superadmin'] }, 'anything:at-all')).toBe(true)
     expect(authorizer.can({ userId: 'u4', roles: ['typo-role'] }, 'notes:read')).toBe(false)
+    // Single-segment wildcard: empty final segment and multi-segment permissions are not granted.
+    expect(authorizer.can({ userId: 'u2', roles: ['admin'] }, 'admin:')).toBe(false)
+    expect(authorizer.can({ userId: 'u2', roles: ['admin'] }, 'admin:users:delete-all')).toBe(false)
+    expect(authorizer.can({ userId: 'u2', roles: ['admin'] }, 'admin:users')).toBe(true)
     expect(authorizer.permissionsFor(['editor'])).toEqual(
       expect.arrayContaining(['notes:read', 'notes:write', 'notes:update']),
     )

@@ -73,9 +73,32 @@ interface WindowCounter {
 class MemoryStore implements RateLimitStore {
   readonly #entries = new Map<string, { value: unknown; expiresAt: number }>()
   readonly #now: () => Date
+  #lastSweepAt = 0
+  #opsSinceSweep = 0
 
   constructor(now: () => Date) {
     this.#now = now
+  }
+
+  #sweep(nowMs: number): void {
+    this.#lastSweepAt = nowMs
+    this.#opsSinceSweep = 0
+    for (const [key, entry] of this.#entries) {
+      if (entry.expiresAt <= nowMs) {
+        this.#entries.delete(key)
+      }
+    }
+  }
+
+  #maybeSweep(nowMs: number): void {
+    this.#opsSinceSweep += 1
+    if (
+      this.#entries.size > 1024 ||
+      this.#opsSinceSweep >= 256 ||
+      nowMs - this.#lastSweepAt >= 60_000
+    ) {
+      this.#sweep(nowMs)
+    }
   }
 
   get<T>(key: string): Promise<T | undefined> {
@@ -91,6 +114,7 @@ class MemoryStore implements RateLimitStore {
   }
 
   set<T>(key: string, value: T, options?: { ttlMs?: number }): Promise<void> {
+    this.#maybeSweep(this.#now().getTime())
     this.#entries.set(key, {
       value,
       expiresAt:
@@ -104,6 +128,7 @@ class MemoryStore implements RateLimitStore {
   increment(key: string, windowMs: number, nowMs: number): Promise<WindowCounter> {
     // Synchronous read-modify-write: no await between read and write,
     // so concurrent callers on this store cannot interleave.
+    this.#maybeSweep(nowMs)
     const entry = this.#entries.get(key)
     let counter: WindowCounter
     if (

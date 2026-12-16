@@ -126,7 +126,11 @@ class Verifier implements OidcVerifier {
           `OIDC discovery failed with HTTP ${response.status}`,
         )
       }
-      config = (await response.json()) as { jwks_uri?: unknown }
+      const parsed: unknown = await response.json()
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        throw new OidcError('oidc_discovery_failed', 'OIDC discovery document is not a JSON object')
+      }
+      config = parsed as { jwks_uri?: unknown }
     } catch (error) {
       if (error instanceof OidcError) throw error
       throw new OidcError('oidc_discovery_failed', 'OIDC discovery request failed')
@@ -154,7 +158,11 @@ class Verifier implements OidcVerifier {
         if (!response.ok) {
           throw new OidcError('oidc_jwks_failed', `JWKS fetch failed with HTTP ${response.status}`)
         }
-        body = (await response.json()) as { keys?: unknown }
+        const parsed: unknown = await response.json()
+        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+          throw new OidcError('oidc_jwks_failed', 'JWKS document is not a JSON object')
+        }
+        body = parsed as { keys?: unknown }
       } catch (error) {
         if (error instanceof OidcError) throw error
         throw new OidcError('oidc_jwks_failed', 'JWKS request failed')
@@ -163,7 +171,11 @@ class Verifier implements OidcVerifier {
         throw new OidcError('oidc_jwks_failed', 'JWKS document has no keys array')
       }
       const keys = new Map<string, Jwk>()
-      for (const key of body.keys as Array<Jwk>) {
+      for (const entry of body.keys as Array<unknown>) {
+        if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+          continue
+        }
+        const key = entry as Jwk
         if (typeof key.kid === 'string' && (key.use === undefined || key.use === 'sig')) {
           keys.set(key.kid, key)
         }
@@ -253,7 +265,10 @@ class Verifier implements OidcVerifier {
     if (!audiences.includes(this.#audience)) {
       throw new OidcError('oidc_bad_audience', 'ID token audience does not include this client')
     }
-    if (audiences.length > 1 && claims.azp !== this.#audience) {
+    if (
+      (audiences.length > 1 || claims.azp !== undefined) &&
+      claims.azp !== this.#audience
+    ) {
       throw new OidcError('oidc_bad_azp', 'ID token azp does not match this client')
     }
     if (typeof claims.exp !== 'number' || nowSec > claims.exp + tolerance) {

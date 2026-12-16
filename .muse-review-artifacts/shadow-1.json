@@ -1,19 +1,19 @@
 {
-  "briefHash": "3cb006af73efa700eeb4f39e58bf7e483e52cf33dab70a2c840733a02b6be66a",
+  "briefHash": "bd530f3f4f6a0865ce7cacfa7ec272f94dd07c50e2c0039f133c376f3e0d7b4d",
   "verdict": {
-    "briefHash": "3cb006af73efa700eeb4f39e58bf7e483e52cf33dab70a2c840733a02b6be66a",
+    "briefHash": "bd530f3f4f6a0865ce7cacfa7ec272f94dd07c50e2c0039f133c376f3e0d7b4d",
     "repo": "swcstudiospace/katalyst",
     "pr": 36,
-    "headSha": "c55af90429670761d7a9e0fe64e0e2febcd260d5",
+    "headSha": "ef61b306d8404b71c5990eb623d75a2d524ebb3d",
     "round": 1,
     "score": {
-      "score": 3,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 5,
+      "openMajors": 7,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 2,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,16 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 36,
-        "headSha": "c55af90429670761d7a9e0fe64e0e2febcd260d5",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "apps/start-rsbuild/src/security.ts"
-        },
-        "title": "CSRF protection is keyed to the unauthenticated session-id prefix and its cookie is issued on any safe response without Secure/HttpOnly and without verifying the session token is valid; combined with ",
-        "body": "CSRF protection is keyed to the unauthenticated session-id prefix and its cookie is issued on any safe response without Secure/HttpOnly and without verifying the session token is valid; combined with the exemption for requests lacking a session cookie, an attacker who can fixate or toss cookies (sibling subdomain, HTTP endpoint) can strip/override katalyst_session to skip the challenge or plant a known session-id whose CSRF token they obtained themselves, then ride the victim browser's real ambient authority on routes that fall back to other cookies/headers or to the tossed cookie deletion/rotation flows. The signed token therefore does not prove same-site intent when the binding key is attacker-known and the cookie has no Secure/HttpOnly integrity.\n\nChain: 1. Attacker on sibling subdomain/HTTP sets katalyst_session=<known-id>.x (cookie tossing; csrf cookie lacks Secure/HttpOnly) or suppresses it. 2. GET /api/* with that cookie: csrfMiddleware issues csrf.issue('<known-id>') into katalyst-csrf because csrfSessionKey only parses prefix, never validates secret/store. 3. Attacker reads own token (no HttpOnly) and uses it as header in cross-site POST form/fetch. 4. If victim's real session cookie is overwritten for subsequent requests, or route accepts the fixation/rotation, state-changing request passes csrfRequestAllowed (sessionKey!=null but attacker-supplied, token verifies) while browser attaches ambient cookies. Alternatively omit session cookie entirely and POST is allowed outright (sessionKey==null => true), exploiting any endpoint that authenticates via Authorization-injectable, IP allowlist, or subsequently restored cookie.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: security.ts csrfSessionKey parses token prefix without validation and middleware.ts sets katalyst-csrf without Secure/HttpOnly; no deterministic finding this round\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "ef61b306d8404b71c5990eb623d75a2d524ebb3d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "apps/start-rsbuild/src/security.ts: rateLimitKey() trusts the unauthenticated prefix of any presented katalyst_session cookie (csrfSessionKey accepts session-123.secret-value in tests/security.test.ts",
+        "body": "apps/start-rsbuild/src/security.ts: rateLimitKey() trusts the unauthenticated prefix of any presented katalyst_session cookie (csrfSessionKey accepts session-123.secret-value in tests/security.test.ts), so rotating that cookie gives each request a fresh session bucket and bypasses the /api limiter; with TRUSTED_PROXY_HOPS unset, all session-less callers also share one anonymous bucket and can exhaust legitimate sign-in traffic.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/katalyst",
         "pr": 36,
-        "headSha": "c55af90429670761d7a9e0fe64e0e2febcd260d5",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "apps/start-rsbuild/src/security.ts"
-        },
-        "title": "Rate limiting on /api/* is bypassable and abusable by design flaws that chain: key prefers session id prefix (unauthenticated, attacker-chosen) then first x-forwarded-for hop (attacker-controlled when",
-        "body": "Rate limiting on /api/* is bypassable and abusable by design flaws that chain: key prefers session id prefix (unauthenticated, attacker-chosen) then first x-forwarded-for hop (attacker-controlled when no trusted proxy strips it), else shared 'anonymous'. Attacker can rotate X-Forwarded-For or fake session cookie per request to get unlimited buckets against credential-stuffing/password-reset endpoints, while a victim sharing anonymous/IP bucket can be denial-of-serviced by spoofing victim IP/session id to exhaust their quota.\n\nChain: 1. rateLimitMiddleware runs before CSRF and calls rateLimitKey(). 2. Attacker sends POST /api/auth/sign-in (or other /api/*) with rotating X-Forwarded-For: <random> and no session, or rotating Cookie: katalyst_session=rand.x. 3. Each gets fresh limiter bucket (in-memory fixed window), defeating 120/min limit for credential stuffing. 4. Conversely attacker sets XFF=victim-IP or session=victim-id to exhaust victim's bucket, causing 429 DoS for victim's session/IP. 5. Non-/api routes have no limiting at all, so moving auth endpoint outside /api/ or using encoded/trailing paths bypasses entirely.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: rateLimitKey trusts first XFF hop and unauthenticated session prefix in same diff; no deterministic finding this round\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "ef61b306d8404b71c5990eb623d75a2d524ebb3d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "apps/start-rsbuild/src/security.ts + apps/start-rsbuild/src/middleware.ts: csrfSessionKey() binds tokens to the unverified session-id prefix of any presented token and csrfMiddleware mints a signed to",
+        "body": "apps/start-rsbuild/src/security.ts + apps/start-rsbuild/src/middleware.ts: csrfSessionKey() binds tokens to the unverified session-id prefix of any presented token and csrfMiddleware mints a signed token for that key on GET, so an attacker who plants a known session-id cookie in a victim browser can obtain the matching CSRF pair for that planted id; the HMAC binds to an attacker-known key, not a validated session.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,16 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/katalyst",
         "pr": 36,
-        "headSha": "c55af90429670761d7a9e0fe64e0e2febcd260d5",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "packages/auth/src/oidc.ts"
-        },
-        "title": "OIDC verifier accepts tokens where azp check is bypassable (only checked if audiences.length>1 AND azp!==undefined) and does not require email_verified before returning identity email; applications fo",
-        "body": "OIDC verifier accepts tokens where azp check is bypassable (only checked if audiences.length>1 AND azp!==undefined) and does not require email_verified before returning identity email; applications following the documented mapping (pair sub+issuer) are safe, but template guidance to consume email will allow account takeover via unverified email from same issuer or via token minted for another client in same multi-audience scenario. Combined with CSRF-exempt unauthenticated POSTs, an attacker can present a valid-but-for-other-purpose/unverified-email ID token to sign-in endpoint to create/link account under victim email.\n\nChain: 1. Attacker controls IdP account with victim's email but email_verified=false, or obtains ID token issued to a different client (aud array includes this audience as secondary, azp=other-client but omitted or single-aud confusion depending on provider). 2. POST IdToken to app sign-in (no session => CSRF exempt, rate-limit bypassable via XFF rotation). 3. Verifier passes signature/exp/aud, returns emailVerified:false but email present. 4. App code trusting identity.email for account linking/matching (field exposed for that use, test maps it) links attacker session to victim account / creates pre-hijacked account. Impact exceeds OIDC verifier alone because sign-in accepts ambient-less POSTs without CSRF/rate-limit binding.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: oidc.ts azp condition requires azp!==undefined and emailVerified is informational only; security.ts exempts no-session POSTs from CSRF\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "ef61b306d8404b71c5990eb623d75a2d524ebb3d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/auth/src/rate-limit.ts: MemoryStore only evicts an entry when the same key is read or incremented after expiry and has no sweep, so unlimited rotating keys such as fake session ids grow the i",
+        "body": "packages/auth/src/rate-limit.ts: MemoryStore only evicts an entry when the same key is read or incremented after expiry and has no sweep, so unlimited rotating keys such as fake session ids grow the in-memory map for the life of the process.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -88,16 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/katalyst",
         "pr": 36,
-        "headSha": "c55af90429670761d7a9e0fe64e0e2febcd260d5",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "packages/jobs/src/persistent.ts"
-        },
-        "title": "Persistent SQLite job queue claim is DELETE-then-execute with attempts already counted on reinsert, and drain_limit is only checked in #pump loop but close()/start() timer silently swallows drain erro",
-        "body": "Persistent SQLite job queue claim is DELETE-then-execute with attempts already counted on reinsert, and drain_limit is only checked in #pump loop but close()/start() timer silently swallows drain errors; chain with rate-limit/CSRF bypass allowing unauthenticated enqueue triggers? More directly: jobs persisted with attacker-controlled data (JSON) and schedules re-fire all missed cron intervals in while loop inserting unbounded jobs, so a long downtime or clock jump causes job storm DoS on restart; crashed mid-handler job is lost but counted, enabling attacker who can enqueue a job (via any exposed /api job trigger bypassing CSRF when no session) to permanently lose legitimate queued work or flood DB.\n\nChain: 1. #fireSchedules while(nextAt<=now) inserts one job per missed interval without cap. 2. After outage/clock skew, drain() inserts thousands/millions rows, then executes serially, blocking queue (DoS, disk fill). 3. #pump DELETEs row before handler; crash loses job despite maxAttempts, dead-letter not recorded. 4. If any handler enqueues itself, drain_limit throws, start() timer catches and discards, silently stalling subsequent drain via #pumping? Actually pumping cleared, but jobs remain and timer retries - loop exhaustion. Combined with unauthenticated /api enqueue (CSRF exempt without session, rate-limit XFF bypass), remote attacker can trigger schedule/job flood persistence across restarts.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: persistent.ts unbounded missed-schedule catch-up and delete-before-execute documented in diff; no deterministic finding this round\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "ef61b306d8404b71c5990eb623d75a2d524ebb3d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/auth/src/oidc.ts: verifyIdToken rejects mismatched azp only when audiences.length > 1, so a validly signed single-audience token whose azp names a different client, while aud still includes t",
+        "body": "packages/auth/src/oidc.ts: verifyIdToken rejects mismatched azp only when audiences.length > 1, so a validly signed single-audience token whose azp names a different client, while aud still includes this audience, is accepted.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -109,16 +93,88 @@
         "id": "F-5",
         "repo": "swcstudiospace/katalyst",
         "pr": 36,
-        "headSha": "c55af90429670761d7a9e0fe64e0e2febcd260d5",
+        "headSha": "ef61b306d8404b71c5990eb623d75a2d524ebb3d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/jobs/src/persistent.ts: schedule() lacks the #closed/#disposed guard enqueue() has, so after close() it persists schedules that #fireSchedules() will never run and after dispose() it writes t",
+        "body": "packages/jobs/src/persistent.ts: schedule() lacks the #closed/#disposed guard enqueue() has, so after close() it persists schedules that #fireSchedules() will never run and after dispose() it writes to a closed DatabaseSync; close() after dispose() likewise queries the closed DB for its due count and throws a raw sqlite error instead of honouring queue_closed lifecycle semantics.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 36,
+        "headSha": "ef61b306d8404b71c5990eb623d75a2d524ebb3d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/jobs/src/persistent.ts: #execute() casts a possibly-undefined handler from #handlers.get(row.name) and calls it; a job persisted by a previous process can be reopened without that handler reg",
+        "body": "packages/jobs/src/persistent.ts: #execute() casts a possibly-undefined handler from #handlers.get(row.name) and calls it; a job persisted by a previous process can be reopened without that handler registered, producing a TypeError that is consumed as a failed attempt/retry/dead-letter rather than an unknown-job outcome or leaving the job queued.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 36,
+        "headSha": "ef61b306d8404b71c5990eb623d75a2d524ebb3d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/jobs/src/persistent.ts: #fireSchedules() coalesces missed cron occurrences into one insert but still iterates nextCronTime once per missed interval with no cap, so a long outage or clock jump",
+        "body": "packages/jobs/src/persistent.ts: #fireSchedules() coalesces missed cron occurrences into one insert but still iterates nextCronTime once per missed interval with no cap, so a long outage or clock jump blocks drain/restart in a synchronous loop proportional to downtime.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 36,
+        "headSha": "ef61b306d8404b71c5990eb623d75a2d524ebb3d",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "packages/auth/src/csrf.ts"
+          "path": "apps/start-rsbuild/src/security.ts"
         },
-        "title": "readCookie in packages/auth/src/csrf.ts uses decodeURIComponent on attacker-controlled cookie value without try/catch; malformed % encoding throws URIError. In csrfMiddleware, readCookie is called ins",
-        "body": "readCookie in packages/auth/src/csrf.ts uses decodeURIComponent on attacker-controlled cookie value without try/catch; malformed % encoding throws URIError. In csrfMiddleware, readCookie is called inside request handler and in csrfRequestAllowed; unhandled throw propagates (outside next try) potentially 500ing every request with that cookie, and if error handling falls back to handler execution in framework composition, can bypass? At minimum persistent DoS: attacker sets katalyst-csrf=%E0%A4%A in victim? Self only. But reflected via cookie tossing from subdomain, victim browser sends malformed cookie on every request, middleware throws before next(), breaking all authenticated mutations/GET cookie issuance (availability), and repeated throws may bypass rate-limit headers/logging.\n\nChain: 1. Attacker sibling subdomain sets katalyst-csrf=% (invalid percent-encoding) for parent domain (cookie lacks __Host__/Secure, Path=/). 2. Victim visits app; csrfMiddleware -> readCookie -> decodeURIComponent('%') throws URIError synchronously. 3. Request fails 500 / middleware chain aborts before next(), cannot obtain fresh token (issuance also calls readCookie first), session actions unavailable until cookie expires (no Max-Age either, session cookie persists). 4. Attacker can also self-send malformed cookie to probe error handling; if framework catches and continues, CSRF check exception may be treated as failure-open in some composition.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: csrf.ts readCookie decodeURIComponent without try/catch and middleware.ts calls it unguarded before issuance\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Rotating a fake unauthenticated session cookie defeats both request-security gates on /api/* at once: rateLimitKey() keys the limiter by the attacker-chosen session-id prefix (session:<prefix>, taking",
+        "body": "Rotating a fake unauthenticated session cookie defeats both request-security gates on /api/* at once: rateLimitKey() keys the limiter by the attacker-chosen session-id prefix (session:<prefix>, taking precedence over IP and the shared anonymous bucket) and csrfSessionKey() derives the CSRF binding key from the same unauthenticated prefix with no session secret/store validation, while csrfMiddleware mints a valid CSRF token for that key on any GET response. Omitting the cookie instead leaves all unauthenticated callers in one shared 120/min anonymous bucket, and presenting a fake session without a token fails CSRF; combining rotation with the minting oracle removes both constraints.\n\nChain: 1. Attacker picks katalyst_session=randN.<anything>. 2. GET /api/* with that cookie: rate limiter buckets it as session:randN (fresh bucket per randN, IP ignored) and csrfMiddleware issues csrf.issue('randN') into the readable katalyst-csrf cookie because csrfSessionKey only slices the prefix before '.'. 3. Attacker POSTs /api/* (e.g. sign-in) with Cookie katalyst_session=randN.x plus the minted katalyst-csrf token echoed in x-katalyst-csrf: csrfRequestAllowed finds sessionKey=randN and verify(token, randN) passes. 4. Rotate randN per attempt and repeat: unlimited credential-stuffing/password-spraying or token-guessing requests, where the no-session path alone would be capped at 120/min globally by the anonymous bucket and a fake-session POST alone would fail CSRF.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: csrfSessionKey parses the session-token prefix without validating the secret or session store, csrfMiddleware issues csrf.issue(sessionKey) on any GET carrying that prefix, and rateLimitKey prefers session:<prefix> over IP/anonymous in the same file\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-9",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 36,
+        "headSha": "ef61b306d8404b71c5990eb623d75a2d524ebb3d",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "apps/start-rsbuild/src/security.ts"
+        },
+        "title": "The shared-anonymous default plus attacker-keyed session buckets create an asymmetric lockout: honest unauthenticated users all share one 120/min bucket (TRUSTED_PROXY_HOPS defaults to 0, so X-Forward",
+        "body": "The shared-anonymous default plus attacker-keyed session buckets create an asymmetric lockout: honest unauthenticated users all share one 120/min bucket (TRUSTED_PROXY_HOPS defaults to 0, so X-Forwarded-For is ignored and every no-session client keys to 'anonymous'), while the attacker can both exhaust that shared bucket and escape it at will by rotating fake session prefixes whose CSRF tokens are self-minted via GET. Rate limiting runs before CSRF/authentication in the middleware order, so no valid session is ever needed to burn a bucket keyed by an arbitrary prefix.\n\nChain: 1. Attacker floods POST /api/* sign-in requests with no session cookie: CSRF-exempt (csrfRequestAllowed returns true when sessionKey is null) and keyed to the single shared 'anonymous' bucket. 2. 120 requests/min exhausts the bucket, so all legitimate unauthenticated users receive 429 on /api/* — a global sign-in lockout from one source. 3. Attacker switches to rotating katalyst_session=randN.x cookies, minting a CSRF token per randN with a GET, and continues attacking at full rate on fresh session:randN buckets while honest users remain locked out. 4. Optionally the attacker pins a known victim session-id prefix to burn that victim's authenticated bucket specifically, since the limiter trusts the unauthenticated prefix and runs before any session validation.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: start.ts orders rateLimitMiddleware before csrfMiddleware, rateLimitKey returns the shared 'anonymous' key when no session and TRUSTED_PROXY_HOPS=0 and session:<prefix> ahead of IP otherwise, and csrfRequestAllowed exempts no-session mutations\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -131,12 +187,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "3 parts across 18 files"
+        "detail": "4 parts across 19 files"
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/katalyst/katalyst (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nrun ended with Failed: model did not reach a terminal state within 1 step(s))"
+        "status": "ran",
+        "detail": "score 2 confidence 0.78"
       },
       {
         "stage": "claude",
@@ -146,7 +202,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "5 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -156,12 +212,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (18 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "5 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -265,17 +321,17 @@
         }
       ]
     },
-    "synthesisAt": 1797402144816,
-    "signature": "233be3c901f7d5a7ea5352e686a3fdcabaf0cd9ef9459831aad8dc58a6e42ce6"
+    "synthesisAt": 1797402822074,
+    "signature": "7cc012b1ddc5e0c0e2fb506c37e6b1007d159f2430215803fd16951a7658ff47"
   },
   "panelScore": {
-    "score": 3,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 5,
+    "openMajors": 7,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -283,11 +339,11 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 9,
-    "openMinors": 4,
+    "openMajors": 1,
+    "openMinors": 8,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -307,37 +363,37 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (18 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "apps/start-rsbuild/src/security.ts|security|CSRF protection is keyed to the unauthenticated session-id prefix and its cookie is issued on any safe response without ",
-      "apps/start-rsbuild/src/security.ts|security|Rate limiting on /api/* is bypassable and abusable by design flaws that chain: key prefers session id prefix (unauthenti",
-      "packages/auth/src/csrf.ts|security|readCookie in packages/auth/src/csrf.ts uses decodeURIComponent on attacker-controlled cookie value without try/catch; m",
-      "packages/auth/src/oidc.ts|security|OIDC verifier accepts tokens where azp check is bypassable (only checked if audiences.length>1 AND azp!==undefined) and ",
-      "packages/jobs/src/persistent.ts|security|Persistent SQLite job queue claim is DELETE-then-execute with attempts already counted on reinsert, and drain_limit is o"
+      "apps/start-rsbuild/src/security.ts|security|Rotating a fake unauthenticated session cookie defeats both request-security gates on /api/* at once: rateLimitKey() key",
+      "apps/start-rsbuild/src/security.ts|security|The shared-anonymous default plus attacker-keyed session buckets create an asymmetric lockout: honest unauthenticated us",
+      "|correctness|apps/start-rsbuild/src/security.ts + apps/start-rsbuild/src/middleware.ts: csrfSessionKey() binds tokens to the unverifi",
+      "|correctness|apps/start-rsbuild/src/security.ts: rateLimitKey() trusts the unauthenticated prefix of any presented katalyst_session c",
+      "|correctness|packages/auth/src/oidc.ts: verifyIdToken rejects mismatched azp only when audiences.length > 1, so a validly signed sing",
+      "|correctness|packages/auth/src/rate-limit.ts: MemoryStore only evicts an entry when the same key is read or incremented after expiry ",
+      "|correctness|packages/jobs/src/persistent.ts: #execute() casts a possibly-undefined handler from #handlers.get(row.name) and calls it",
+      "|correctness|packages/jobs/src/persistent.ts: #fireSchedules() coalesces missed cron occurrences into one insert but still iterates n",
+      "|correctness|packages/jobs/src/persistent.ts: schedule() lacks the #closed/#disposed guard enqueue() has, so after close() it persist"
     ],
     "incumbentOnly": [
-      "apps/start-rsbuild/src/middleware.ts|security|The issued katalyst-csrf cookie is built with only Path and SameSite=Lax and no Secure attribute, so in production the s",
-      "apps/start-rsbuild/src/security.ts|security|Mutating requests without a session cookie are explicitly exempt from CSRF (csrfRequestAllowed returns true when csrfSes",
-      "apps/start-rsbuild/src/security.ts|security|The /api rate limiter keys buckets by attacker-controlled identifiers before any authentication occurs: rateLimitKey() i",
-      "apps/start-rsbuild/src/security.ts|security|rateLimitKey trusts the leftmost x-forwarded-for hop from any client. Unless a trusted proxy strips or overwrites that h",
-      "packages/auth/src/csrf.ts|runtime|readCookie calls decodeURIComponent without a guard, so a malformed percent-escape in the csrf cookie value throws URIEr",
-      "packages/auth/src/oidc.ts|correctness|cryptoVerify is called outside any try/catch, and fetch/json failures in discovery and JWKS loading are likewise unwrapp",
-      "packages/auth/src/oidc.ts|security|Every token with an unknown kid forces a full JWKS refetch with no negative caching, coalescing, or backoff. An unauthen",
-      "packages/auth/src/oidc.ts|security|The OIDC verifier forces a full JWKS refetch on every unknown kid: #keyFor calls #loadKeys(true) on a cache miss, with n",
-      "packages/auth/src/oidc.ts|security|The azp check only rejects when azp is present and mismatched, and only when aud has multiple values. A token with multi",
-      "packages/auth/src/rate-limit.ts|security|check() does a non-atomic get-increment-set with no transaction, CAS, lock, or atomic increment in the RateLimitStore in",
-      "packages/jobs/src/persistent.ts|correctness|dispose() closes the database and clears the timer but never sets #closed, unlike close(). Enqueue calls after dispose t",
-      "packages/jobs/src/persistent.ts|correctness|serialize() walks object values recursively before the JSON.stringify try/catch and with no cycle detection, so circular",
-      "packages/jobs/src/persistent.ts|runtime|#fireSchedules inserts one job for every missed cron occurrence with no cap or coalescing. A per-minute schedule whose q"
+      "apps/start-rsbuild/src/security.ts|security|The template rate limiter keys /api/* by the unauthenticated session-id prefix, CSRF-exempting requests with no session ",
+      "apps/start-rsbuild/src/security.ts|security|csrfRequestAllowed() returns true for every state-changing request that lacks a katalyst_session cookie, inferred solely",
+      "apps/start-rsbuild/src/security.ts|security|rateLimitKey() returns a bucket keyed by the unauthenticated katalyst_session id prefix: csrfSessionKey() only splits th",
+      "packages/auth/src/oidc.ts|correctness|Malformed discovery/JWKS payloads are not reliably wrapped as AuthError: after unchecked casts, config.jwks_uri in #disc",
+      "packages/auth/src/oidc.ts|security|The OIDC verifier returns identity.email even when email_verified is false, never requires email_verified, and only chec",
+      "packages/auth/src/oidc.ts|security|The azp validation only runs when the token has multiple audiences, so a single-audience token whose aud matches this cl",
+      "packages/auth/src/rate-limit.ts|runtime|MemoryStore never sweeps expired entries: entries are deleted only when the same key is looked up again, and increment()",
+      "packages/auth/src/rbac.ts|security|grants() implements prefix:* with a plain startsWith check, so a grant of notes:* also allows notes: (empty final segmen",
+      "packages/jobs/src/persistent.ts|runtime|schedule() never checks #closed, unlike enqueue(): after dispose() it calls prepare() on the closed DatabaseSync and thr"
     ]
   },
   "perLens": [
@@ -350,9 +406,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 7,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -364,7 +420,7 @@
     },
     {
       "lens": "security",
-      "raised": 5,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -378,7 +434,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-36-c55af9042967",
+    "runId": "ci-swcstudiospace/katalyst-36-ef61b306d840",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

@@ -78,7 +78,12 @@ function grants(granted: string, permission: string): boolean {
     return true
   }
   if (granted.endsWith(':*')) {
-    return permission.startsWith(granted.slice(0, -1))
+    const prefix = granted.slice(0, -1)
+    if (!permission.startsWith(prefix)) {
+      return false
+    }
+    const remainder = permission.slice(prefix.length)
+    return remainder !== '' && !remainder.includes(':')
   }
   return false
 }

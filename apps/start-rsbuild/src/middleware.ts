@@ -34,13 +34,19 @@ export const requestContextMiddleware = createMiddleware({ type: 'request' }).se
 // server-only imports never enter the client bundle.
 export const csrfMiddleware = createMiddleware({ type: 'request' }).server(
   async ({ next, request }) => {
-    const { csrf, csrfRequestAllowed, csrfSessionKey, readCookie } = await import('./security')
+    const {
+      ANONYMOUS_SESSION_KEY,
+      authenticatedSessionKey,
+      csrf,
+      csrfRequestAllowed,
+      readCookie,
+    } = await import('./security')
     if (!csrfRequestAllowed(request)) {
       return Response.json({ error: 'csrf_failed' }, { status: 403 })
     }
     const result = await next()
-    const sessionKey = csrfSessionKey(request)
-    if (sessionKey !== null && request.method.toUpperCase() === 'GET') {
+    const sessionKey = (await authenticatedSessionKey(request)) ?? ANONYMOUS_SESSION_KEY
+    if (request.method.toUpperCase() === 'GET') {
       const existing = readCookie(request.headers.get('cookie'), csrf.cookieName)
       if (existing === undefined || !csrf.verify(existing, sessionKey)) {
         const secure =
@@ -62,7 +68,7 @@ export const rateLimitMiddleware = createMiddleware({ type: 'request' }).server(
     if (!path.startsWith('/api/')) {
       return next()
     }
-    const result = await apiRateLimiter.check(rateLimitKey(request))
+    const result = await apiRateLimiter.check(await rateLimitKey(request))
     if (!result.allowed) {
       return Response.json(
         { error: 'rate_limited' },

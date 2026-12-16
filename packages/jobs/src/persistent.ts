@@ -252,6 +252,9 @@ class SqliteJobQueue implements PersistentJobQueue {
     data: TData,
     options?: EnqueueOptions,
   ): void {
+    if (this.#closed) {
+      throw new JobError('queue_closed', 'The queue is closed')
+    }
     if (!this.#handlers.has(name)) {
       throw new JobError('unknown_job', `No handler registered for job "${name}"`)
     }
