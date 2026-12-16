@@ -532,8 +532,9 @@ class RedisCacheImpl implements RedisCache {
       return false
     }
     if (env.e !== null && env.e <= this.#clock.now()) {
-      await this.#remove(key, env)
-      this.#expirations += 1
+      if (await this.#remove(key, env)) {
+        this.#expirations += 1
+      }
       return false
     }
     return this.#remove(key, env)
@@ -668,6 +669,22 @@ class RedisCacheImpl implements RedisCache {
             // value: that leader failed (F-15). Share its failure
             // instead of becoming a second leader for this cohort.
             if (seenLockToken !== null) {
+              // The leader may have stored (especially a stored
+              // undefined, which #peek always reports as a miss) and
+              // released the lock after the post-sleep peek above:
+              // re-read the raw envelope before declaring failure.
+              const stored = await this.#readRawTolerant(key)
+              if (
+                stored !== undefined &&
+                (stored.e === null || stored.e > this.#clock.now())
+              ) {
+                if (stored.u === 1) return hit(undefined as T)
+                try {
+                  return hit(JSON.parse(stored.v as string) as T)
+                } catch {
+                  // Unparseable value: fall through to leader failure.
+                }
+              }
               throw new Error(
                 `Cache leader for "${key}" failed without storing a value; retry the call`,
               )

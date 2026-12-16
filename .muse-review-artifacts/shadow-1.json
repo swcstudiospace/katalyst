@@ -1,16 +1,16 @@
 {
-  "briefHash": "31233a85ad2a0c00f6c2c18bb8077631d75261fbf8e93a67e539c4659162b6ea",
+  "briefHash": "f7329f3d15c5f1356c31f49d671345365887d3c9b18323b03c3ee60c303dc551",
   "verdict": {
-    "briefHash": "31233a85ad2a0c00f6c2c18bb8077631d75261fbf8e93a67e539c4659162b6ea",
+    "briefHash": "f7329f3d15c5f1356c31f49d671345365887d3c9b18323b03c3ee60c303dc551",
     "repo": "swcstudiospace/katalyst",
     "pr": 35,
-    "headSha": "4f0712a2caaea4d9664985fe4672010aa9e0251f",
+    "headSha": "2dcfc0af63b7d6924e50272d3139da777b07d4f5",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 7,
+      "openMajors": 1,
       "openMinors": 0,
       "openNits": 0,
       "minorDeduction": 0,
@@ -25,115 +25,13 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "4f0712a2caaea4d9664985fe4672010aa9e0251f",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "packages/cache/src/redis.ts: #live/#sweepExpired/invalidateTag/clear read an envelope and #remove then unconditionally DELs the shared entry key (and SREMs its tags) without verifying the current valu",
-        "body": "packages/cache/src/redis.ts: #live/#sweepExpired/invalidateTag/clear read an envelope and #remove then unconditionally DELs the shared entry key (and SREMs its tags) without verifying the current value/token is unchanged; a concurrent cross-instance re-set between read and DEL can be deleted and miscounted as expiration/eviction.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/katalyst",
-        "pr": 35,
-        "headSha": "4f0712a2caaea4d9664985fe4672010aa9e0251f",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "packages/cache/src/redis.ts #sweepExpired: when the current envelope has e=null after another instance overwrote the key without expiry, neither #remove nor #purgeStaleMembership runs, so this instanc",
-        "body": "packages/cache/src/redis.ts #sweepExpired: when the current envelope has e=null after another instance overwrote the key without expiry, neither #remove nor #purgeStaleMembership runs, so this instance's exp member stays and is re-read on every subsequent sweep.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/katalyst",
-        "pr": 35,
-        "headSha": "4f0712a2caaea4d9664985fe4672010aa9e0251f",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "packages/cache/src/index.ts MemoryCache.getOrSet: #liveTouch runs before the cached-undefined miss check, moving a miss entry to MRU and distorting LRU order if factory then fails; Redis #peek avoids ",
-        "body": "packages/cache/src/index.ts MemoryCache.getOrSet: #liveTouch runs before the cached-undefined miss check, moving a miss entry to MRU and distorting LRU order if factory then fails; Redis #peek avoids touching that case.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/katalyst",
-        "pr": 35,
-        "headSha": "4f0712a2caaea4d9664985fe4672010aa9e0251f",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "packages/cache/src/index.ts Cache.getOrSet doc promises factory runs once for concurrent callers, but MemoryCache and Redis waiter paths catch a leader rejection, loop, and re-run factory as a new lea",
-        "body": "packages/cache/src/index.ts Cache.getOrSet doc promises factory runs once for concurrent callers, but MemoryCache and Redis waiter paths catch a leader rejection, loop, and re-run factory as a new leader; a non-idempotent factory can execute repeatedly for one concurrent cohort (the Redis test expects calls=2).",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/katalyst",
-        "pr": 35,
-        "headSha": "4f0712a2caaea4d9664985fe4672010aa9e0251f",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "packages/storage/src/s3.ts xmlValues/xmlValuesOutsideCdata (and xmlContentsKeys via xmlValues) only unwrap CDATA when the value starts with a CDATA section; mixed content such as a<![CDATA[<b>]]>c is ",
-        "body": "packages/storage/src/s3.ts xmlValues/xmlValuesOutsideCdata (and xmlContentsKeys via xmlValues) only unwrap CDATA when the value starts with a CDATA section; mixed content such as a<![CDATA[<b>]]>c is returned with literal CDATA markers, corrupting keys/continuation values.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/katalyst",
-        "pr": 35,
-        "headSha": "4f0712a2caaea4d9664985fe4672010aa9e0251f",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "packages/db/src/query.ts: the module comment says deserialized/forged structural {sql,params} conditions are rejected via brand/registry, but assertCondition voids CONDITION_REGISTRY and accepts any s",
-        "body": "packages/db/src/query.ts: the module comment says deserialized/forged structural {sql,params} conditions are rejected via brand/registry, but assertCondition voids CONDITION_REGISTRY and accepts any shape-valid literal, whose sql is interpolated by whereClause/join handling; the claimed trust boundary is not enforced.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/katalyst",
-        "pr": 35,
-        "headSha": "4f0712a2caaea4d9664985fe4672010aa9e0251f",
+        "headSha": "2dcfc0af63b7d6924e50272d3139da777b07d4f5",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "packages/db/src/postgres.ts",
-          "lineStart": 540,
+          "lineStart": 555,
           "side": "RIGHT"
         },
         "title": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become",
@@ -155,8 +53,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 2 confidence 0.72"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/katalyst/katalyst (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nrun ended with Failed: model did not reach a terminal state within 1 step(s))"
       },
       {
         "stage": "claude",
@@ -285,14 +183,14 @@
         }
       ]
     },
-    "synthesisAt": 1797425635218,
-    "signature": "c0a135780091679aa85381512f439e2ac1aa423d35cf1b04bba1964e3610e888"
+    "synthesisAt": 1797426302945,
+    "signature": "14fe27c2d2fdd6af23e8e3b80548318b5ee9acc76c373347c660540ee74d6c4a"
   },
   "panelScore": {
-    "score": 0,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 7,
+    "openMajors": 1,
     "openMinors": 0,
     "openNits": 0,
     "minorDeduction": 0,
@@ -303,13 +201,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 6,
+    "openMajors": 3,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -332,31 +230,19 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "0 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [
       "packages/db/src/postgres.ts|security|A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpol"
     ],
-    "panelOnly": [
-      "|correctness|packages/cache/src/index.ts Cache.getOrSet doc promises factory runs once for concurrent callers, but MemoryCache and Re",
-      "|correctness|packages/cache/src/index.ts MemoryCache.getOrSet: #liveTouch runs before the cached-undefined miss check, moving a miss ",
-      "|correctness|packages/cache/src/redis.ts #sweepExpired: when the current envelope has e=null after another instance overwrote the key",
-      "|correctness|packages/cache/src/redis.ts: #live/#sweepExpired/invalidateTag/clear read an envelope and #remove then unconditionally D",
-      "|correctness|packages/db/src/query.ts: the module comment says deserialized/forged structural {sql,params} conditions are rejected vi",
-      "|correctness|packages/storage/src/s3.ts xmlValues/xmlValuesOutsideCdata (and xmlContentsKeys via xmlValues) only unwrap CDATA when th"
-    ],
+    "panelOnly": [],
     "incumbentOnly": [
-      "packages/cache/src/index.ts|correctness|Cache.getOrSet is documented as running factory once for concurrent callers that share the in-flight call, but both Memo",
-      "packages/cache/src/index.ts|correctness|MemoryCache.getOrSet calls #liveTouch before checking for a cached undefined, moving that entry to the MRU end even thou",
-      "packages/cache/src/index.ts|security|Cache.getOrSet is documented as running factory once for concurrent callers, but both MemoryCache and Redis waiter paths",
-      "packages/cache/src/redis.ts|correctness|RedisCacheImpl.#remove unconditionally DELs the entry key after reading/envelope-tag SREMs, with no compare-and-delete r",
-      "packages/cache/src/redis.ts|optimisation|#sweepExpired does nothing when the re-read envelope exists but has e=null (or a future expiry from a cross-instance ove",
-      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders now treats every bare '?' as a bind placeholder except the '??' escape, so natural Postgres JSONB",
-      "packages/db/src/query.ts|security|assertCondition's brand/registry is dead code as a trust boundary: makeCondition mints and registers conditions, but ass",
-      "packages/db/src/query.ts|security|packages/db/src/query.ts assertCondition accepts any shape-valid structural {sql,params} object (brand/registry explicit",
-      "packages/storage/src/s3.ts|correctness|xmlValues/xmlValuesOutsideCdata only handle CDATA when the whole element value starts with a CDATA section (and then onl"
+      "packages/cache/src/redis.ts|correctness|In the cross-instance getOrSet lock poll, when the lock disappears and seenLockToken is set, the code throws 'leader fai",
+      "packages/cache/src/redis.ts|correctness|Redis delete() increments expirations unconditionally after awaiting #remove() for an expired envelope, ignoring whether",
+      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders mistranslates the JSONB reverse-containment operand in a '<@ ?' predicate: isOperandPosition sees",
+      "packages/db/test/postgres.test.ts|test-quality|Several postgres.test.ts cases are empty or assertion-free despite titles claiming placeholder and dollar-quote coverage"
     ]
   },
   "perLens": [
@@ -369,9 +255,9 @@
     },
     {
       "lens": "ember",
-      "raised": 6,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -386,7 +272,7 @@
       "raised": 1,
       "matched": 1,
       "precision": 1,
-      "recall": 0.1
+      "recall": 0.2
     },
     {
       "lens": "adversary",
@@ -397,7 +283,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-35-4f0712a2caae",
+    "runId": "ci-swcstudiospace/katalyst-35-2dcfc0af63b7",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

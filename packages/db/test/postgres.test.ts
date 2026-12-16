@@ -81,6 +81,26 @@ describe('postgres placeholders', () => {
   it('translates ? positions to $n in order', () => {
     // F-8: bare ? after a value is the JSONB existence operator;
     // the following ? binds its key operand.
+    expect(toPostgresPlaceholders('SELECT ?')).toBe('SELECT $1')
+    expect(toPostgresPlaceholders('SELECT (?, ?)')).toBe('SELECT ($1, $2)')
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ? 'k'")).toBe(
+      "SELECT * FROM t WHERE data ? 'k'",
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ?| ?')).toBe(
+      'SELECT * FROM t WHERE data ?| $1',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ?& ?')).toBe(
+      'SELECT * FROM t WHERE data ?& $1',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data @? ?')).toBe(
+      'SELECT * FROM t WHERE data @? $1',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a = ? ?| ?')).toBe(
+      'SELECT * FROM t WHERE a = $1 ?| $2',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a @> ? AND b <@ ?')).toBe(
+      'SELECT * FROM t WHERE a @> $1 AND b <@ $2',
+    )
   })
 
   it('rejects named @param placeholders', () => {
@@ -159,7 +179,21 @@ describe('postgres adapter', () => {
 })
 
 describe('review regressions (Round 1)', () => {
-  it('placeholder translation skips literals, comments and jsonb/containment operators', () => {})
+  it('placeholder translation skips literals, comments and jsonb/containment operators', () => {
+    expect(toPostgresPlaceholders("SELECT '?', ?, \"a?b\" -- ?\n, ? /* ? */")).toBe(
+      "SELECT '?', $1, \"a?b\" -- ?\n, $2 /* ? */",
+    )
+    expect(toPostgresPlaceholders('SELECT $q$?$q$, ?')).toBe('SELECT $q$?$q$, $1')
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a @> ? AND b <@ ?')).toBe(
+      'SELECT * FROM t WHERE a @> $1 AND b <@ $2',
+    )
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ?? 'k'")).toBe(
+      "SELECT * FROM t WHERE data ? 'k'",
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ?| ?')).toBe(
+      'SELECT * FROM t WHERE data ?| $1',
+    )
+  })
 
   it('gives concurrent sibling nested transactions distinct savepoints', async () => {
     const { client, calls } = scriptedClient(
@@ -341,6 +375,13 @@ describe('review regressions (Round 1)', () => {
   })
 
   it('keeps ? after a string literal as JSONB operator, rejects null cursors and duplicate join tables', () => {
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ? 'k'")).toBe(
+      "SELECT * FROM t WHERE data ? 'k'",
+    )
+    expect(toPostgresPlaceholders("SELECT 'x' ? ?")).toBe("SELECT 'x' ? $1")
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE 'k' ? 'x', ?")).toBe(
+      "SELECT * FROM t WHERE 'k' ? 'x', $1",
+    )
     expect(() => encodeCursor(null)).toThrow('NULL')
     expect(() => unjoinRow([users, users], {}, [])).toThrow('Duplicate table name')
     expect(() => unjoinRow([users, notes, notes], {}, [])).toThrow('Duplicate table name')
@@ -378,7 +419,17 @@ describe('review regressions (Round 1)', () => {
     expect(() => decodeCursor(untagged, 'number')).toThrow('Invalid pagination cursor')
   })
 
-  it('does not mistake $ inside an identifier for a dollar quote (F-9)', () => {})
+  it('does not mistake $ inside an identifier for a dollar quote (F-9)', () => {
+    // An unterminated $tag$ after an identifier char is not a
+    // dollar-quote opener: it must not swallow the later bind ?.
+    expect(toPostgresPlaceholders('SELECT a$tag$b FROM t WHERE x = ?')).toBe(
+      'SELECT a$tag$b FROM t WHERE x = $1',
+    )
+    expect(toPostgresPlaceholders('SELECT a$$b FROM t WHERE x = ?')).toBe(
+      'SELECT a$$b FROM t WHERE x = $1',
+    )
+    expect(toPostgresPlaceholders('SELECT a$b, ?')).toBe('SELECT a$b, $1')
+  })
 
   it('copies joins in JoinedSelectBuilder (F-2)', async () => {
     const { createDb, createSqliteDatabase, onEq: oe } = await import('../src/index')

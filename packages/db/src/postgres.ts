@@ -257,7 +257,7 @@ function isOperandPosition(emitted: string): boolean {
   // before `?` is the `@?` JSON-path operator (handled by the
   // caller as operator position).
   const trimmed = emitted.slice(0, pw + 1)
-  if (trimmed.endsWith('@@')) return true
+  if (trimmed.endsWith('@@') || trimmed.endsWith('<@')) return true
   return (
     CLAUSE_KEYWORDS.has(word) || '(,=<>!+-*/%|&[:~^?'.includes(emitted[pw] as string)
   )
