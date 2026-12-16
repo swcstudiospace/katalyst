@@ -189,7 +189,8 @@ function xmlContentsKeys(xmlIn: string): Array<string> {
     `<${ns}Contents(?:\\s+[A-Za-z_:][\\w:.-]*(?:\\s*=\\s*(?:"[^"]*"|'[^']*'))?)*\\s*(/?)>`,
     'g',
   )
-  const closeAtRe = new RegExp(`^</${ns}Contents\\s*>`)
+  // Sticky regex anchored via lastIndex: no per-character slice copy (F-5, O(n^2) -> O(n)).
+  const closeAtRe = new RegExp(`</${ns}Contents\\s*>`, 'y')
   const keys: Array<string> = []
   for (let match = openRe.exec(xmlIn); match !== null; match = openRe.exec(xmlIn)) {
     if (match[1] === '/') continue
@@ -204,7 +205,8 @@ function xmlContentsKeys(xmlIn: string): Array<string> {
         j = end + 3
         continue
       }
-      const close = closeAtRe.exec(xmlIn.slice(j))
+      closeAtRe.lastIndex = j
+      const close = closeAtRe.exec(xmlIn)
       if (close) {
         innerEnd = j
         closeLen = close[0].length
@@ -387,10 +389,11 @@ class S3Storage implements StorageAdapter {
       key !== undefined && (method === 'GET' || method === 'HEAD' || method === 'DELETE')
     const okStatus = response.status >= 200 && response.status < 300
     if (!okStatus && !(response.status === 404 && allow404)) {
-      const body = await response.text().catch(() => '')
+      // Never interpolate the response body (endpoint-controlled
+      // text) into the error message (F-1).
       throw new StorageError(
         's3_error',
-        `S3 ${method} ${key ?? this.#options.bucket} failed with HTTP ${response.status}${body ? `: ${body.slice(0, 200)}` : ''}`,
+        `S3 ${method} ${key ?? this.#options.bucket} failed with HTTP ${response.status}`,
       )
     }
     return response
@@ -417,7 +420,7 @@ class S3Storage implements StorageAdapter {
     if (looksXml) {
       const putBody = await response.text()
       if (isS3ErrorDocument(putBody, putContentType)) {
-        throw new StorageError('s3_error', `S3 PUT ${key} failed: ${putBody.slice(0, 200)}`)
+        throw new StorageError('s3_error', `S3 PUT ${key} failed`)
       }
     }
     // Prefer server timestamps when the store sends them (F-19);
@@ -469,7 +472,7 @@ class S3Storage implements StorageAdapter {
       })
       const xml = await response.text()
       if (isS3ErrorDocument(xml, response.headers.get('content-type'))) {
-        throw new StorageError('s3_error', `S3 list failed: ${xml.slice(0, 200)}`)
+        throw new StorageError('s3_error', 'S3 list failed')
       }
       // A ListObjectsV2 reply must carry the ListBucketResult root
       // and an IsTruncated element (F-13): truncated/malformed XML
@@ -482,10 +485,7 @@ class S3Storage implements StorageAdapter {
           String.raw`^(<\?xml[^>]*\?>\s*)?<${NS_PREFIX}ListBucketResult(?:\s[^>]*)?>`,
         ).test(rootTrimmed)
       ) {
-        throw new StorageError(
-          's3_error',
-          `S3 list failed: malformed ListBucketResult: ${xml.slice(0, 200)}`,
-        )
+        throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
       }
       const isTruncatedValues = xmlValues(xml, 'IsTruncated')
       if (isTruncatedValues.length === 0) {

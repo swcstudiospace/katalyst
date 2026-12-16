@@ -473,8 +473,12 @@ class PostgresDatabase implements AsyncDatabase {
   #runningTop: TxFrame | undefined
   #savepointSeq = 0
   #broken: Error | undefined
+  #closed = false
 
   #assertUsable(): void {
+    if (this.#closed) {
+      throw new Error('Postgres session is closed')
+    }
     if (this.#broken !== undefined) {
       throw this.#broken
     }
@@ -760,6 +764,12 @@ class PostgresDatabase implements AsyncDatabase {
   }
 
   async close(): Promise<void> {
+    // Terminal (F-4): mark closed first so close is not a no-op when
+    // onClose is absent/no-op, and even if onClose throws. Idempotent.
+    if (this.#closed) {
+      return
+    }
+    this.#closed = true
     await this.#onClose?.()
   }
 }
@@ -817,12 +827,10 @@ export class AsyncInsertBuilder<T extends TableDef> {
       }
       return result
     }
-    // No unconditional transaction (F-8): inside a caller's
-    // transaction the statements already run on that transaction;
-    // wrapping would enqueue behind the outer transaction's tail
-    // slot and deadlock when the outer transaction awaits this
-    // insert from a context that lost its ALS frame.
-    return runAll()
+    // Atomic batch (F-3): mirror the sync InsertBuilder — wrap in a
+    // transaction (nested calls join via savepoint) so a failure on
+    // row N rolls back rows 1..N-1.
+    return this.#db.transaction(runAll)
   }
 
   async returning(): Promise<Array<RowOf<T>>> {
@@ -837,7 +845,8 @@ export class AsyncInsertBuilder<T extends TableDef> {
       }
       return inserted
     }
-    return runAll()
+    // Atomic batch (F-3): see run().
+    return this.#db.transaction(runAll)
   }
 }
 

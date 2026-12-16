@@ -289,11 +289,19 @@ class RedisCacheImpl implements RedisCache {
         continue
       }
       // Corrupt entries are DELeted here too (F-7) so one bad key
-      // cannot abort the whole sweep/set path.
-      const env = await this.#readRaw(key).catch(async () => {
-        await this.#remove(key)
-        return undefined
-      })
+      // cannot abort the whole sweep/set path. Only CorruptEntryError
+      // may DEL: transport errors propagate instead of being masked
+      // as a clean sweep with a DEL for a never-read entry (F-2).
+      let env: Envelope | undefined
+      try {
+        env = await this.#readRaw(key)
+      } catch (error) {
+        if (isCorruptEntryError(error)) {
+          await this.#remove(key)
+          continue
+        }
+        throw error
+      }
       if (env !== undefined && env.e !== null && env.e <= now) {
         await this.#remove(key, env)
         this.#expirations += 1

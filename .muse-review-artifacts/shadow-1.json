@@ -1,10 +1,10 @@
 {
-  "briefHash": "d94216c363d00bcb3223616bfae88dba462ce247f4de614fba8970d3b1ea462c",
+  "briefHash": "c4159e6749db64afc3caa7eff23ae2a923f4fb17347abe76a65dcdfc7e32981e",
   "verdict": {
-    "briefHash": "d94216c363d00bcb3223616bfae88dba462ce247f4de614fba8970d3b1ea462c",
+    "briefHash": "c4159e6749db64afc3caa7eff23ae2a923f4fb17347abe76a65dcdfc7e32981e",
     "repo": "swcstudiospace/katalyst",
     "pr": 35,
-    "headSha": "874ad60e8a55699dcfbe830521c400661ae27944",
+    "headSha": "1417c0c7521778cc0b60e59c01a18e93646fc1f2",
     "round": 1,
     "score": {
       "score": 4,
@@ -25,13 +25,13 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "874ad60e8a55699dcfbe830521c400661ae27944",
+        "headSha": "1417c0c7521778cc0b60e59c01a18e93646fc1f2",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "packages/db/src/postgres.ts",
-          "lineStart": 591,
+          "lineStart": 598,
           "side": "RIGHT"
         },
         "title": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become",
@@ -183,8 +183,8 @@
         }
       ]
     },
-    "synthesisAt": 1797418232432,
-    "signature": "86dda529146f090796f9ae76dea8fb8913580e270399e67574daf730f14651f2"
+    "synthesisAt": 1797418966145,
+    "signature": "ab5b84d91f4df8fee94fcf2b9f7884138d89dc459a9988240c01402a603b3ec2"
   },
   "panelScore": {
     "score": 4,
@@ -201,12 +201,12 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
+    "openMajors": 4,
     "openMinors": 3,
-    "openNits": 1,
+    "openNits": 0,
     "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
@@ -239,11 +239,12 @@
     ],
     "panelOnly": [],
     "incumbentOnly": [
-      "packages/cache/src/index.ts|correctness|MemoryCache.set() dead-TTL and maxEntries<=0 branches, and Redis #setImpl dead-TTL/maxEntries branches, call #remove() (",
-      "packages/cache/src/redis.ts|correctness|Redis #live() now deletes corrupt envelopes on read, but #readRaw corruption errors other than the 'is corrupt' substrin",
-      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders treats a bare '?' followed by an unquoted identifier as a bind placeholder ('a ? b' -> 'a $1 b'),",
-      "packages/db/src/postgres.ts|security|savepointName(id) interpolates the validated id into SAVEPOINT/RELEASE/ROLLBACK TO SQL, but the names are built from a s",
-      "packages/storage/src/s3.ts|correctness|S3 #request() trims/collapses caller-supplied header values before signing and transmission, which is correct for SigV4 "
+      "packages/cache/src/redis.ts|correctness|#sweepExpired uses a blanket `.catch()` on #readRaw that deletes the key on any error (transport included) instead of on",
+      "packages/db/src/postgres.ts|correctness|AsyncInsertBuilder.run()/returning() drops the sync layer's transaction wrapper, so a multi-row insert is non-atomic: a ",
+      "packages/db/src/postgres.ts|correctness|PostgresDatabase.close() only invokes onClose and sets no closed flag, so with no onClose (or a no-op one) every method ",
+      "packages/db/src/query.ts|correctness|cursorValueForEncode converts a bigint driver value to its decimal string for number columns only when String(Number(v))",
+      "packages/storage/src/s3.ts|runtime|xmlContentsKeys scans with `xmlIn.slice(j)` on every character step to test for </Contents>, making list parsing O(n^2) ",
+      "packages/storage/src/s3.ts|security|Response-body error text is interpolated into the StorageError message (`S3 ... failed ... ${body.slice(0,200)}`), so a "
     ]
   },
   "perLens": [
@@ -273,7 +274,7 @@
       "raised": 1,
       "matched": 1,
       "precision": 1,
-      "recall": 0.16666666666666666
+      "recall": 0.14285714285714285
     },
     {
       "lens": "adversary",
@@ -284,7 +285,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-35-874ad60e8a55",
+    "runId": "ci-swcstudiospace/katalyst-35-1417c0c75217",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

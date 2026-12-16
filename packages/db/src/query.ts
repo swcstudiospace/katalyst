@@ -498,6 +498,13 @@ export function encodeCursor(value: SqlValue): string {
   if (value === null || value === undefined) {
     throw new Error('Invalid pagination cursor: NULL keys are not paginable')
   }
+  // bigint keys (int8 beyond 2^53) travel as decimal strings tagged
+  // 'bigint' so they never alias a genuine string cursor (F-6).
+  if (typeof value === 'bigint') {
+    return Buffer.from(JSON.stringify({ v: String(value), t: 'bigint' }), 'utf8').toString(
+      'base64url',
+    )
+  }
   if (typeof value !== 'string' && !(typeof value === 'number' && Number.isFinite(value))) {
     throw new Error('Invalid pagination cursor: unsupported cursor key type')
   }
@@ -532,6 +539,17 @@ export function decodeCursor(cursor: string, expected?: 'string' | 'number'): Sq
     throw new Error('Invalid pagination cursor')
   }
   const tagged = (parsed as { t?: unknown }).t
+  if (tagged === 'bigint') {
+    // int8 cursor beyond 2^53 (F-6): decimal string tagged bigint,
+    // accepted only for number columns, restored as a real bigint.
+    if (typeof v !== 'string' || !/^-?(0|[1-9]\d*)$/.test(v)) {
+      throw new Error('Invalid pagination cursor')
+    }
+    if (expected !== undefined && expected !== 'number') {
+      throw new Error('Invalid pagination cursor')
+    }
+    return BigInt(v)
+  }
   if (tagged !== undefined && tagged !== typeof v) {
     throw new Error('Invalid pagination cursor')
   }
@@ -545,16 +563,14 @@ export function decodeCursor(cursor: string, expected?: 'string' | 'number'): Sq
   return v as SqlValue
 }
 
-/** Normalize a fetched key for `encodeCursor`: bigint driver values become their decimal string (decoded back to number for integer columns, F-14). */
+/** Normalize a fetched key for `encodeCursor`: integer strings/bigints become number when exactly representable, otherwise a real bigint tagged 'bigint' so decodeCursor(..., 'number') round-trips int8 keys beyond 2^53 (F-6). */
 export function cursorValueForEncode(value: unknown, expected?: 'string' | 'number'): SqlValue {
   const v = typeof value === 'bigint' ? String(value) : value
-  if (
-    expected === 'number' &&
-    typeof v === 'string' &&
-    /^-?(0|[1-9]\d*)$/.test(v) &&
-    String(Number(v)) === v
-  ) {
-    return Number(v)
+  if (expected === 'number' && typeof v === 'string' && /^-?(0|[1-9]\d*)$/.test(v)) {
+    return String(Number(v)) === v ? Number(v) : BigInt(v)
+  }
+  if (typeof value === 'bigint' && expected !== 'string') {
+    return value
   }
   return v as SqlValue
 }

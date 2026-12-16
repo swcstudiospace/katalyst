@@ -104,14 +104,30 @@ describe('postgres adapter', () => {
 
   it('insert ... returning maps the stored row', async () => {
     const { client, calls } = scriptedClient([
+      { rows: [], rowCount: 0 },
       { rows: [{ id: 7, email: 'x@y.z', name: 'X', age: null, createdAt: 0 }], rowCount: 1 },
+      { rows: [], rowCount: 0 },
     ])
     const typed = createAsyncDb(createPostgresDatabase(client))
     const [stored] = await typed.insert(users).values({ email: 'x@y.z', name: 'X' }).returning()
     expect(stored?.id).toBe(7)
-    // No unconditional transaction wrap (F-8).
-    expect(calls[0]?.text).toContain('RETURNING *')
-    expect(calls[0]?.params).toEqual(['x@y.z', 'X'])
+    // Atomic batch (F-3): wrapped in a transaction like the sync builder.
+    expect(calls[0]?.text).toBe('BEGIN')
+    expect(calls[1]?.text).toContain('RETURNING *')
+    expect(calls[1]?.params).toEqual(['x@y.z', 'X'])
+    expect(calls[2]?.text).toBe('COMMIT')
+  })
+
+  it('close() is terminal even without onClose (F-4)', async () => {
+    const { client } = scriptedClient([])
+    const db = createPostgresDatabase(client)
+    await db.close()
+    await expect(db.run('SELECT 1')).rejects.toThrow('closed')
+    await expect(db.get('SELECT 1')).rejects.toThrow('closed')
+    await expect(db.all('SELECT 1')).rejects.toThrow('closed')
+    await expect(db.exec('SELECT 1')).rejects.toThrow('closed')
+    await expect(db.transaction(async () => undefined)).rejects.toThrow('closed')
+    await expect(db.close()).resolves.toBeUndefined()
   })
 })
 
