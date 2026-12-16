@@ -127,6 +127,11 @@ const NS_PREFIX = String.raw`(?:[A-Za-z_][\w.-]*:)?`
 /** Upper bound for one ListObjectsV2 XML page (F-21): 1000 keys/page keeps legitimate pages far below this. */
 const MAX_LIST_RESPONSE_BYTES = 16 * 1024 * 1024
 
+/** F-20: total bounds across all list() pages, so a server returning endless distinct continuation tokens cannot accumulate unbounded keys/tokens in memory. */
+const MAX_LIST_TOTAL_KEYS = 1_000_000
+const MAX_LIST_PAGES = 10_000
+const MAX_LIST_TOTAL_BYTES = 256 * 1024 * 1024
+
 /**
  * True only for an S3 error *document* (F-3/F-13): an XML
  * declaration followed by `<Error>`, or `<Error><Code>` at the
@@ -188,7 +193,12 @@ async function readBodyPrefix(response: S3Response, maxBytes: number): Promise<s
   // content-length is still caught after the read, never before a
   // caller scans unbounded text).
   const declaredPrefix = declaredContentLength(response)
-  if (declaredPrefix !== null && declaredPrefix > maxBytes) {
+  // F-21: without a reader the body cannot be bounded before the
+  // fetch impl materialises it, so a missing/invalid declared
+  // length fails closed instead of calling arrayBuffer() on a
+  // potentially unbounded body; an honestly declared oversize
+  // likewise never reaches arrayBuffer().
+  if (declaredPrefix === null || declaredPrefix > maxBytes) {
     throw new StorageError('s3_error', 'S3 response exceeds maximum size')
   }
   // Non-streaming fallback (F-15): the typed contract guarantees
@@ -240,7 +250,10 @@ async function readBodyBounded(response: S3Response, maxBytes: number): Promise<
   // oversize body before text() materialises it, and byte-check the
   // result inside this function (not only in the list() caller).
   const declaredBounded = declaredContentLength(response)
-  if (declaredBounded !== null && declaredBounded > maxBytes) {
+  // F-21: as in readBodyPrefix — no reader means no pre-materialisation
+  // bound, so missing/invalid or oversize declared length fails
+  // closed before arrayBuffer() is called.
+  if (declaredBounded === null || declaredBounded > maxBytes) {
     throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
   }
   // Non-streaming fallback (F-15): read via the guaranteed
@@ -686,7 +699,14 @@ class S3Storage implements StorageAdapter {
     const keys: Array<string> = []
     let continuation: string | undefined
     const seenContinuationTokens = new Set<string>()
+    let listPages = 0
+    let listTotalBytes = 0
     for (;;) {
+      // F-20: page/total bounds checked before each further page.
+      listPages += 1
+      if (listPages > MAX_LIST_PAGES || keys.length > MAX_LIST_TOTAL_KEYS) {
+        throw new StorageError('s3_error', 'S3 list failed: result exceeds maximum size')
+      }
       const requestedToken = continuation
       const response = await this.#checked('GET', undefined, {
         query: {
@@ -742,7 +762,15 @@ class S3Storage implements StorageAdapter {
           'S3 list returned a ListBucketResult without IsTruncated',
         )
       }
-      keys.push(...xmlContentsKeys(xml))
+      listTotalBytes += xml.length
+      if (listTotalBytes > MAX_LIST_TOTAL_BYTES) {
+        throw new StorageError('s3_error', 'S3 list failed: result exceeds maximum size')
+      }
+      const pageKeys = xmlContentsKeys(xml)
+      if (keys.length + pageKeys.length > MAX_LIST_TOTAL_KEYS) {
+        throw new StorageError('s3_error', 'S3 list failed: result exceeds maximum size')
+      }
+      keys.push(...pageKeys)
       const truncated = isTruncatedValues[0]?.trim() === 'true'
       continuation = xmlValuesOutsideCdata(xml, 'NextContinuationToken')[0]?.trim()
       if (!truncated) {

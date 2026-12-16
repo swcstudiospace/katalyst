@@ -250,6 +250,10 @@ class RedisCacheImpl implements RedisCache {
     // first-time set/miss is O(N) on the hot path. Stale tag
     // membership is dropped lazily by invalidateTag, which re-reads
     // the envelope before removing.
+    // F-19: re-check the entry is still gone before removing
+    // membership, so a key concurrently re-set between the caller's
+    // GET-null and here keeps the membership its re-set installed.
+    if ((await this.#readRawTolerant(key)) !== undefined) return
     await this.#cmd('ZREM', this.#lruKey, key)
     await this.#cmd('ZREM', this.#expKey, key)
     this.#keys.delete(key)
@@ -555,6 +559,22 @@ class RedisCacheImpl implements RedisCache {
           await this.#purgeStaleMembership(oldest)
         } else if (await this.#remove(oldest, current)) {
           this.#evictions += 1
+        } else {
+          // F-19: both CAS attempts failed (EVAL unavailable / CAS
+          // race) — do not leave ZCARD > maxEntries silently.
+          // Enforce the per-instance bound by dropping this
+          // instance's LRU membership for the exact envelope just
+          // re-read (a concurrent re-set bears a new store token,
+          // so its membership is never dropped), without deleting
+          // an entry CAS could not prove is the one read.
+          const again = await this.#readRawTolerant(oldest)
+          if (again !== undefined && envelopesEqual(again, current)) {
+            await this.#cmd('ZREM', this.#lruKey, oldest)
+            this.#keys.delete(oldest)
+            this.#evictions += 1
+          } else if (again === undefined) {
+            await this.#purgeStaleMembership(oldest)
+          }
         }
       }
     }
@@ -662,7 +682,6 @@ class RedisCacheImpl implements RedisCache {
           // waiter inflated hits for a concurrent-miss cohort.
           // A later sequential call peeks the cached value and hits.
           const waited = (await existing) as T
-          this.#hits += 1
           return waited
         } catch (error) {
           this.#misses += 1
@@ -727,22 +746,13 @@ class RedisCacheImpl implements RedisCache {
               // released the lock after the post-sleep peek above:
               // re-read the raw envelope before declaring failure.
               const stored = await this.#readRawTolerant(key)
-              // F-21: this cohort's leader is identified by its lock
-              // token (also its store token) — accept its just-stored
-              // value/undefined even if logical expiry was crossed in
-              // the store/release race, mirroring the same-instance
-              // waiter returning the leader's promise value. A later
-              // sequential call still recomputes an expired undefined.
-              if (stored !== undefined && stored.o === seenLockToken) {
-                if (stored.u === 1) return undefined as T
-                try {
-                  return hit(JSON.parse(stored.v as string) as T)
-                } catch {
-                  // Unparseable value: fall through to leader failure.
-                }
-              } else if (stored !== undefined && (stored.e === null || stored.e > this.#clock.now())) {
-                // Leader stored undefined: return it stat-neutrally like
-                // the same-instance waiter (no hit/touch for undefined, F-15/F-17).
+              // F-18: only a live (unexpired) just-stored entry is
+              // served, exactly as #peek decides — an entry expired
+              // by the injected clock is a miss even when it bears
+              // this cohort leader's store token, never served stale.
+              // A live cached-undefined returns stat-neutrally, like
+              // the same-instance waiter (F-5: no hit for a waiter).
+              if (stored !== undefined && (stored.e === null || stored.e > this.#clock.now())) {
                 if (stored.u === 1) return undefined as T
                 try {
                   return hit(JSON.parse(stored.v as string) as T)
@@ -1207,7 +1217,16 @@ function expectedReplyBytesAt(buffer: Buffer, start: number, depth: number): num
       // advances to the next element and recomputes a watermark.
       const elemEnd = cursor + elemBytes
       if (buffer.length < elemEnd) {
-        return elemEnd - start
+        // F-17: for a non-last element elemEnd-start would truncate
+        // the watermark — the reply necessarily continues past this
+        // element, so reparsing the moment it completes (only to
+        // recompute an unknown total while awaiting the next
+        // header) wastes a concat/reparse per element. Watermark
+        // one byte past the element instead: #onData keeps waiting
+        // until at least the next element's first byte arrives,
+        // then reparses once. The last element's end is the exact
+        // reply total.
+        return i === count - 1 ? elemEnd - start : elemEnd - start + 1
       }
       cursor = elemEnd
     }

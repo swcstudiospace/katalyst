@@ -235,9 +235,10 @@ class MemoryCache implements Cache {
       if (existing) {
         try {
           const waited = (await existing.promise) as T
-          // F-20: exactly one hit/miss per getOrSet call — a waiter
-          // served by the leader counts a hit (leader counted the miss).
-          this.#hits += 1
+          // F-5/F-15: a waiter served by the leader counts neither
+          // hit nor miss — the leader counted the single miss for
+          // this factory run (shared contract: misses=1, hits=0 for
+          // a concurrent cohort; a later sequential call hits).
           // Read-your-write under concurrent invalidation: prefer
           // the currently cached value (a concurrent set may have
           // replaced the leader's) — checked synchronously after

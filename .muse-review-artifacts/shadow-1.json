@@ -1,16 +1,16 @@
 {
-  "briefHash": "cbac2af5f556a29047b0d33cb165c2c6572f2683ae53f789158ae8ade6f40012",
+  "briefHash": "0ae55ab56e2c6790ec3fad804ee515b2fe8e6e04f4bb27c56b14ab5f47e47bde",
   "verdict": {
-    "briefHash": "cbac2af5f556a29047b0d33cb165c2c6572f2683ae53f789158ae8ade6f40012",
+    "briefHash": "0ae55ab56e2c6790ec3fad804ee515b2fe8e6e04f4bb27c56b14ab5f47e47bde",
     "repo": "swcstudiospace/katalyst",
     "pr": 35,
-    "headSha": "b61c7fa1dbb9e473446ad7d01b5b80022520bcfa",
+    "headSha": "fe2bbaff223ea9e9f91cec706ae6ab93eea99d1b",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 1,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 1,
+      "openMajors": 4,
       "openMinors": 0,
       "openNits": 0,
       "minorDeduction": 0,
@@ -25,18 +25,63 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "b61c7fa1dbb9e473446ad7d01b5b80022520bcfa",
-        "kind": "security",
+        "headSha": "fe2bbaff223ea9e9f91cec706ae6ab93eea99d1b",
+        "kind": "correctness",
         "severity": "major",
-        "provenance": "panel:security",
-        "location": {
-          "path": "packages/db/src/postgres.ts",
-          "lineStart": 650,
-          "side": "RIGHT"
+        "provenance": "panel:ember",
+        "title": "packages/db/src/postgres.ts toPostgresPlaceholders converts every bare ? except ?? and the @? completion to $n, so natural JSONB operators such as data ? 'k', data ?| ?, data ?& ?, and a = ? ?| ? are ",
+        "body": "packages/db/src/postgres.ts toPostgresPlaceholders converts every bare ? except ?? and the @? completion to $n, so natural JSONB operators such as data ? 'k', data ?| ?, data ?& ?, and a = ? ?| ? are mistranslated (for example to $1| $2); packages/db/test/postgres.test.ts in the same diff expects those operators preserved, so those tests fail and run()/get()/all() callers using JSONB ?/?| receive wrong SQL and parameter binding.",
+        "disposition": {
+          "status": "open",
+          "round": 1
         },
-        "title": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become",
-        "body": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become SQL text.\n\nMatched line: `await this.#client.query(`SAVEPOINT ${name}`)`",
-        "evidence": "Opengrep 2.1.0, rule corpus v1; CWE-89: Improper Neutralization of Special Elements used in an SQL Command",
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "fe2bbaff223ea9e9f91cec706ae6ab93eea99d1b",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/db/src/postgres.ts hasUnboundParam applies the same incomplete rule in exec(): it rejects natural data ? 'k' that the exec tests expect to pass, while skipping ?? in operand position (SELECT ",
+        "body": "packages/db/src/postgres.ts hasUnboundParam applies the same incomplete rule in exec(): it rejects natural data ? 'k' that the exec tests expect to pass, while skipping ?? in operand position (SELECT ?? and a = ??) that the exec tests expect rejected, causing exec to send a bare ? to Postgres instead of rejecting it client-side with no query sent.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "fe2bbaff223ea9e9f91cec706ae6ab93eea99d1b",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/cache/src/index.ts MemoryCache.getOrSet and packages/cache/src/redis.ts RedisCacheImpl.getOrSet both increment hits for same-instance waiters served by the leader (the Redis code comment even",
+        "body": "packages/cache/src/index.ts MemoryCache.getOrSet and packages/cache/src/redis.ts RedisCacheImpl.getOrSet both increment hits for same-instance waiters served by the leader (the Redis code comment even says no hit is counted), contradicting packages/cache/test/contract.ts which expects a concurrent cohort to produce misses=1 and hits=0; waiters make hits=2, so the shared Memory and Redis contract suites fail and the adapters' stats semantics diverge.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "fe2bbaff223ea9e9f91cec706ae6ab93eea99d1b",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/storage/src/s3.ts S3Storage.list loops indefinitely with only repeated/echoed continuation-token detection via seenContinuationTokens (which itself grows unbounded) and no page or total bound",
+        "body": "packages/storage/src/s3.ts S3Storage.list loops indefinitely with only repeated/echoed continuation-token detection via seenContinuationTokens (which itself grows unbounded) and no page or total bound; a buggy or compromised endpoint returning IsTruncated=true with a fresh token each page loops forever accumulating keys, despite each individual page being capped at 16MiB.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -53,8 +98,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/katalyst/katalyst (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nrun ended with Failed: model did not reach a terminal state within 1 step(s))"
+        "status": "ran",
+        "detail": "score 1 confidence 0.82"
       },
       {
         "stage": "claude",
@@ -64,7 +109,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "4 trio findings"
+        "detail": "0 trio findings"
       },
       {
         "stage": "sca",
@@ -74,7 +119,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "4 finding(s) from 4 match(es) on added lines (14 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -183,14 +228,14 @@
         }
       ]
     },
-    "synthesisAt": 1797429177217,
-    "signature": "2e9bcc2a39b859808f9fa183dfa74b510511c334ffdd02801bbbc43bf903613d"
+    "synthesisAt": 1797429706435,
+    "signature": "2cbc4c75c41ce49009183d36d86f1efa190e13f41e29da9446c16c302bdc2a23"
   },
   "panelScore": {
-    "score": 4,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
+    "openMajors": 4,
     "openMinors": 0,
     "openNits": 0,
     "minorDeduction": 0,
@@ -203,11 +248,11 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 0,
+    "openBlockers": 1,
     "openMajors": 6,
-    "openMinors": 6,
-    "openNits": 0,
-    "minorDeduction": 2,
+    "openMinors": 2,
+    "openNits": 1,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -225,7 +270,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "4 finding(s) from 4 match(es) on added lines (14 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -234,22 +279,24 @@
     }
   ],
   "diff": {
-    "agreed": [
-      "packages/db/src/postgres.ts|security|A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpol"
+    "agreed": [],
+    "panelOnly": [
+      "|correctness|packages/cache/src/index.ts MemoryCache.getOrSet and packages/cache/src/redis.ts RedisCacheImpl.getOrSet both increment ",
+      "|correctness|packages/db/src/postgres.ts hasUnboundParam applies the same incomplete rule in exec(): it rejects natural data ? 'k' th",
+      "|correctness|packages/db/src/postgres.ts toPostgresPlaceholders converts every bare ? except ?? and the @? completion to $n, so natur",
+      "|correctness|packages/storage/src/s3.ts S3Storage.list loops indefinitely with only repeated/echoed continuation-token detection via "
     ],
-    "panelOnly": [],
     "incumbentOnly": [
-      "packages/cache/src/index.ts|correctness|MemoryCache getOrSet now loops, but the leader path counts a miss before creating pending and waiters that await the lea",
-      "packages/cache/src/redis.ts|correctness|#setImpl eviction loop now breaks after attempting each oldest key once and calls #purgeStaleMembership on #remove false",
-      "packages/cache/src/redis.ts|optimisation|expectedReplyBytesAt watermark fix returns elemEnd-start for an incomplete non-last element, but #onData only waits whil",
-      "packages/cache/src/redis.ts|runtime|Redis #peek treats a cached undefined as a miss, and the cross-instance lock-waiter path special-cases stored undefined ",
-      "packages/cache/src/redis.ts|security|The RESP parser's expected-length watermark covers an incomplete bulk element with a declared length, but expectedReplyB",
-      "packages/db/src/postgres.ts|correctness|Even with ILIKE/ESCAPE/TO/BY added, isOperandPosition only checks the immediately preceding word/char. Operands after e.",
-      "packages/db/src/postgres.ts|correctness|exec()/hasUnboundParam uses isOperandPosition on the original SQL to decide whether '?' is a placeholder, so the same ke",
-      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders still treats a bare '?' outside operand position as the JSONB existence operator via isOperandPos",
-      "packages/db/src/postgres.ts|security|The savepoint template-literal interpolation `SAVEPOINT ${name}` / `RELEASE ${name}` / `ROLLBACK TO ${name}` remains str",
-      "packages/storage/src/s3.ts|correctness|readBodyBounded/readBodyPrefix now unconditionally throw 'response exceeds maximum size' when body.getReader is unavaila",
-      "packages/storage/src/s3.ts|security|S3 list() bounds each page (MAX_LIST_RESPONSE_BYTES) and rejects repeated continuation tokens, but imposes no bound on p"
+      "packages/cache/src/index.ts|correctness|MemoryCache.getOrSet infinite loop: for(;;) never exits on leader completion path. Leader branch creates pending, awaits",
+      "packages/cache/src/redis.ts|correctness|Redis getOrSet cross-instance waiter: when lock vanishes and stored value is cached-undefined (u===1, live), code return",
+      "packages/cache/src/redis.ts|optimisation|expectedReplyBytesAt for arrays: when an incomplete non-last element is found it returns elemEnd-start as watermark. #on",
+      "packages/cache/src/redis.ts|runtime|Redis #setImpl eviction: attemptedEvictions breaks after trying each oldest once, but on #remove false + re-read live + ",
+      "packages/cache/src/redis.ts|security|Redis cache capacity bound can be defeated by combining the fail-closed CAS delete with the eviction loop's anti-retry g",
+      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders: bare ? always binds except @? case, but tests and exec() expectations document data ? 'k' (JSONB",
+      "packages/db/src/postgres.ts|security|Savepoint statements are now built via savepointStatement with whitelist regex ^katalyst_tx_\\d+$ - this is safe, Opengre",
+      "packages/storage/src/s3.ts|security|S3 list() bounds each ListObjectsV2 page and rejects repeated continuation tokens, but imposes no bound on page count, t",
+      "packages/storage/src/s3.ts|security|S3 list(): per-page MAX_LIST_RESPONSE_BYTES bound and repeated-token guard exist, but no bound on total keys/pages accum",
+      "packages/storage/src/s3.ts|security|S3 readBodyBounded/readBodyPrefix non-streaming fallback: current code reads via arrayBuffer() and slices/checks after f"
     ]
   },
   "perLens": [
@@ -262,9 +309,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 4,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -276,10 +323,10 @@
     },
     {
       "lens": "security",
-      "raised": 1,
-      "matched": 1,
+      "raised": 0,
+      "matched": 0,
       "precision": 1,
-      "recall": 0.08333333333333333
+      "recall": 0
     },
     {
       "lens": "adversary",
@@ -290,7 +337,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-35-b61c7fa1dbb9",
+    "runId": "ci-swcstudiospace/katalyst-35-fe2bbaff223e",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

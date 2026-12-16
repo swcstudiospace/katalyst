@@ -198,10 +198,12 @@ function skipDollarQuotedEnd(sql: string, i: number): number {
 }
 
 export function toPostgresPlaceholders(sql: string): string {
-  // One rule, no operator-context guessing: a bare `?` outside
-  // literals/comments/quoted identifiers/dollar-quotes is a bind
-  // placeholder, and `??` emits a literal `?` (the JDBC escape) for
-  // the JSONB existence operators (`data ?? 'key'`, `data ??| array`).
+  // A bare `?` outside literals/comments/quoted identifiers/
+  // dollar-quotes binds only in operand position (after `=`, `(`,
+  // `,`, a clause keyword, another operator, or at the start); in
+  // non-operand position (after a value) it is the literal JSONB
+  // existence operator, as are `?|`/`? &`. `??` always emits a
+  // literal `?` (the JDBC escape: `data ?? 'key'`).
   let index = 0
   let out = ''
   let i = 0
@@ -233,12 +235,18 @@ export function toPostgresPlaceholders(sql: string): string {
         // (`data @? ?`): emit literally; the following `?` binds.
         out += '?'
         i += 1
-      } else {
-        // F-16/F-17: a bare `?` ALWAYS binds — keyword-context
-        // guessing cannot distinguish a bind after an unlisted
-        // keyword from the JSONB `?` operator after a value, so
-        // literal JSONB `?` must use the `??` escape above.
+      } else if (next === '|' || next === '&') {
+        // F-16: `?|`/`?&` JSONB operators — this `?` is operator
+        // text; the operand after `|`/`&` binds.
+        out += '?'
+        i += 1
+      } else if (isOperandPosition(out)) {
         out += `$${++index}`
+        i += 1
+      } else {
+        // F-16: bare `?` after a value (`data ? 'k'`) is the JSONB
+        // existence operator — emit literally, never $n.
+        out += '?'
         i += 1
       }
       continue
@@ -336,14 +344,25 @@ function hasUnboundParam(sql: string): boolean {
       if (digits) return true
     }
     if (ch === '?') {
-      // F-18: mirror the translator exactly — bare `?` always binds
-      // (exec rejects it in every context), `??` is the literal-?
-      // escape, and the `?` completing `@?` is operator text.
+      // F-16/F-18: mirror the translator exactly — `??` and a bare
+      // `?` are unbound only in operand position; a bare `?` in
+      // non-operand position and `?|`/`?&`/`@?` are literal JSONB
+      // operators allowed in exec().
+      const prefix = sql.slice(0, i)
       if (next === '?') {
+        if (isOperandPosition(prefix)) return true
         i += 2
         continue
       }
-      if (!isAtQuestionOperator(sql.slice(0, i))) return true
+      if (isAtQuestionOperator(prefix)) {
+        i += 1
+        continue
+      }
+      if (next === '|' || next === '&') {
+        i += 1
+        continue
+      }
+      if (isOperandPosition(prefix)) return true
       i += 1
       continue
     }
