@@ -340,40 +340,40 @@ class SqliteJobQueue implements PersistentJobQueue {
       const timeoutMs = options?.timeoutMs ?? 5000
       const deadline = Date.now() + timeoutMs
       for (;;) {
-      if (this.#disposed) {
-        return
-      }
-      try {
-        await this.drain()
-      } catch (error) {
         if (this.#disposed) {
           return
         }
-        throw error
-      }
-      if (this.#disposed) {
-        return
-      }
-      // Only due rows this process can run count towards draining;
-      // orphan rows for unregistered handlers stay for a future process.
-      const names = [...this.#handlers.keys()]
-      let dueCount = 0
-      if (names.length > 0) {
-        const placeholders = names.map(() => '?').join(', ')
-        const due = this.#db
-          .prepare(
-            `SELECT COUNT(*) AS n FROM katalyst_jobs WHERE run_at <= ? AND name IN (${placeholders})`,
-          )
-          .get(this.#clock.now(), ...names) as { n: number }
-        dueCount = Number(due.n)
-      }
-      if (this.#active === 0 && dueCount === 0) {
-        return
-      }
-      if (Date.now() >= deadline) {
-        return
-      }
-      await new Promise((resolve) => setTimeout(resolve, 5))
+        try {
+          await this.drain()
+        } catch (error) {
+          if (this.#disposed) {
+            return
+          }
+          throw error
+        }
+        if (this.#disposed) {
+          return
+        }
+        // Only due rows this process can run count towards draining;
+        // orphan rows for unregistered handlers stay for a future process.
+        const names = [...this.#handlers.keys()]
+        let dueCount = 0
+        if (names.length > 0) {
+          const placeholders = names.map(() => '?').join(', ')
+          const due = this.#db
+            .prepare(
+              `SELECT COUNT(*) AS n FROM katalyst_jobs WHERE run_at <= ? AND name IN (${placeholders})`,
+            )
+            .get(this.#clock.now(), ...names) as { n: number }
+          dueCount = Number(due.n)
+        }
+        if (this.#active === 0 && dueCount === 0) {
+          return
+        }
+        if (Date.now() >= deadline) {
+          return
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5))
       }
     } finally {
       this.#closing = false

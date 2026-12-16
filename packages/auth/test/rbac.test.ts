@@ -78,8 +78,8 @@ describe('rbac authorizer', () => {
     )
     const principal = { userId: 'u6', roles: ['viewer'] }
     expect(guarded.can(principal, 'notes:read', { type: 'note', ownerId: 'u6' })).toBe(false)
-    expect(() => guarded.assertCan(principal, 'notes:read', { type: 'note', ownerId: 'u6' })).toThrow(
-      ForbiddenError,
-    )
+    expect(() =>
+      guarded.assertCan(principal, 'notes:read', { type: 'note', ownerId: 'u6' }),
+    ).toThrow(ForbiddenError)
   })
 })

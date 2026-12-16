@@ -238,7 +238,10 @@ class InProcessJobQueue implements JobQueue {
       const deadline = Date.now() + timeoutMs
       for (;;) {
         await this.drain()
-        if (this.#active === 0 && !this.#entries.some((entry) => entry.runAt <= this.#clock.now())) {
+        if (
+          this.#active === 0 &&
+          !this.#entries.some((entry) => entry.runAt <= this.#clock.now())
+        ) {
           return
         }
         if (Date.now() >= deadline) {
