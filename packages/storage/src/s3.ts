@@ -504,9 +504,7 @@ class S3Storage implements StorageAdapter {
       putContentType.toLowerCase().includes('xml')
     const lengthHeader = response.headers.get('content-length')
     const declaredLength =
-      lengthHeader === null || lengthHeader.trim() === ''
-        ? Number.NaN
-        : Number(lengthHeader)
+      lengthHeader === null || lengthHeader.trim() === '' ? Number.NaN : Number(lengthHeader)
     // F-10: probe only under a finite declared bound (chunked/
     // absent length reads nothing), and discard an over-bound
     // actual body even if the declared length lied small.

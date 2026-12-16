@@ -191,166 +191,61 @@ function skipDollarQuotedEnd(sql: string, i: number): number {
 }
 
 export function toPostgresPlaceholders(sql: string): string {
+  // One rule, no operator-context guessing: a bare `?` outside
+  // literals/comments/quoted identifiers/dollar-quotes is a bind
+  // placeholder, and `??` emits a literal `?` (the JDBC escape) for
+  // the JSONB existence operators (`data ?? 'key'`, `data ??| array`).
   let index = 0
   let out = ''
   let i = 0
-  // Explicit operator context (F-6): a bare `?` is the JSONB existence
-  // operator only when the preceding significant token is a value
-  // (identifier/literal/`)`/`]`/prior placeholder) that is not a clause
-  // keyword, and it is not itself the operand of a JSONB operator. A
-  // `?` after `=`/`(`/`,`/an operator is a positional placeholder even
-  // if a quoted literal follows it.
-  let prevValue = false
-  let prevJsonOperator = false
-  let prevWasPlaceholder = false
-  void prevValue
-  void prevJsonOperator
-  void prevWasPlaceholder
   while (i < sql.length) {
     const ch = sql[i] as string
     const next = sql[i + 1] ?? ''
+    let stop = -1
     if (ch === '-' && next === '-') {
-      const stop = skipLineCommentEnd(sql, i)
+      stop = skipLineCommentEnd(sql, i)
+    } else if (ch === '/' && next === '*') {
+      stop = skipBlockCommentEnd(sql, i)
+    } else if (ch === "'" || ch === '"') {
+      stop = skipQuotedEnd(sql, i)
+    } else if (ch === '$') {
+      stop = skipDollarQuotedEnd(sql, i)
+    }
+    if (stop !== -1) {
       out += sql.slice(i, stop)
       i = stop
       continue
     }
-    if (ch === '/' && next === '*') {
-      const j = skipBlockCommentEnd(sql, i)
-      out += sql.slice(i, j)
-      i = j
-      continue
-    }
-    if (ch === "'" || ch === '"') {
-      const j = skipQuotedEnd(sql, i)
-      out += sql.slice(i, j)
-      i = j
-      prevValue = true
-      prevJsonOperator = false
-      prevWasPlaceholder = false
-      continue
-    }
-    if (ch === '$') {
-      const stop = skipDollarQuotedEnd(sql, i)
-      if (stop !== -1) {
-        out += sql.slice(i, stop)
-        i = stop
-        prevValue = true
-        prevJsonOperator = false
-        prevWasPlaceholder = false
-        continue
-      }
-    }
     if (ch === '?') {
-      // Explicit JSONB-operator escape (F-9): `??` always emits a
-      // literal `?` operator, never a placeholder, regardless of
-      // surrounding context. Bare `?` after a value is reserved
-      // for the JSONB existence operator (e.g. `col ? key` means
-      // jsonb_exists); write positional binds as `col = ?`.
       if (next === '?') {
         out += '?'
         i += 2
-        prevValue = true
-        prevJsonOperator = true
-        prevWasPlaceholder = false
-        continue
+      } else {
+        out += `$${++index}`
+        i += 1
       }
-      // F-8: a bare `?` in operator position (preceding token is a
-      // value — identifier/literal/`)`/`]` — that is not a clause
-      // keyword, and not a placeholder/JSONB operand) is the legacy
-      // JSONB existence operator, e.g. `data ? 'key'` / `data ? ?`
-      // (bound key). Everywhere else it is a positional bind.
-      {
-        let pw = out.length - 1
-        while (pw >= 0 && /\s/.test(out[pw] as string)) pw -= 1
-        let ws = pw
-        while (ws >= 0 && /[A-Za-z0-9_]/.test(out[ws] as string)) ws -= 1
-        const prevWord = out.slice(ws + 1, pw + 1).toUpperCase()
-        const prevCh = pw >= 0 ? (out[pw] as string) : ''
-        const prevIsValue =
-          !prevJsonOperator &&
-          !prevWasPlaceholder &&
-          pw >= 0 &&
-          !CLAUSE_KEYWORDS.has(prevWord) &&
-          /[A-Za-z0-9_")\]]/.test(prevCh)
-        if (prevIsValue) {
-          if (next === '|' || next === '&' || next === '@') {
-            out += `?${next}`
-            i += 2
-          } else {
-            out += '?'
-            i += 1
-          }
-          prevValue = true
-          prevJsonOperator = true
-          prevWasPlaceholder = false
-          continue
-        }
-      }
-      // Placeholder immediately followed by a JSONB suffix (`?|`, `?&`, `?@`):
-      // the `?` is a bind placeholder and the suffix completes the operator
-      // after it, e.g. `? ?| ?` -> `$1 $2 ?| $3` (F-2).
-      if (next === '|' || next === '&' || next === '@') {
-        out += `$${++index} ?${next}`
-        i += 2
-        prevValue = true
-        prevJsonOperator = true
-        prevWasPlaceholder = false
-        continue
-      }
-      out += `$${++index}`
-      i += 1
-      prevValue = true
-      prevJsonOperator = false
-      prevWasPlaceholder = true
       continue
     }
-    if (ch === '@') {
-      // `@?` / `@>` / `<@` jsonpath/containment operators: the `?`
-      // in `@?` is operator text, never a placeholder (F-5).
-      if (next === '?') {
-        out += '@?'
-        i += 2
-        prevValue = true
-        prevJsonOperator = true
-        prevWasPlaceholder = false
-        continue
-      }
-      const prev = out[out.length - 1] ?? ''
-      // `@` is a PG operator (`@>`, `<@`, `@@`, `@?`, `?@`) when it
-      // follows a value or another operator char, or precedes one;
-      // it is a named `@param` only in operand position (after a
-      // clause keyword, `=`/`,`/`(`/operator expecting a value).
-      let pw = out.length - 1
-      while (pw >= 0 && /\s/.test(out[pw] as string)) pw -= 1
-      let ws = pw
-      while (ws >= 0 && /[A-Za-z0-9_]/.test(out[ws] as string)) ws -= 1
-      const prevWordAt = out.slice(ws + 1, pw + 1).toUpperCase()
-      const inOperandPosition =
-        pw < 0 || CLAUSE_KEYWORDS.has(prevWordAt) || '(,=<>!+-*/%'.includes(out[pw] as string)
-      const isOperator = !inOperandPosition || '><|&?@#'.includes(next) || '<@|&'.includes(prev)
-      if (!isOperator && /[A-Za-z_]/.test(next)) {
-        throw new Error(
-          'Postgres adapter takes positional (?) parameters only; named @param placeholders are a SQLite idiom',
-        )
-      }
-      out += ch
-      i += 1
-      prevValue = false
-      prevJsonOperator = false
-      continue
+    if (ch === '@' && /[A-Za-z_]/.test(next) && isOperandPosition(out)) {
+      throw new Error(
+        'Postgres adapter takes positional (?) parameters only; named @param placeholders are a SQLite idiom',
+      )
     }
     out += ch
     i += 1
-    if (!/\s/.test(ch)) {
-      prevWasPlaceholder = false
-      prevValue = /[A-Za-z0-9_")\]]/.test(ch)
-      if (!(prevJsonOperator && '|&@'.includes(ch))) {
-        prevJsonOperator = false
-      }
-    }
   }
   return out
+}
+
+/** True when the next token would be a value (after `=`, `(`, `,`, a clause keyword, or at the start), so `@name` is a SQLite named parameter rather than an operator. */
+function isOperandPosition(emitted: string): boolean {
+  let pw = emitted.length - 1
+  while (pw >= 0 && /\s/.test(emitted[pw] as string)) pw -= 1
+  if (pw < 0) return true
+  let ws = pw
+  while (ws >= 0 && /[A-Za-z0-9_]/.test(emitted[ws] as string)) ws -= 1
+  const word = emitted.slice(ws + 1, pw + 1).toUpperCase()
+  return CLAUSE_KEYWORDS.has(word) || '(,=<>!+-*/%'.includes(emitted[pw] as string)
 }
 
 /**
