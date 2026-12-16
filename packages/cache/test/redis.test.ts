@@ -445,6 +445,45 @@ describe('redis getOrSet cross-instance leader failure becomes next leader (F-15
     expect(await a.get('k')).toBe('recovered')
   })
 
+  it('cross-instance waiter recomputes over a pre-existing cached-undefined when the leader fails (F-15)', async () => {
+    const executor = createFakeRedis()
+    const a = createRedisCache({ executor })
+    const b = createRedisCache({ executor })
+    await a.set('u', undefined)
+    let calls = 0
+    const factory = async () => {
+      calls += 1
+      await new Promise((r) => setTimeout(r, 25))
+      if (calls === 1) throw new Error('leader boom')
+      return 'recovered'
+    }
+    const results = await Promise.allSettled([a.getOrSet('u', factory), b.getOrSet('u', factory)])
+    // The waiter must not serve the stale pre-existing undefined:
+    // it becomes the next leader and recomputes.
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected'])
+    expect(calls).toBe(2)
+    expect(await a.get('u')).toBe('recovered')
+  })
+
+  it('cross-instance cohort shares a just-stored undefined without recomputing (F-15)', async () => {
+    const executor = createFakeRedis()
+    const a = createRedisCache({ executor })
+    const b = createRedisCache({ executor })
+    let calls = 0
+    const factory = async () => {
+      calls += 1
+      await new Promise((r) => setTimeout(r, 25))
+      return undefined as unknown as string
+    }
+    const [x, y] = await Promise.all([a.getOrSet('u', factory), b.getOrSet('u', factory)])
+    expect(x).toBeUndefined()
+    expect(y).toBeUndefined()
+    expect(calls).toBe(1)
+    // A later sequential call recomputes (legacy semantics).
+    await a.getOrSet('u', factory)
+    expect(calls).toBe(2)
+  })
+
   it('concurrent expired deletes count one expiration (F-21)', async () => {
     const clock = createFakeClock()
     const cache = createRedisCache({ executor: createFakeRedis(), clock })

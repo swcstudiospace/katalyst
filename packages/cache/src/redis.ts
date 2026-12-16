@@ -750,26 +750,41 @@ class RedisCacheImpl implements RedisCache {
               // served, exactly as #peek decides — an entry expired
               // by the injected clock is a miss even when it bears
               // this cohort leader's store token, never served stale.
-              // A live cached-undefined returns stat-neutrally, like
-              // the same-instance waiter (F-5: no hit for a waiter).
+              // A cached-undefined returns stat-neutrally only when
+              // it bears this cohort leader's store token (its
+              // lock token, F-15): like the same-instance waiter
+              // (F-5: no hit for a waiter), whose waited value is
+              // provably the leader's. A pre-existing cached-
+              // undefined the failed leader never overwrote has a
+              // different token — serving it would mask the leader
+              // failure and skip the legacy recompute, so it falls
+              // through to become the next leader below.
               if (stored !== undefined && (stored.e === null || stored.e > this.#clock.now())) {
-                if (stored.u === 1) return undefined as T
-                try {
-                  return hit(JSON.parse(stored.v as string) as T)
-                } catch {
-                  // Unparseable value: fall through to leader failure.
+                if (stored.u === 1 && stored.o === seenLockToken) return undefined as T
+                // A non-matching cached-undefined must not reach the
+                // parse below (JSON.parse(null) would yield a hit on
+                // null): it falls through to become the next leader.
+                if (stored.u !== 1) {
+                  try {
+                    return hit(JSON.parse(stored.v as string) as T)
+                  } catch {
+                    // Unparseable value: fall through to leader failure.
+                  }
                 }
               }
               // No live parseable value (leader failed without
               // storing, expired by the injected clock/PX race,
-              // cached-undefined since expired, or unparseable):
-              // no leader remains, so do not break to a lock-timeout
-              // that stalls this cohort until a later sequential
-              // call (F-15). Continue the election loop and become
-              // the next leader; the deadline checks at the top of
-              // the loop still bound repeated failed elections. A
-              // live cached-undefined was already returned above, so
-              // a just-finished leader's undefined is not recomputed.
+              // cached-undefined since expired, unparseable, or a
+              // pre-existing cached-undefined bearing another
+              // store token): no leader remains, so do not break to
+              // a lock-timeout that stalls this cohort until a later
+              // sequential call (F-15). Continue the election loop
+              // and become the next leader; the deadline checks at
+              // the top of the loop still bound repeated failed
+              // elections. Only a cached-undefined bearing this
+              // cohort leader's own store token was returned above,
+              // so a just-finished leader's undefined is not
+              // recomputed, while a stale one is.
               if (Date.now() > deadline || Date.now() > absoluteDeadline) break
               continue
             }
