@@ -790,25 +790,19 @@ class RedisCacheImpl implements RedisCache {
         let deadline = this.#clock.now() + 30_000
         let seenLockToken: string | null = null
         // Every lock token actually observed (F-23/F-24): a stored
-        // envelope proves commitment only if its token is in this set,
-        // or (missed-capture race: NX failed but the leader stored and
-        // released before any lock GET returned its token, so the set
-        // is still empty) it is tokened and changed since baseline.
-        // A tokened envelope bearing a different observed leader's
-        // token, and any tokenless envelope, never proves commitment.
+        // envelope proves commitment only if its token is in this set.
+        // A tokened envelope bearing a different leader's token, and
+        // any tokenless envelope, never proves commitment.
         const seenLockTokens = new Set<string>()
-        const leaderTokenMatches = (
-          stored: Envelope | undefined,
-          unchanged: boolean,
-        ): boolean =>
-          stored !== undefined &&
-          stored.o !== undefined &&
-          (seenLockTokens.has(stored.o) || (seenLockTokens.size === 0 && !unchanged))
-        // Baseline envelope before observing any leader (F-17/F-18): a stored
-        // value identical to this predates the leader and is not its commit,
-        // while a tokened value changed since baseline is the leader's commit
-        // even when seenLockToken capture missed/went stale in the release race.
-        const baseline = await this.#readRawTolerant(key)
+        // F-29: provenance requires the stored token to equal a lock
+        // token actually observed. Token presence / change since a
+        // baseline does not prove the observed leader wrote it — an
+        // unrelated concurrent writer's tokened value also satisfies
+        // that. No observed token => fail closed (leader-failed)
+        // rather than serve an unproven commit; a legit leader commit
+        // missed by capture is retried by the caller.
+        const leaderTokenMatches = (stored: Envelope | undefined): boolean =>
+          stored !== undefined && stored.o !== undefined && seenLockTokens.has(stored.o)
         // Absolute cap independent of lock liveness, checked before
         // sleeping: token churn must not keep waiters polling forever.
         const absoluteDeadline = this.#clock.now() + 300_000
@@ -859,22 +853,13 @@ class RedisCacheImpl implements RedisCache {
             // (leader rejects lock-lost, waiter succeeds with undefined).
             // Cached-undefined is a miss (legacy semantics): fail closed
             // for a retry instead.
-            // F-18: only serve a value the observed leader stored
-            // through the fencing path: its envelope token must
-            // equal the lock token actually seen (non-null).
-            // Tokenless envelopes (plain set()/foreign writes) may
-            // predate the leader and are never served here.
-            // Tokened envelopes must bear the captured leader token;
-            // legacy tokenless envelopes (plain set()) have no token
-            // to mismatch and are the current cached value (F-19).
-            const unchanged =
-              baseline !== undefined &&
-              stored !== undefined &&
-              envelopeEquals(stored, baseline)
-            // F-17: a tokenless stored `undefined` is a miss, never this leader's commit.
-            // F-18: a tokened `undefined` changed since baseline proves the observed
-            // leader committed it even if seenLockToken stayed null/stale.
-            const tokenMatches = leaderTokenMatches(stored, unchanged)
+            // F-18/F-29: only serve a value the observed leader stored
+            // through the fencing path: its envelope token must equal
+            // a lock token actually seen. Tokenless envelopes (plain
+            // set()/foreign writes) and tokened envelopes from any
+            // writer whose lock token was never observed here are
+            // never served here.
+            const tokenMatches = leaderTokenMatches(stored)
             if (
               stored !== undefined &&
               tokenMatches &&
@@ -926,11 +911,7 @@ class RedisCacheImpl implements RedisCache {
             // lock-vanished branch and serve a token-matched stored
             // value (incl. undefined) instead of throwing.
             const stored = await this.#readRawTolerant(key)
-            const unchanged =
-              baseline !== undefined &&
-              stored !== undefined &&
-              envelopeEquals(stored, baseline)
-            const tokenMatches = leaderTokenMatches(stored, unchanged)
+            const tokenMatches = leaderTokenMatches(stored)
             if (
               stored !== undefined &&
               tokenMatches &&

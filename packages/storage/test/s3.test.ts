@@ -544,3 +544,27 @@ describe('S3 PUT error-document probe with unknown length (F-14)', () => {
     await expect(s3.put('x.txt', 'hi')).resolves.toMatchObject({ key: 'x.txt' })
   })
 })
+
+describe('S3 list bounded probe without textUpToDetailed (F-30)', () => {
+  const base = { bucket: 'b', region: 'us-east-1', accessKeyId: 'k', secretAccessKey: 's' }
+  it('never re-reads via arrayBuffer() and bounds an oversized body via textUpTo', async () => {
+    let arrayBufferCalls = 0
+    const streamed = (body: string): S3Fetch => () =>
+      Promise.resolve({
+        ...response(200, body),
+        arrayBuffer: () => {
+          arrayBufferCalls += 1
+          return Promise.reject(new Error('body already consumed'))
+        },
+      })
+    const small = `<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>a</Key></Contents></ListBucketResult>`
+    await expect(createS3Storage({ ...base, fetch: streamed(small) }).list()).resolves.toEqual([
+      'a',
+    ])
+    const oversized = `<ListBucketResult><IsTruncated>false</IsTruncated>${'x'.repeat(16 * 1024 * 1024)}</ListBucketResult>`
+    await expect(
+      createS3Storage({ ...base, fetch: streamed(oversized) }).list(),
+    ).rejects.toMatchObject({ code: 's3_error' })
+    expect(arrayBufferCalls).toBe(0)
+  })
+})

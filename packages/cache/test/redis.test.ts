@@ -298,6 +298,54 @@ describe('redis getOrSet cross-instance (F-6)', () => {
     expect(waiterFactoryCalls).toBe(0)
     await expect(leader).resolves.toBeUndefined()
   })
+
+  it('waiter with no observed lock token fails closed on an unrelated tokened write (F-29)', async () => {
+    const fake = createFakeRedis()
+    const a = createRedisCache({ executor: fake })
+    const key = 'tu29'
+    const lockKey = `katalyst:cache:lock:${Buffer.from(key, 'utf8').toString('base64url')}`
+    const entryKey = `katalyst:cache:v:${Buffer.from(key, 'utf8').toString('base64url')}`
+    let releaseFactory!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseFactory = resolve
+    })
+    const leader = a.getOrSet(key, async () => {
+      await gate
+      return 'leader-value'
+    })
+    leader.catch(() => undefined)
+    let lockGets = 0
+    const bExecutor: RedisExecutor = {
+      async execute(args) {
+        if (args[0] === 'GET' && args[1] === lockKey) {
+          lockGets += 1
+          // No lock token is ever observed by b (missed capture).
+          if (lockGets >= 2) {
+            // An unrelated concurrent writer stores a tokened
+            // undefined between b's post-sleep peek and lock GET.
+            await fake.execute([
+              'SET',
+              entryKey,
+              JSON.stringify({ v: null, u: 1, e: null, t: [], o: 'unrelated-token' }),
+            ])
+          }
+          return null
+        }
+        return fake.execute(args)
+      },
+    }
+    const b = createRedisCache({ executor: bExecutor })
+    let waiterFactoryCalls = 0
+    await expect(
+      b.getOrSet(key, () => {
+        waiterFactoryCalls += 1
+        return 'waiter-value'
+      }),
+    ).rejects.toThrow(/failed without storing a value/)
+    expect(waiterFactoryCalls).toBe(0)
+    releaseFactory()
+    await expect(leader).resolves.toBe('leader-value')
+  })
 })
 
 describe('redis review regressions (Round 2)', () => {

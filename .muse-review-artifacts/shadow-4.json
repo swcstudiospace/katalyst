@@ -1,0 +1,381 @@
+{
+  "briefHash": "1ab379746c96319a0e23027e548c33cab5034057a0fdb4e51bc7bf661442f3f7",
+  "verdict": {
+    "briefHash": "1ab379746c96319a0e23027e548c33cab5034057a0fdb4e51bc7bf661442f3f7",
+    "repo": "swcstudiospace/katalyst",
+    "pr": 35,
+    "headSha": "5e6722a54e4584dff3db550897891e72893e3b51",
+    "round": 4,
+    "score": {
+      "score": 0,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 6,
+      "openMinors": 0,
+      "openNits": 0,
+      "minorDeduction": 0,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "5e6722a54e4584dff3db550897891e72893e3b51",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": ".muse-review-artifacts/shadow-1.json, shadow-2.json and shadow-3.json are committed generated review artifacts whose verdict headSha values (6064bdcb..., 4b29d0ef..., 5a7744c5...) do not match reviewe",
+        "body": ".muse-review-artifacts/shadow-1.json, shadow-2.json and shadow-3.json are committed generated review artifacts whose verdict headSha values (6064bdcb..., 4b29d0ef..., 5a7744c5...) do not match reviewed head 5e6722a5..., carrying stale scores and stage results that can be mistaken for current gate evidence; remove them from the PR.",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "5e6722a54e4584dff3db550897891e72893e3b51",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/cache/src/redis.ts RedisCacheImpl.#setImpl dead-ttl/maxEntries branches and the eviction loop still call #remove with no envelope snapshot (#remove(key, old) where old is undefined for absent",
+        "body": "packages/cache/src/redis.ts RedisCacheImpl.#setImpl dead-ttl/maxEntries branches and the eviction loop still call #remove with no envelope snapshot (#remove(key, old) where old is undefined for absent/corrupt-tolerant reads, and #remove(oldest)): #remove then re-GETs and CAS-deletes whatever is current, so a valid concurrent cross-instance re-set landing between the caller's read/ZRANGE and that GET is deleted and its set() is lost, contrary to the claimed CAS protection; pass the originally read bytes/envelope (or explicit absence) as the expected value.",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "5e6722a54e4584dff3db550897891e72893e3b51",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/cache/src/redis.ts RedisCacheImpl.getOrSet: a waiter that acquires the lock without ever observing it held (sawLeader=false) only #peeks after acquiring, and #peek reports a stored undefined ",
+        "body": "packages/cache/src/redis.ts RedisCacheImpl.getOrSet: a waiter that acquires the lock without ever observing it held (sawLeader=false) only #peeks after acquiring, and #peek reports a stored undefined as a miss, so a tokened undefined committed after baseline and released between the waiter's peek and its SET NX is ignored and the waiter's factory runs a second time in the same cohort; the lock-vanished token proof is also not tied to the observed leader (an empty seenLockTokens accepts any tokened envelope changed since baseline), so commitment is not actually proven.",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "5e6722a54e4584dff3db550897891e72893e3b51",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/storage/src/s3.ts S3Storage.list: when a fetch implementation lacks textUpToDetailed it calls response.arrayBuffer() and only then checks byteLength > maxListBytes, buffering an arbitrarily l",
+        "body": "packages/storage/src/s3.ts S3Storage.list: when a fetch implementation lacks textUpToDetailed it calls response.arrayBuffer() and only then checks byteLength > maxListBytes, buffering an arbitrarily large body whole before enforcing the 16MiB cap and defeating the bounded textUpTo contract; if arrayBuffer() throws it falls back to Buffer.byteLength(text) >= maxListBytes on lossily re-encoded text, falsely rejecting a complete exactly-16MiB body.",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "5e6722a54e4584dff3db550897891e72893e3b51",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "packages/db/src/postgres.ts toPostgresPlaceholders/isJsonbOperatorPosition: CLAUSE_KEYWORDS lacks keywords that directly precede a bind in standard SQL string functions (BOTH/LEADING/TRAILING in TRIM,",
+        "body": "packages/db/src/postgres.ts toPostgresPlaceholders/isJsonbOperatorPosition: CLAUSE_KEYWORDS lacks keywords that directly precede a bind in standard SQL string functions (BOTH/LEADING/TRAILING in TRIM, FOR in SUBSTRING(x FROM ? FOR ?), PLACING in OVERLAY), so those valid binds are emitted as the literal JSONB existence operator or rejected as ambiguous instead of translating to $n.",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "5e6722a54e4584dff3db550897891e72893e3b51",
+        "kind": "security",
+        "severity": "major",
+        "provenance": "panel:security",
+        "location": {
+          "path": "packages/db/src/postgres.ts",
+          "lineStart": 660,
+          "side": "RIGHT"
+        },
+        "title": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become",
+        "body": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become SQL text.\n\nMatched line: `await this.#client.query(`SAVEPOINT ${name}`)`",
+        "evidence": "Opengrep 2.1.0, rule corpus v1; CWE-89: Improper Neutralization of Special Elements used in an SQL Command",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "4 parts across 14 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 2 confidence 0.74"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: ‘claude’: No such file or directory"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "4 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "4 finding(s) from 4 match(es) on added lines (14 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "0 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/katalyst/katalyst (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nrun ended with Failed: model did not reach a terminal state within 1 step(s))"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797455068999,
+    "signature": "11df0b5a51e7bd9e6772bb15e3debdc053ba439e56d214ff38a3bd1a8ecdb5c7"
+  },
+  "panelScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 6,
+    "openMinors": 0,
+    "openNits": 0,
+    "minorDeduction": 0,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 1.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 1,
+    "openNits": 1,
+    "minorDeduction": 0.5,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "4 finding(s) from 4 match(es) on added lines (16 file(s) scanned, engine cache)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "0 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [
+      "packages/db/src/postgres.ts|security|A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpol"
+    ],
+    "panelOnly": [
+      "|correctness|.muse-review-artifacts/shadow-1.json, shadow-2.json and shadow-3.json are committed generated review artifacts whose ver",
+      "|correctness|packages/cache/src/redis.ts RedisCacheImpl.#setImpl dead-ttl/maxEntries branches and the eviction loop still call #remov",
+      "|correctness|packages/cache/src/redis.ts RedisCacheImpl.getOrSet: a waiter that acquires the lock without ever observing it held (saw",
+      "|correctness|packages/db/src/postgres.ts toPostgresPlaceholders/isJsonbOperatorPosition: CLAUSE_KEYWORDS lacks keywords that directly",
+      "|correctness|packages/storage/src/s3.ts S3Storage.list: when a fetch implementation lacks textUpToDetailed it calls response.arrayBuf"
+    ],
+    "incumbentOnly": [
+      ".muse-review-artifacts/shadow-1.json|correctness|Generated review artifacts .muse-review-artifacts/shadow-1.json, shadow-2.json and shadow-3.json are committed in the PR",
+      "packages/cache/src/redis.ts|correctness|Redis getOrSet lock-vanished/sawLeader: leaderTokenMatches falls back to `(seenLockTokens.size===0 && !unchanged)` when ",
+      "packages/cache/src/redis.ts|correctness|Variable shadowing/bug in getOrSet waiter path: `const after = await this.#peek...; if (after.found) return hit(after.va",
+      "packages/storage/src/s3.ts|correctness|S3Storage.list bytes probe for injected doubles: fallback re-reads via `response.arrayBuffer()` after `textUpToDetailed`"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 5,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 1,
+      "precision": 1,
+      "recall": 0.2
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/katalyst-35-5e6722a54e45",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}
