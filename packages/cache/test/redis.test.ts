@@ -528,11 +528,7 @@ describe('review round1 regressions (F-15/F-17/F-18)', () => {
       async execute(args) {
         if (armed && args[0] === 'GET' && args[1] === entryKey('k')) {
           armed = false
-          await fake.execute([
-            'SET',
-            entryKey('k'),
-            JSON.stringify({ v: '"new"', e: null, t: [] }),
-          ])
+          await fake.execute(['SET', entryKey('k'), JSON.stringify({ v: '"new"', e: null, t: [] })])
           return snapshotRaw
         }
         return fake.execute(args)
