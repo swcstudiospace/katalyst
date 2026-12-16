@@ -87,9 +87,9 @@ export interface SceneCounts {
   /** Thread-core nodes lit by pool load (outer-shell vertices). */
   coreNodes: number
   /** @deprecated Alias of `coreNodes`; removed in the next major. */
-  spikes?: number
+  spikes: number
   /** @deprecated Alias of `shellVertices`; removed in the next major. */
-  rotorSegments?: number
+  rotorSegments: number
 }
 
 /** One named model anchor projected to canvas CSS pixels. */
@@ -318,7 +318,8 @@ function buildCatalyst(m: EngineMaterials): {
  * so per-vertex load is a scale/emissive write with no per-frame
  * allocation. 8 corners + 12 edge midpoints + 6 face centres +
  * 6 diagonal posts = 32 nodes, so load arrays from pools of up
- * to 32 threads map 1:1 (thread i lights node i mod threads).
+ * to 32 threads map 1:1 at 32 threads; fewer pool threads spread
+ * proportionally across the nodes (see measuredVertexLoad).
  */
 const CORE_NODE_POSITIONS: ReadonlyArray<readonly [number, number, number]> = (() => {
   const h = 2.6
@@ -512,14 +513,25 @@ export async function createShowcaseScene(
   // One tier must serve both stages (three compiles vertex and
   // fragment at the same effective precision tier). Precision 0
   // is a valid format three compiles with — only a missing
-  // format (null / non-number precision) is unusable.
-  const precisionOk = [gl.HIGH_FLOAT, gl.MEDIUM_FLOAT].some((tier) =>
-    [gl.VERTEX_SHADER, gl.FRAGMENT_SHADER].every((stage) => {
-      const format = gl.getShaderPrecisionFormat(stage, tier)
-      return format !== null && typeof format.precision === 'number'
-    }),
-  )
-  if (!precisionOk) {
+  // format (null / non-number precision) is unusable. Wrapped:
+  // a degraded driver may throw from getContext /
+  // getShaderPrecisionFormat itself, and that must classify as
+  // no-webgl, never escape as an untyped error before compile.
+  const hasUsablePrecision = (
+    context: WebGLRenderingContext | WebGL2RenderingContext,
+  ): boolean => {
+    try {
+      return [context.HIGH_FLOAT, context.MEDIUM_FLOAT].some((tier) =>
+        [context.VERTEX_SHADER, context.FRAGMENT_SHADER].every((stage) => {
+          const format = context.getShaderPrecisionFormat(stage, tier)
+          return format !== null && typeof format.precision === 'number'
+        }),
+      )
+    } catch {
+      return false
+    }
+  }
+  if (!hasUsablePrecision(gl)) {
     renderer.dispose()
     throw new SceneWebGLUnavailableError('WebGL shader precision format unavailable')
   }
@@ -685,7 +697,17 @@ export async function createShowcaseScene(
     canvas.removeEventListener('webglcontextrestored', onContextRestored)
     window.removeEventListener('resize', onDensityChange)
     densityQuery?.removeEventListener('change', onDensityChange)
+    // A degraded precision format surfaces here as three's own
+    // TypeError dereferencing `getShaderPrecisionFormat(...)`
+    // during compile — the exact failure the probe exists to
+    // pre-empt. Re-probe before disposing (dispose keeps the
+    // context alive) and classify it no-webgl; anything else
+    // keeps its original error and the mount's 'failed' path.
+    const precisionStillUsable = hasUsablePrecision(gl)
     renderer.dispose()
+    if (!precisionStillUsable) {
+      throw new SceneWebGLUnavailableError('WebGL shader precision format unavailable')
+    }
     throw error
   }
   // Creation settled: forward a loss that landed during the
@@ -725,6 +747,9 @@ export async function createShowcaseScene(
   let lastCubeTimeSec: number | undefined
   let pingStartAmbient = -10
   const anchorScratch = new THREE.Vector3()
+  const camDirScratch = new THREE.Vector3()
+  const camPosScratch = new THREE.Vector3()
+  const toAnchorScratch = new THREE.Vector3()
   const pingQuatScratch = new THREE.Quaternion()
   // Scratch pick objects reused across calls: picking runs on the
   // pointermove hot path. `pickHit` itself never escapes
@@ -741,16 +766,21 @@ export async function createShowcaseScene(
   // racing second pick would then observe corrupted coordinates.
   const pickLocal = new THREE.Vector3()
   const pickWorldPoint = (nx: number, ny: number): THREE.Vector3 | null => {
-    // Use the matrixWorld values from the last render — the frame
-    // actually shown. `getWorldDirection`/`worldToLocal` refresh
-    // only their own ancestor chains. A full-graph
-    // `scene.updateMatrixWorld(true)` here ran on every
-    // pointermove (reticle hover), forcing a scene traversal per
-    // mousemove event.
+    // Refresh the whole graph first: `update()` mutates orbit,
+    // drift, pitch, dolly and machine.rotation every frame, and
+    // picks run from pointer events between renders.
+    // `getWorldDirection`/`worldToLocal` refresh only their own
+    // ancestor chains, so without this the ray, plane and
+    // local-space conversion disagree about the current pose.
+    // Picks are coalesced to one per frame by callers (reticle
+    // rAF / click), so the traversal is bounded.
+    scene.updateMatrixWorld(true)
     pickNdc.set(nx, ny)
     pickRaycaster.setFromCamera(pickNdc, camera)
-    // Plane through the field centre, facing the camera.
+    // Plane through the field centre (the machine group's world
+    // position, not a hard-coded origin), facing the camera.
     camera.getWorldDirection(pickNormal)
+    machine.getWorldPosition(pickOrigin)
     pickPlane.setFromNormalAndCoplanarPoint(pickNormal, pickOrigin)
     const hit = pickRaycaster.ray.intersectPlane(pickPlane, pickHit)
     // Fresh copy: returning the shared `pickHit` scratch would let
@@ -816,8 +846,12 @@ export async function createShowcaseScene(
 
   /**
    * Measured thread load from the pool's own counters: busy
-   * threads (index < active) light their nodes at full, the
-   * next node carries the queue pressure, the rest idle dim.
+   * threads (index < active) light their node block at full, the
+   * next thread's block carries the queue pressure, the rest
+   * idle dim. Threads map proportionally onto the 32 nodes
+   * (thread = floor(node * threads / 32); identity at 32
+   * threads, so thread i lights node i there) — not `i % threads`,
+   * which would light every `threads`-th node per busy thread.
    * No stats (fallback backend) → a calm idle baseline.
    */
   const measuredVertexLoad = (): ReadonlyArray<number> => {
@@ -826,7 +860,7 @@ export async function createShowcaseScene(
     const active = stats?.active ?? 0
     const queued = stats?.queueDepth ?? 0
     for (let i = 0; i < scratchLoad.length; i++) {
-      const thread = i % threads
+      const thread = Math.floor((i * threads) / scratchLoad.length)
       scratchLoad[i] =
         thread < active ? 1 : thread === active && queued > 0 ? 0.5 : stats === null ? 0.12 : 0.18
     }
@@ -912,13 +946,21 @@ export async function createShowcaseScene(
       const h = canvas.clientHeight || 1
       const points: SceneAnchorPoint[] = []
       const push = (key: string, target: THREE.Object3D): void => {
+        camera.updateMatrixWorld()
         target.getWorldPosition(anchorScratch)
+        // `project` divides by w, so behind-camera points can
+        // mirror x/y yet still report z<1. Front is decided by
+        // the anchor lying along the camera's forward direction.
+        camera.getWorldPosition(camPosScratch)
+        camera.getWorldDirection(camDirScratch)
+        const front =
+          toAnchorScratch.subVectors(anchorScratch, camPosScratch).dot(camDirScratch) > 0
         anchorScratch.project(camera)
         points.push({
           key,
           x: (anchorScratch.x * 0.5 + 0.5) * w,
           y: (-anchorScratch.y * 0.5 + 0.5) * h,
-          front: anchorScratch.z < 1,
+          front: front && anchorScratch.z < 1,
         })
       }
       push('core', rig.anchors.core)
@@ -1005,7 +1047,13 @@ export async function createShowcaseScene(
     },
     settleIntro(): void {
       ambient = Math.max(ambient, 12)
-      lastTimeSec = 0
+      // Reset both clocks to "no previous sample" (next update /
+      // setCubes sees dt=0) instead of 0: a later update(t) with
+      // t=page-age would otherwise derive dt=t-0 clamped to
+      // MAX_DT and spuriously advance ambient/cubeClock. Keeps
+      // settleIntro idempotent at any call time.
+      lastTimeSec = undefined
+      lastCubeTimeSec = undefined
       dolly.position.z = 7 * Math.exp(-ambient * 0.5)
     },
     resize(): void {
@@ -1026,6 +1074,10 @@ export async function createShowcaseScene(
       // single dispose site for every InstancedMesh (cube field,
       // thread nodes, shell beams/nodes) — pre-disposing `cubes` /
       // `rig.nodes` here would double-dispose them.
+      // Shared materials/geometries (e.g. the one edge material on
+      // every solid's EdgesGeometry lines) dispose exactly once.
+      const disposedGeometries = new Set<THREE.BufferGeometry>()
+      const disposedMaterials = new Set<THREE.Material>()
       scene.traverse((child) => {
         // Every InstancedMesh (cube field, thread nodes, and the 12
         // shell beam/node meshes) must release its instanceMatrix
@@ -1034,16 +1086,16 @@ export async function createShowcaseScene(
           child.dispose()
         }
         const mesh = child as THREE.Mesh
-        if (mesh.geometry) {
+        if (mesh.geometry && !disposedGeometries.has(mesh.geometry)) {
+          disposedGeometries.add(mesh.geometry)
           mesh.geometry.dispose()
         }
         const mat = mesh.material as THREE.Material | THREE.Material[] | undefined
-        if (Array.isArray(mat)) {
-          for (const m of mat) {
+        for (const m of Array.isArray(mat) ? mat : mat ? [mat] : []) {
+          if (!disposedMaterials.has(m)) {
+            disposedMaterials.add(m)
             m.dispose()
           }
-        } else if (mat) {
-          mat.dispose()
         }
       })
       rig.materials.shadow.map?.dispose()

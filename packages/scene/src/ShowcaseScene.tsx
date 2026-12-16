@@ -84,6 +84,35 @@ function afterFirstPaint(): Promise<void> {
   return promise
 }
 
+/**
+ * Cheap synchronous WebGL probe on a throwaway canvas, run BEFORE
+ * dynamically importing three/animejs: construction, compile and
+ * the precision dereference inside three must never be the first
+ * thing to discover a degraded driver. Any throw / missing
+ * context / missing precision format is simply `false`, and the
+ * probe context is released via WEBGL_lose_context.
+ */
+function webglAvailable(): boolean {
+  try {
+    const probe = document.createElement('canvas')
+    const ctx = (probe.getContext('webgl2') ??
+      probe.getContext('webgl')) as WebGLRenderingContext | WebGL2RenderingContext | null
+    if (!ctx) {
+      return false
+    }
+    const precisionOk = [ctx.HIGH_FLOAT, ctx.MEDIUM_FLOAT].some((tier) =>
+      [ctx.VERTEX_SHADER, ctx.FRAGMENT_SHADER].every((stage) => {
+        const format = ctx.getShaderPrecisionFormat(stage, tier)
+        return format !== null && typeof format.precision === 'number'
+      }),
+    )
+    ctx.getExtension('WEBGL_lose_context')?.loseContext()
+    return precisionOk
+  } catch {
+    return false
+  }
+}
+
 /** Low-power signals for the bench's step-down tier. */
 function lowPowerDevice(): boolean {
   const cores = navigator.hardwareConcurrency
@@ -252,6 +281,13 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       if (cancelled) {
         return
       }
+      if (!webglAvailable()) {
+        setPartial({ status: 'no-webgl' })
+        pushNotes(
+          standingNote(currentNotes, 'WebGL unavailable — showing the static hero.'),
+        )
+        return
+      }
 
       // Lazy-motion exception to static imports (playbook rule 9):
       // three + animejs load here, after first paint, with honest
@@ -288,6 +324,9 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       // context callback fires through this holder so it never
       // touches a not-yet-initialised binding.
       let restoredRepaint: (() => void) | null = null
+      // projectLabels wired beside restoredRepaint (same late-binding
+      // reason): positioned again after the ready commit mounts labels.
+      let deferredProjectLabels: (() => void) | null = null
       // Restore seen before `restoredRepaint` is wired (e.g. during
       // the `createShowcaseScene` await, when `activeScene` is
       // still null or labels/cubes are not yet repaintable):
@@ -315,12 +354,28 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
               return
             }
             if (contextLost || !activeScene || !restoredRepaint) {
+              // A re-loss raced the repaint: stay on the fallback
+              // (never a cleared canvas under `ready`); the next
+              // restore — or the frame loop's restorePending
+              // replay — reschedules this repaint.
               restorePending = true
+              setPartial({ status: 'no-webgl' })
               return
             }
             restorePending = false
             activeScene.resize()
             restoredRepaint()
+            // Ready only now that pixels are drawn; labels mount on
+            // this commit, so position them once it lands.
+            setPartial({ status: 'ready' })
+            restoreRaf = requestAnimationFrame(() => {
+              restoreRaf = requestAnimationFrame(() => {
+                restoreRaf = 0
+                if (!cancelled && !contextLost) {
+                  deferredProjectLabels?.()
+                }
+              })
+            })
           })
         })
       }
@@ -335,10 +390,10 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
           },
           onContextRestored: () => {
             contextLost = false
-            setPartial({ status: 'ready' })
-            // Never resize/repaint synchronously: React has not
-            // committed the ready labels yet, and a bare resize
-            // clears the buffer the deferred repaint must redraw.
+            // Never flip to ready or resize/repaint synchronously:
+            // ready is set inside the deferred callback only after
+            // the repaint draws, so no frame shows a cleared
+            // canvas under a ready status.
             scheduleRestoredRepaint()
           },
         })
@@ -394,6 +449,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
           el.style.transform = `translate3d(${point.x}px, ${point.y - height / 2 - 10}px, 0) translateX(-50%)`
         }
       }
+      deferredProjectLabels = projectLabels
 
       // The reduced-motion still: one painted frame, no loop. The
       // scene's resize clears the drawing buffer without rendering,
@@ -476,8 +532,10 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       // resize and scroll (the sticky stage moves with scroll) —
       // never per pointermove.
       let canvasRect: DOMRect | null = null
+      let canvasRectScrollY = -1
       const refreshCanvasRect = (): void => {
         canvasRect = canvas.getBoundingClientRect()
+        canvasRectScrollY = window.scrollY || window.pageYOffset
       }
       const applyScrub = (): void => {
         scrubQueued = false
@@ -495,6 +553,9 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         scrubTarget = Math.max(0, Math.min(1, (y - top) / range))
       }
       onScroll = () => {
+        // Synchronous rect refresh: pointermoves ahead of the
+        // queued applyScrub rAF must not read the pre-scroll rect.
+        refreshCanvasRect()
         if (!scrubQueued) {
           scrubQueued = true
           requestAnimationFrame(applyScrub)
@@ -550,7 +611,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       canvas.addEventListener('pointerleave', onCanvasLeave)
 
       onPointer = (event: PointerEvent) => {
-        if (!canvasRect) {
+        if (!canvasRect || (window.scrollY || window.pageYOffset) !== canvasRectScrollY) {
           refreshCanvasRect()
         }
         const rect = canvasRect
@@ -591,7 +652,17 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
             if (!resolveReticle() || !reticleEl || !reticleCoordsEl) {
               return
             }
-            const { rect: r } = pending
+            // Fresh rect at paint time (layout may have shifted
+            // since the pointermove): recompute NDC/inside-check
+            // from the client coords instead of the stale pending rect.
+            refreshCanvasRect()
+            const r = canvasRect ?? pending.rect
+            const nx =
+              r.width === 0 ? pending.nx : ((pending.clientX - r.left) / r.width) * 2 - 1
+            const ny =
+              r.height === 0
+                ? pending.ny
+                : -(((pending.clientY - r.top) / r.height) * 2 - 1)
             const inside =
               pending.clientX >= r.left &&
               pending.clientX <= r.right &&
@@ -599,7 +670,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
               pending.clientY <= r.bottom
             reticleEl.style.visibility = inside ? 'visible' : 'hidden'
             if (inside) {
-              const picked = active.pickFieldPoint(pending.nx, pending.ny)
+              const picked = active.pickFieldPoint(nx, ny)
               if (picked === null) {
                 reticleEl.style.visibility = 'hidden'
               } else {
@@ -686,7 +757,13 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         window.addEventListener(type, onWakeInput, { passive: true })
       }
       idleTimer = window.setInterval(() => {
-        if (reducedMotion || cancelled || asleep || document.hidden || controlsRef.current.paused) {
+        if (document.hidden || controlsRef.current.paused) {
+          // Interest counted as activity during the gap, so
+          // returning does not sleep immediately on stale input age.
+          lastInputAt = performance.now()
+          return
+        }
+        if (reducedMotion || cancelled || asleep) {
           return
         }
         if (performance.now() - lastInputAt > 6000) {
@@ -714,6 +791,11 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         if (!visible || document.hidden || asleep || contextLost) {
           return
         }
+        // Replay a restore repaint deferred by a raced re-loss:
+        // restoreRaf!==0 while one is already scheduled.
+        if (restorePending && activeScene && restoredRepaint && restoreRaf === 0) {
+          scheduleRestoredRepaint()
+        }
         const controls = controlsRef.current
         if (controls.paused) {
           // Frozen: no beats, no ambient advance — render nothing new.
@@ -739,6 +821,19 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
               if (cancelled || beat.backend === 'dropped') {
                 return
               }
+              // In-flight when sleep/pause/hide/loss began: drop it
+              // rather than render and advance cubeClock while the
+              // stage is supposed to be frozen; the next awake
+              // frame issues a fresh beat.
+              if (
+                asleep ||
+                controlsRef.current.paused ||
+                contextLost ||
+                document.hidden ||
+                !visible
+              ) {
+                return
+              }
               if (beatFailureNoted) {
                 // A successful beat clears ONLY the failure slot
                 // (F-21) — standing notes (low-power step-down,
@@ -752,6 +847,15 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
             })
             .catch((error: unknown) => {
               beatPending = false
+              if (
+                asleep ||
+                controlsRef.current.paused ||
+                contextLost ||
+                document.hidden ||
+                !visible
+              ) {
+                return
+              }
               beatFailureNoted = true
               pushNotes(
                 failureNote(
