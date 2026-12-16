@@ -767,12 +767,15 @@ export class AsyncInsertBuilder<T extends TableDef> {
 
   async run(): Promise<RunResult> {
     const runAll = async (): Promise<RunResult> => {
-      let result: RunResult = { changes: 0, lastInsertRowid: 0 }
+      let changes = 0
+      let lastInsertRowid = 0
       for (const row of this.#rows) {
         const statement = insertStatement(this.#table, row as Record<string, SqlValue>)
-        result = await this.#db.run(statement.sql, statement.params)
+        const result = await this.#db.run(statement.sql, statement.params)
+        changes += result.changes
+        lastInsertRowid = result.lastInsertRowid
       }
-      return result
+      return { changes, lastInsertRowid }
     }
     // Atomic batch (F-3): mirror the sync InsertBuilder — wrap in a
     // transaction (nested calls join via savepoint) so a failure on

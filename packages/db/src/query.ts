@@ -104,8 +104,33 @@ export interface Statement {
   readonly params: ReadonlyArray<SqlValue>
 }
 
+/** Rebuild a qualified name from validated table/name (as sortOrder does); never trust a caller-supplied `qualified` string. A legacy stub carrying only a fully-quoted `"table"."column"` qualified is parsed and rebuilt. */
+function qualifiedColumn(ref: ColumnRef<unknown>): string {
+  if (
+    typeof ref?.table === 'string' &&
+    ref.table.length > 0 &&
+    typeof ref?.name === 'string' &&
+    ref.name.length > 0
+  ) {
+    return `${quoteIdentifier(ref.table)}.${quoteIdentifier(ref.name)}`
+  }
+  const m =
+    typeof ref?.qualified === 'string'
+      ? /^"((?:[^"]|"")*)"\."((?:[^"]|"")*)"$/.exec(ref.qualified)
+      : null
+  if (!m) {
+    throw new Error('Invalid column reference')
+  }
+  const table = (m[1] as string).replaceAll('""', '"')
+  const name = (m[2] as string).replaceAll('""', '"')
+  if (table.length === 0 || name.length === 0) {
+    throw new Error('Invalid column reference')
+  }
+  return `${quoteIdentifier(table)}.${quoteIdentifier(name)}`
+}
+
 function comparison<T>(ref: ColumnRef<T>, operator: string, value: T): Condition {
-  return makeCondition(`${ref.qualified} ${operator} ?`, [value as SqlValue])
+  return makeCondition(`${qualifiedColumn(ref)} ${operator} ?`, [value as SqlValue])
 }
 
 export function eq<T>(ref: ColumnRef<T>, value: T): Condition {
@@ -133,31 +158,32 @@ export function lte<T>(ref: ColumnRef<T>, value: T): Condition {
 }
 
 export function like(ref: ColumnRef<string>, pattern: string): Condition {
-  return makeCondition(`${ref.qualified} LIKE ?`, [pattern])
+  return makeCondition(`${qualifiedColumn(ref)} LIKE ?`, [pattern])
 }
 
 export function isNull<T>(ref: ColumnRef<T>): Condition {
-  return makeCondition(`${ref.qualified} IS NULL`, [])
+  return makeCondition(`${qualifiedColumn(ref)} IS NULL`, [])
 }
 
 export function isNotNull<T>(ref: ColumnRef<T>): Condition {
-  return makeCondition(`${ref.qualified} IS NOT NULL`, [])
+  return makeCondition(`${qualifiedColumn(ref)} IS NOT NULL`, [])
 }
 
 /** Membership test. An empty value list matches nothing (`1 = 0`). */
 export function inList<T>(ref: ColumnRef<T>, values: ReadonlyArray<T>): Condition {
+  const qualified = qualifiedColumn(ref)
   if (values.length === 0) {
     return makeCondition('1 = 0', [])
   }
   return makeCondition(
-    `${ref.qualified} IN (${values.map(() => '?').join(', ')})`,
+    `${qualified} IN (${values.map(() => '?').join(', ')})`,
     values.map((value) => value as SqlValue),
   )
 }
 
 /** Column-to-column equality, the usual join predicate: `"a"."x" = "b"."y"`. */
 export function onEq<T>(left: ColumnRef<T>, right: ColumnRef<T>): Condition {
-  return makeCondition(`${left.qualified} = ${right.qualified}`, [])
+  return makeCondition(`${qualifiedColumn(left)} = ${qualifiedColumn(right)}`, [])
 }
 
 export function and(...conditions: Array<Condition>): Condition {
@@ -615,11 +641,14 @@ export class InsertBuilder<T extends TableDef> {
 
   run(): RunResult {
     const runAll = (): RunResult => {
-      let result: RunResult = { changes: 0, lastInsertRowid: 0 }
+      let changes = 0
+      let lastInsertRowid = 0
       for (const row of this.#rows) {
-        result = this.#insertOne(row)
+        const result = this.#insertOne(row)
+        changes += result.changes
+        lastInsertRowid = result.lastInsertRowid
       }
-      return result
+      return { changes, lastInsertRowid }
     }
     return this.#db.transaction(runAll)
   }

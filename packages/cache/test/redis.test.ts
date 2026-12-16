@@ -484,6 +484,123 @@ describe('redis expiration accounting on replace (F-2)', () => {
   })
 })
 
+describe('review round1 regressions (F-15/F-17/F-18)', () => {
+  const entryKey = (key: string) =>
+    `katalyst:cache:v:${Buffer.from(key, 'utf8').toString('base64url')}`
+  const tagKey = (tag: string) =>
+    `katalyst:cache:t:${Buffer.from(tag, 'utf8').toString('base64url')}`
+
+  it('CAS-deletes reordered/extra-field envelopes via delete/invalidateTag/expiry (F-15)', async () => {
+    const executor = createFakeRedis()
+    const clock = createFakeClock()
+    const cache = createRedisCache({ executor, clock })
+    await executor.execute([
+      'SET',
+      entryKey('k'),
+      '{ "t": ["gone"], "x": 1, "e": null, "v": "\\"hi\\"" }',
+    ])
+    await executor.execute(['SADD', tagKey('gone'), 'k'])
+    expect(await cache.delete('k')).toBe(true)
+    expect(await executor.execute(['GET', entryKey('k')])).toBeNull()
+    await executor.execute([
+      'SET',
+      entryKey('k2'),
+      '{ "e": null, "extra": true, "v": "\\"hi2\\"", "t": ["gone"] }',
+    ])
+    await executor.execute(['SADD', tagKey('gone'), 'k2'])
+    expect(await cache.invalidateTag('gone')).toBe(1)
+    expect(await executor.execute(['GET', entryKey('k2')])).toBeNull()
+    await executor.execute([
+      'SET',
+      entryKey('k3'),
+      '{ "v": "\\"old\\"", "z": 9, "t": [], "e": 1699999999999 }',
+    ])
+    expect(await cache.get('k3')).toBeUndefined()
+    expect(await executor.execute(['GET', entryKey('k3')])).toBeNull()
+    expect(cache.stats().expirations).toBeGreaterThanOrEqual(1)
+  })
+
+  it('dead set does not count an eviction when a concurrent re-set wins the CAS (F-17)', async () => {
+    const fake = createFakeRedis()
+    let armed = false
+    let snapshotRaw = ''
+    const executor: RedisExecutor = {
+      async execute(args) {
+        if (armed && args[0] === 'GET' && args[1] === entryKey('k')) {
+          armed = false
+          await fake.execute([
+            'SET',
+            entryKey('k'),
+            JSON.stringify({ v: '"new"', e: null, t: [] }),
+          ])
+          return snapshotRaw
+        }
+        return fake.execute(args)
+      },
+    }
+    const cache = createRedisCache({ executor })
+    await cache.set('k', 'old')
+    snapshotRaw = (await fake.execute(['GET', entryKey('k')])) as string
+    const before = cache.stats().evictions
+    armed = true
+    await cache.set('k', 'dead', { ttlMs: 0 })
+    expect(cache.stats().evictions).toBe(before)
+    expect(await cache.get('k')).toBe('new')
+  })
+
+  it('leader GET-lock error after factory propagates as a transport error (F-18)', async () => {
+    const fake = createFakeRedis()
+    let armed = true
+    const executor: RedisExecutor = {
+      execute(args) {
+        if (armed && args[0] === 'GET' && String(args[1]).includes(':lock:')) {
+          armed = false
+          return Promise.reject(new Error('transient redis failure'))
+        }
+        return fake.execute(args)
+      },
+    }
+    const cache = createRedisCache({ executor })
+    let calls = 0
+    await expect(
+      cache.getOrSet('k', () => {
+        calls += 1
+        return 'x'
+      }),
+    ).rejects.toThrow('transient redis failure')
+    expect(calls).toBe(1)
+  })
+
+  it('waiter lock-poll GET error propagates instead of leader-failed (F-18)', async () => {
+    const fake = createFakeRedis()
+    let armed = true
+    const executor: RedisExecutor = {
+      execute(args) {
+        if (armed && args[0] === 'GET' && String(args[1]).includes(':lock:')) {
+          armed = false
+          return Promise.reject(new Error('transient redis failure'))
+        }
+        return fake.execute(args)
+      },
+    }
+    const leader = createRedisCache({ executor })
+    const waiter = createRedisCache({ executor })
+    const leading = leader.getOrSet('k', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      return 'v'
+    })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    let waiterRan = false
+    const waited = waiter.getOrSet('k', () => {
+      waiterRan = true
+      return 'waiter'
+    })
+    await expect(waited).rejects.toThrow('transient redis failure')
+    await expect(leading).resolves.toBe('v')
+    expect(waiterRan).toBe(false)
+  })
+})
+
 describe('cross-instance leader failure (F-6)', () => {
   it('a waiter behind a failed leader fails closed and never runs factory', async () => {
     const executor = createFakeRedis()

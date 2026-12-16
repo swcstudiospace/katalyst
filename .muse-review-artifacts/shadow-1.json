@@ -1,0 +1,364 @@
+{
+  "briefHash": "a4a782fa6ffef41728bde867d9e2ec7f9305412620c3dd61d35f14ea160785fe",
+  "verdict": {
+    "briefHash": "a4a782fa6ffef41728bde867d9e2ec7f9305412620c3dd61d35f14ea160785fe",
+    "repo": "swcstudiospace/katalyst",
+    "pr": 35,
+    "headSha": "dffb05232de68d0de2c8306258c1843849f247eb",
+    "round": 1,
+    "score": {
+      "score": 0,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 5,
+      "openMinors": 0,
+      "openNits": 0,
+      "minorDeduction": 0,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "dffb05232de68d0de2c8306258c1843849f247eb",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Redis getOrSet cross-instance waiter can throw 'leader failed' after a successful leader stores undefined: the acquired-lock path checks only #peek (which reports cached undefined as a miss) and sawLe",
+        "body": "Redis getOrSet cross-instance waiter can throw 'leader failed' after a successful leader stores undefined: the acquired-lock path checks only #peek (which reports cached undefined as a miss) and sawLeader, without the raw re-read used in the lock-vanished path, so a release between GET lock and SET NX bypasses the stored-undefined return.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "dffb05232de68d0de2c8306258c1843849f247eb",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Redis dead-TTL and maxEntries<=0 store paths pass a possibly undefined snapshot to #remove; #remove(key, undefined) re-reads and deletes whatever entry is current rather than the already-read envelope",
+        "body": "Redis dead-TTL and maxEntries<=0 store paths pass a possibly undefined snapshot to #remove; #remove(key, undefined) re-reads and deletes whatever entry is current rather than the already-read envelope, so it can delete a concurrent replacement. When an envelope was read but CAS removal returns false, expiration/eviction is still counted from the stale snapshot.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "dffb05232de68d0de2c8306258c1843849f247eb",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "MemoryCache.set retains options.tags by reference; mutating that array after set alters entry.tags without updating #tagIndex, so later invalidateTag/removal can leave stale tag membership or fail to ",
+        "body": "MemoryCache.set retains options.tags by reference; mutating that array after set alters entry.tags without updating #tagIndex, so later invalidateTag/removal can leave stale tag membership or fail to invalidate under the mutated tag. The Redis adapter copies and dedupes tags.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "dffb05232de68d0de2c8306258c1843849f247eb",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "S3 #checked treats every GET/HEAD/DELETE 404 as a missing key, including NoSuchBucket, so get/stat return null and delete returns false for a nonexistent or misconfigured bucket instead of surfacing s",
+        "body": "S3 #checked treats every GET/HEAD/DELETE 404 as a missing key, including NoSuchBucket, so get/stat return null and delete returns false for a nonexistent or misconfigured bucket instead of surfacing s3_error; the GET error body/code is never inspected.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 35,
+        "headSha": "dffb05232de68d0de2c8306258c1843849f247eb",
+        "kind": "security",
+        "severity": "major",
+        "provenance": "panel:security",
+        "location": {
+          "path": "packages/db/src/postgres.ts",
+          "lineStart": 549,
+          "side": "RIGHT"
+        },
+        "title": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become",
+        "body": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become SQL text.\n\nMatched line: `await this.#client.query(`SAVEPOINT ${name}`)`",
+        "evidence": "Opengrep 2.1.0, rule corpus v1; CWE-89: Improper Neutralization of Special Elements used in an SQL Command",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "3 parts across 13 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 4 confidence 0.62"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: ‘claude’: No such file or directory"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "4 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "4 finding(s) from 4 match(es) on added lines (13 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "0 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/katalyst/katalyst (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nrun ended with Failed: model did not reach a terminal state within 1 step(s))"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797437368961,
+    "signature": "9d6690ecd49ecc943a5e4fd9c0d11f91b9b261ce6fb96c2c1ec1d5fc8476f940"
+  },
+  "panelScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 5,
+    "openMinors": 0,
+    "openNits": 0,
+    "minorDeduction": 0,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "4 finding(s) from 4 match(es) on added lines (13 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "0 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [
+      "packages/db/src/postgres.ts|security|A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpol"
+    ],
+    "panelOnly": [
+      "|correctness|MemoryCache.set retains options.tags by reference; mutating that array after set alters entry.tags without updating #tag",
+      "|correctness|Redis dead-TTL and maxEntries<=0 store paths pass a possibly undefined snapshot to #remove; #remove(key, undefined) re-r",
+      "|correctness|Redis getOrSet cross-instance waiter can throw 'leader failed' after a successful leader stores undefined: the acquired-",
+      "|correctness|S3 #checked treats every GET/HEAD/DELETE 404 as a missing key, including NoSuchBucket, so get/stat return null and delet"
+    ],
+    "incumbentOnly": [
+      "packages/cache/src/redis.ts|correctness|#setImpl dead-TTL and zero-capacity branches count expirations/evictions from the pre-read `old` envelope regardless of ",
+      "packages/cache/src/redis.ts|correctness|Cross-instance lock polling treats any GET-lock error as lockAlive===null (`.catch(() => null)`) and then throws 'Cache ",
+      "packages/cache/src/redis.ts|correctness|RedisCacheImpl.#remove(key, envelope) CAS-deletes using JSON.stringify(reconstructed envelope) as the expected raw value",
+      "packages/db/src/postgres.ts|correctness|AsyncInsertBuilder.run()/Sync InsertBuilder.run() now wrap the batch in a transaction, but return only the last row's Ru",
+      "packages/db/src/query.ts|security|Comparison helpers interpolate ref.qualified verbatim (comparison() used by eq/gt/gte/lt/lte/ne, plus like/isNull/isNotN"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 4,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 1,
+      "precision": 1,
+      "recall": 0.16666666666666666
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/katalyst-35-dffb05232de6",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

@@ -119,6 +119,49 @@ function isCorruptEntryError(error: unknown): boolean {
   return error instanceof CorruptEntryError
 }
 
+function parseEnvelope(raw: string, key: string): Envelope {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new CorruptEntryError(`Redis cache entry for "${key}" is corrupt (invalid JSON envelope)`)
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new CorruptEntryError(`Redis cache entry for "${key}" is corrupt (non-object envelope)`)
+  }
+  const env = parsed as Partial<Envelope>
+  const valid =
+    'v' in env &&
+    'e' in env &&
+    't' in env &&
+    ((typeof env.v === 'string' && env.u === undefined) || (env.v === null && env.u === 1)) &&
+    (env.e === null || typeof env.e === 'number') &&
+    Array.isArray(env.t) &&
+    env.t.every((tag) => typeof tag === 'string') &&
+    (env.o === undefined || typeof env.o === 'string')
+  if (!valid) {
+    throw new CorruptEntryError(`Redis cache entry for "${key}" is corrupt (invalid envelope shape)`)
+  }
+  return {
+    v: env.v as string | null,
+    ...(env.u === 1 ? { u: 1 as const } : {}),
+    e: env.e as number | null,
+    t: [...(env.t as Array<string>)],
+    ...(typeof env.o === 'string' ? { o: env.o } : {}),
+  }
+}
+
+function envelopeEquals(a: Envelope, b: Envelope): boolean {
+  return (
+    a.v === b.v &&
+    a.u === b.u &&
+    a.e === b.e &&
+    a.o === b.o &&
+    a.t.length === b.t.length &&
+    a.t.every((tag, i) => tag === b.t[i])
+  )
+}
+
 class RedisCacheImpl implements RedisCache {
   readonly #executor: RedisExecutor
   readonly #prefix: string
@@ -179,44 +222,7 @@ class RedisCacheImpl implements RedisCache {
     if (raw === null) {
       return undefined
     }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(raw)
-    } catch {
-      // Corruption/foreign data under our key: surface it, never
-      // silently delete-and-miss (which also destroys evidence).
-      throw new CorruptEntryError(
-        `Redis cache entry for "${key}" is corrupt (invalid JSON envelope)`,
-      )
-    }
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      throw new CorruptEntryError(`Redis cache entry for "${key}" is corrupt (non-object envelope)`)
-    }
-    const env = parsed as Partial<Envelope>
-    // Strict envelope shape (F-9): missing/wrong-type v/e/t, or a
-    // v/u combination our writers never produce, is corruption —
-    // delete the foreign value instead of defaulting to a miss-hit.
-    const valid =
-      'v' in env &&
-      'e' in env &&
-      't' in env &&
-      ((typeof env.v === 'string' && env.u === undefined) || (env.v === null && env.u === 1)) &&
-      (env.e === null || typeof env.e === 'number') &&
-      Array.isArray(env.t) &&
-      env.t.every((tag) => typeof tag === 'string') &&
-      (env.o === undefined || typeof env.o === 'string')
-    if (!valid) {
-      throw new CorruptEntryError(
-        `Redis cache entry for "${key}" is corrupt (invalid envelope shape)`,
-      )
-    }
-    return {
-      v: env.v as string | null,
-      ...(env.u === 1 ? { u: 1 as const } : {}),
-      e: env.e as number | null,
-      t: [...(env.t as Array<string>)],
-      ...(typeof env.o === 'string' ? { o: env.o } : {}),
-    }
+    return parseEnvelope(raw, key)
   }
 
   /** #readRaw with the one corrupt-tolerant policy shared by every store path: corrupt reads as absent, transport errors propagate. */
@@ -263,7 +269,22 @@ class RedisCacheImpl implements RedisCache {
     let env = envelope
     let expectedRaw: string | undefined
     if (env !== undefined) {
-      expectedRaw = JSON.stringify(env)
+      // CAS against the actual stored raw string (F-15): re-read and
+      // compare the parsed envelope, then DEL only that exact raw
+      // value. Re-stringifying `env` would miss stored envelopes
+      // differing only in key order/whitespace/extra fields.
+      const raw = asString(await this.#cmd('GET', this.#entryKey(key)))
+      if (raw === null) {
+        return this.#purgeRemoved(key, env, false)
+      }
+      let current: Envelope
+      try {
+        current = parseEnvelope(raw, key)
+      } catch {
+        return false
+      }
+      if (!envelopeEquals(current, env)) return false
+      expectedRaw = raw
     } else {
       const raw = asString(await this.#cmd('GET', this.#entryKey(key)))
       if (raw === null) {
@@ -439,10 +460,10 @@ class RedisCacheImpl implements RedisCache {
       // prior entry was itself already expired (F-1): removing a
       // live entry via an explicit dead set is a delete, not an expiry.
       const old = await this.#readRawTolerant(key)
-      await this.#remove(key, old)
-      if (old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
+      const removed = await this.#remove(key, old)
+      if (removed && old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
         this.#expirations += 1
-      } else if (old !== undefined) {
+      } else if (removed && old !== undefined) {
         this.#evictions += 1
       }
       return
@@ -470,10 +491,10 @@ class RedisCacheImpl implements RedisCache {
       // an expiration only when the prior entry was itself expired,
       // exactly once — mirroring the dead-ttl branch above and
       // MemoryCache, with no second purge path to double-count.
-      await this.#remove(key, old)
-      if (old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
+      const removed = await this.#remove(key, old)
+      if (removed && old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
         this.#expirations += 1
-      } else if (old !== undefined) {
+      } else if (removed && old !== undefined) {
         this.#evictions += 1
       }
       return
@@ -673,7 +694,7 @@ class RedisCacheImpl implements RedisCache {
           await new Promise((resolve) => setTimeout(resolve, 5))
           const after = await this.#peek<T>(key, { touch: false })
           if (after.found) return hit(after.value)
-          const lockAlive = asString(await this.#cmd('GET', lockKey).catch(() => null))
+          const lockAlive = asString(await this.#cmd('GET', lockKey))
           if (lockAlive === null) {
             // Observed a leader lock that vanished with no stored value: that
             // leader failed (F-15). This branch is reachable only after a failed
@@ -756,7 +777,7 @@ class RedisCacheImpl implements RedisCache {
                 `Cache lock for "${key}" was lost while factory ran; refusing to store`,
               )
             }
-            const currentLock = asString(await this.#cmd('GET', lockKey).catch(() => null))
+            const currentLock = asString(await this.#cmd('GET', lockKey))
             if (currentLock !== token) {
               throw new Error(
                 `Cache lock for "${key}" was lost while factory ran; refusing to store`,

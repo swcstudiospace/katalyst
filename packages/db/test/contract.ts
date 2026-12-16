@@ -216,6 +216,33 @@ export function describeDatabaseContract(name: string, makeDb: () => Database): 
       db.close()
     })
 
+    it('valuesMany run() sums changes; crafted qualified is rebuilt/rejected (F-16/F-19)', () => {
+      const db = makeDb()
+      const typed = createDb(db)
+      db.exec(users.createSql())
+      const result = typed
+        .insert(users)
+        .valuesMany([
+          { email: 'a@example.com', name: 'A' },
+          { email: 'b@example.com', name: 'B' },
+        ])
+        .run()
+      expect(result.changes).toBe(2)
+      const crafted = {
+        table: 'users',
+        name: 'id',
+        qualified: '"users"."id" = ? OR 1=1 --',
+      } as unknown as typeof users.c.id
+      expect(eq(crafted, 1).sql).toBe('"users"."id" = ?')
+      expect(onEq(crafted, users.c.id).sql).toBe('"users"."id" = "users"."id"')
+      const onlyQualified = {
+        qualified: '"users"."id" = ? OR 1=1 --',
+      } as unknown as typeof users.c.id
+      expect(() => eq(onlyQualified, 1)).toThrow('Invalid column reference')
+      expect(() => inList(onlyQualified, [1])).toThrow('Invalid column reference')
+      db.close()
+    })
+
     it('migrates from empty, idempotently, and rolls back step by step', () => {
       const db = makeDb()
       expect(migrate(db, fixtureMigrations).applied).toEqual(['0001', '0002', '0003'])
