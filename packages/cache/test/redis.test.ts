@@ -483,3 +483,25 @@ describe('redis expiration accounting on replace (F-2)', () => {
     expect(cache.stats().expirations).toBe(1)
   })
 })
+
+describe('cross-instance leader failure (F-6)', () => {
+  it('a waiter behind a failed leader fails closed and never runs factory', async () => {
+    const executor = createFakeRedis()
+    const clock = createFakeClock()
+    const leader = createRedisCache({ executor, clock })
+    const waiter = createRedisCache({ executor, clock })
+    const failing = leader.getOrSet('k', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      throw new Error('leader boom')
+    })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    let waiterRan = false
+    const waited = waiter.getOrSet('k', () => {
+      waiterRan = true
+      return 'waiter'
+    })
+    await expect(failing).rejects.toThrow('leader boom')
+    await expect(waited).rejects.toThrow(/failed without storing a value; retry the call/)
+    expect(waiterRan).toBe(false)
+  })
+})

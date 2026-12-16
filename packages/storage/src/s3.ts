@@ -29,12 +29,52 @@ export interface S3Response {
   headers: { get(name: string): string | null }
   arrayBuffer(): Promise<ArrayBuffer>
   text(): Promise<string>
+  /** Reads at most `maxBytes` of the body; resolves `undefined` when it is longer. */
+  textUpTo(maxBytes: number): Promise<string | undefined>
 }
 
 export type S3Fetch = (
   url: string,
   init: { method: string; headers: Record<string, string>; body?: Uint8Array },
 ) => Promise<S3Response>
+
+/**
+ * Platform `Response` behind the bounded-read contract the PUT probe needs.
+ * `textUpTo` cancels the body stream once it exceeds `maxBytes`, so an
+ * oversized or unbounded body is never buffered.
+ */
+function bindPlatformResponse(response: Response): S3Response {
+  return {
+    ok: response.ok,
+    status: response.status,
+    headers: response.headers,
+    arrayBuffer: () => response.arrayBuffer(),
+    text: () => response.text(),
+    textUpTo: async (maxBytes) => {
+      if (response.body === null) return ''
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let total = 0
+      let text = ''
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        total += value.byteLength
+        if (total > maxBytes) {
+          await reader.cancel()
+          return undefined
+        }
+        text += decoder.decode(value, { stream: true })
+      }
+      return text + decoder.decode()
+    },
+  }
+}
+
+const platformFetch: S3Fetch = (url, init) =>
+  (globalThis as { fetch: (u: string, i: unknown) => Promise<Response> })
+    .fetch(url, init)
+    .then(bindPlatformResponse)
 
 export interface S3StorageOptions {
   bucket: string
@@ -339,7 +379,7 @@ class S3Storage implements StorageAdapter {
       accessKeyId: options.accessKeyId,
       secretAccessKey: options.secretAccessKey,
       endpoint: `${endpointUrl.protocol}//${endpointUrl.host}${pathPrefix}`,
-      fetch: options.fetch ?? ((globalThis as { fetch: S3Fetch }).fetch as S3Fetch),
+      fetch: options.fetch ?? platformFetch,
       now: options.now ?? (() => new Date()),
     }
     this.#fetch = this.#options.fetch
@@ -489,10 +529,9 @@ class S3Storage implements StorageAdapter {
     // Only an anchored S3 error document counts (F-3): a legitimate
     // XML/binary 200 body mentioning <Error> anywhere is a success,
     // and a non-XML content-type body is never read as text at all.
-    // F-7: never force a full buffered read of a large XML 200 body
-    // (an error document is small; bound the probe by content-length),
-    // and a failed body read must not turn a server-committed PUT
-    // into a StorageError.
+    // F-14: an unknown (absent or chunked) length is probed too, read through
+    // textUpTo so at most the first 64 KiB is ever buffered; only a declared
+    // length over that bound skips the probe (F-7/F-10).
     const putContentType = response.headers.get('content-type')
     const looksXml =
       putContentType === null ||
@@ -501,16 +540,12 @@ class S3Storage implements StorageAdapter {
     const lengthHeader = response.headers.get('content-length')
     const declaredLength =
       lengthHeader === null || lengthHeader.trim() === '' ? Number.NaN : Number(lengthHeader)
-    // F-10: probe only under a finite declared bound (chunked/
-    // absent length reads nothing), and discard an over-bound
-    // actual body even if the declared length lied small.
-    const bodyTooLargeToProbe =
-      !Number.isFinite(declaredLength) || declaredLength < 0 || declaredLength > 64 * 1024
-    if (looksXml && !bodyTooLargeToProbe) {
+    const probeLimit = 64 * 1024
+    const declaredTooLarge = Number.isFinite(declaredLength) && declaredLength > probeLimit
+    if (looksXml && !declaredTooLarge) {
       let putBody: string | undefined
       try {
-        const read = await response.text()
-        putBody = read.length > 64 * 1024 ? undefined : read
+        putBody = await response.textUpTo(probeLimit)
       } catch {
         putBody = undefined
       }

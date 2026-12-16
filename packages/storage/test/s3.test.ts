@@ -32,6 +32,8 @@ function response(
         bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
       ),
     text: () => Promise.resolve(new TextDecoder().decode(bytes)),
+    textUpTo: (maxBytes) =>
+      Promise.resolve(bytes.byteLength > maxBytes ? undefined : new TextDecoder().decode(bytes)),
   }
 }
 
@@ -455,5 +457,27 @@ describe('s3 adapter signing', () => {
       fetch: mixed,
     })
     await expect(s.list()).resolves.toEqual(['a<b>c', 'xtail'])
+  })
+})
+
+describe('S3 PUT error-document probe with unknown length (F-14)', () => {
+  const base = { bucket: 'b', region: 'us-east-1', accessKeyId: 'k', secretAccessKey: 's' }
+  it('probes a chunked 200 body and rejects an S3 error document', async () => {
+    const chunkedError: S3Fetch = () =>
+      Promise.resolve(
+        response(200, '<Error><Code>AccessDenied</Code></Error>', {
+          'content-type': 'application/xml',
+        }),
+      )
+    const s3 = createS3Storage({ ...base, fetch: chunkedError })
+    await expect(s3.put('x.txt', 'hi')).rejects.toMatchObject({ code: 's3_error' })
+  })
+  it('does not buffer an unknown-length body beyond the probe bound', async () => {
+    const hugeChunked: S3Fetch = () =>
+      Promise.resolve(
+        response(200, `<Error>${'x'.repeat(70_000)}`, { 'content-type': 'application/xml' }),
+      )
+    const s3 = createS3Storage({ ...base, fetch: hugeChunked })
+    await expect(s3.put('x.txt', 'hi')).resolves.toMatchObject({ key: 'x.txt' })
   })
 })

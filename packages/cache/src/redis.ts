@@ -651,6 +651,9 @@ class RedisCacheImpl implements RedisCache {
         // sleeping: token churn must not keep waiters polling forever.
         const absoluteDeadline = Date.now() + 300_000
         let acquired = false
+        // F-6: set once a SET NX finds the lock held. A waiter that has seen a
+        // live leader must fail closed rather than run factory after its release.
+        let sawLeader = false
         for (;;) {
           const peeked = await this.#peek<T>(key, { touch: false })
           if (peeked.found) return hit(peeked.value)
@@ -660,6 +663,7 @@ class RedisCacheImpl implements RedisCache {
               acquired = true
               break
             }
+            sawLeader = true
           } catch (error) {
             // A Redis error is not "no lock" (F-4): fail closed
             // instead of running factory unlocked alongside a leader.
@@ -671,28 +675,24 @@ class RedisCacheImpl implements RedisCache {
           if (after.found) return hit(after.value)
           const lockAlive = asString(await this.#cmd('GET', lockKey).catch(() => null))
           if (lockAlive === null) {
-            // Observed a leader lock that vanished with no stored
-            // value: that leader failed (F-15). Share its failure
-            // instead of becoming a second leader for this cohort.
-            if (seenLockToken !== null) {
-              // The leader may have stored (especially a stored
-              // undefined, which #peek always reports as a miss) and
-              // released the lock after the post-sleep peek above:
-              // re-read the raw envelope before declaring failure.
-              const stored = await this.#readRawTolerant(key)
-              if (stored !== undefined && (stored.e === null || stored.e > this.#clock.now())) {
-                if (stored.u === 1) return hit(undefined as T)
-                try {
-                  return hit(JSON.parse(stored.v as string) as T)
-                } catch {
-                  // Unparseable value: fall through to leader failure.
-                }
+            // Observed a leader lock that vanished with no stored value: that
+            // leader failed (F-15). This branch is reachable only after a failed
+            // SET NX in this iteration, so a live leader was observed (F-6: fail
+            // closed, never a second leader for this cohort). The leader may have
+            // stored (especially a stored undefined, which #peek reports as a miss)
+            // and released after the post-sleep peek: re-read before declaring failure.
+            const stored = await this.#readRawTolerant(key)
+            if (stored !== undefined && (stored.e === null || stored.e > this.#clock.now())) {
+              if (stored.u === 1) return hit(undefined as T)
+              try {
+                return hit(JSON.parse(stored.v as string) as T)
+              } catch {
+                // Unparseable value: fall through to leader failure.
               }
-              throw new Error(
-                `Cache leader for "${key}" failed without storing a value; retry the call`,
-              )
             }
-            continue
+            throw new Error(
+              `Cache leader for "${key}" failed without storing a value; retry the call`,
+            )
           }
           // Only a token *change* (a new leader took over) renews
           // the inactivity deadline; the same leader renewing its
@@ -711,6 +711,14 @@ class RedisCacheImpl implements RedisCache {
         try {
           const peeked = await this.#peek<T>(key, { touch: false })
           if (peeked.found) return hit(peeked.value)
+          // F-6: this call already observed a live leader, and the lock is free
+          // now with no stored value: that leader failed. Fail closed (the lock is
+          // released by the outer finally) rather than run factory a second time.
+          if (sawLeader) {
+            throw new Error(
+              `Cache leader for "${key}" failed without storing a value; retry the call`,
+            )
+          }
           this.#misses += 1
           let renewTimer: ReturnType<typeof setInterval> | undefined
           let lockLost = false
