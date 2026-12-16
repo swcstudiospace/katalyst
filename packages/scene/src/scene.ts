@@ -45,12 +45,12 @@ import * as THREE from 'three'
 import { clampCubeCount, readShowcasePoolStats } from './cubeField'
 import { makeRng } from './formations'
 
-/** Brand: Charcoal-green stage ground (#0B1510 family). */
-export const CHARCOAL = 0x0b1510
-/** Brand: Emerald primary (#10B981). */
-export const GREEN = 0x10b981
-/** Brand: Emerald accent / catalyst glow (#34D399). */
-export const GREEN_ACCENT = 0x34d399
+/** Brand: charcoal stage ground (#1d1e22, packages/ui tokens). */
+export const CHARCOAL = 0x1d1e22
+/** Brand: Katalyst green primary (#10b050). */
+export const GREEN = 0x10b050
+/** Brand: Katalyst green accent / catalyst glow (#1cc05d). */
+export const GREEN_ACCENT = 0x1cc05d
 
 /** Emerald/charcoal-green inks for the lattice surfaces. */
 const INK = {
@@ -74,6 +74,16 @@ export interface SceneCounts {
   shellVertices: number
   /** Thread-core nodes lit by pool load (outer-shell vertices). */
   coreNodes: number
+  /**
+   * Legacy alias (pre-v0.5.1 consumers): the pointed thread-core
+   * nodes on the outer shell.
+   */
+  spikes: number
+  /**
+   * Legacy alias (pre-v0.5.1 consumers): rotating lattice segments
+   * (3 shells × 12 edge beams).
+   */
+  rotorSegments: number
 }
 
 /** One named model anchor projected to canvas CSS pixels. */
@@ -108,8 +118,9 @@ export interface ShowcaseScene {
    * Field-space point under a pointer position (NDC −1..1): the ray
    * through the pointer, intersected with the plane through the
    * field centre facing the camera. Click impulses originate here.
+   * Null when the ray does not hit the plane (no pick available).
    */
-  pickFieldPoint: (nx: number, ny: number) => [number, number, number]
+  pickFieldPoint: (nx: number, ny: number) => [number, number, number] | null
   /**
    * Project the tagged model anchors (catalyst core + one vertex
    * per shell) to canvas CSS pixels, for DOM labels that follow
@@ -357,7 +368,10 @@ function buildLatticeRig(): LatticeRig {
       dummy.position.set(x, y, z)
     },
   )
-  root.add(glow, catalyst, nodes)
+  root.add(glow, catalyst)
+  // Thread nodes mark the OUTER shell's vertices, so they parent to
+  // that shell and counter-rotate with its beams/corners.
+  ;(shells[2] as THREE.Group).add(nodes)
   const shellAnchors: THREE.Object3D[] = []
   shells.forEach((shell, index) => {
     // One anchor at each shell's top vertex, parented to the shell
@@ -453,6 +467,17 @@ export async function createShowcaseScene(
   renderer.toneMapping = THREE.NeutralToneMapping
   renderer.toneMappingExposure = 1.05
   renderer.setClearColor(CHARCOAL, 1)
+  // Degraded-driver guard: the context can exist yet report no usable
+  // shader precision format, which three later dereferences during
+  // compile. Probe the real context and fail into the mount's
+  // static-hero path instead of reaching compile/render unhandled.
+  const gl = renderer.getContext()
+  const precisionFormat = gl.getShaderPrecisionFormat(gl.VERTEX_SHADER, gl.HIGH_FLOAT)
+  if (precisionFormat === null || precisionFormat.precision === 0) {
+    renderer.dispose()
+    renderer.forceContextLoss()
+    throw new Error('WebGL shader precision format unavailable')
+  }
 
   // Site rule (motion-playbook, owner 2026-10-12): fixed min(dpr, 2)
   // for the whole visit, re-applied on density change. Never lowered
@@ -597,6 +622,10 @@ export async function createShowcaseScene(
   // in update() off the ambient clock. Rapid repeats just pin
   // it back to 1 — no queue, no stuck state.
   let burst = 0
+  // Largest single-frame ambient step: deltas beyond this are a
+  // wake-from-sleep/hidden gap, not elapsed motion — clamp so the
+  // stage resumes where it stopped instead of jumping by the gap.
+  const MAX_DT = 0.1
   let lastTimeSec: number | undefined
   // Accumulated ambient clock: integrates only while update()
   // runs, so idle sleep / pause resume motion where it stopped
@@ -611,16 +640,22 @@ export async function createShowcaseScene(
   let pingStartAmbient = -10
   const anchorScratch = new THREE.Vector3()
   const pingQuatScratch = new THREE.Quaternion()
-  const pickWorldPoint = (nx: number, ny: number): THREE.Vector3 => {
-    const ray = new THREE.Raycaster()
-    ray.setFromCamera(new THREE.Vector2(nx, ny), camera)
+  // Scratch pick objects reused across calls: picking runs on the
+  // pointermove hot path, so it must not allocate per event. Callers
+  // consume the returned vector immediately (copy/read), never retain.
+  const pickRaycaster = new THREE.Raycaster()
+  const pickNdc = new THREE.Vector2()
+  const pickNormal = new THREE.Vector3()
+  const pickOrigin = new THREE.Vector3()
+  const pickPlane = new THREE.Plane()
+  const pickHit = new THREE.Vector3()
+  const pickWorldPoint = (nx: number, ny: number): THREE.Vector3 | null => {
+    pickNdc.set(nx, ny)
+    pickRaycaster.setFromCamera(pickNdc, camera)
     // Plane through the field centre, facing the camera.
-    const normal = new THREE.Vector3()
-    camera.getWorldDirection(normal)
-    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, new THREE.Vector3())
-    const hit = new THREE.Vector3()
-    ray.ray.intersectPlane(plane, hit)
-    return hit
+    camera.getWorldDirection(pickNormal)
+    pickPlane.setFromNormalAndCoplanarPoint(pickNormal, pickOrigin)
+    return pickRaycaster.ray.intersectPlane(pickPlane, pickHit)
   }
   const onCanvasPointer = (event: PointerEvent): void => {
     burst = 1
@@ -630,7 +665,11 @@ export async function createShowcaseScene(
     }
     const nx = ((event.clientX - rect.left) / rect.width) * 2 - 1
     const ny = -(((event.clientY - rect.top) / rect.height) * 2 - 1)
-    ping.position.copy(pickWorldPoint(nx, ny))
+    const hit = pickWorldPoint(nx, ny)
+    if (hit === null) {
+      return
+    }
+    ping.position.copy(hit)
     pingStartAmbient = ambient
   }
   canvas.addEventListener('pointerdown', onCanvasPointer)
@@ -638,10 +677,18 @@ export async function createShowcaseScene(
   const nodeLoad = new Float32Array(CORE_NODE_POSITIONS.length)
   const scratchLoad: number[] = new Array(CORE_NODE_POSITIONS.length).fill(0)
 
+  // Set once an external caller drives load via setVertexLoad():
+  // update()'s measured load must not overwrite it next frame.
+  let vertexLoadOverride = false
   const applyVertexLoad = (load: ReadonlyArray<number>): void => {
     const n = Math.min(load.length, CORE_NODE_POSITIONS.length)
     for (let i = 0; i < n; i++) {
       nodeLoad[i] = Math.max(0, Math.min(1, load[i] ?? 0))
+    }
+    // A shorter array covers fewer nodes: clear the stale tail so
+    // uncovered nodes (and the mean below) read as unloaded.
+    for (let i = n; i < CORE_NODE_POSITIONS.length; i++) {
+      nodeLoad[i] = 0
     }
     for (let i = 0; i < CORE_NODE_POSITIONS.length; i++) {
       const [x, y, z] = CORE_NODE_POSITIONS[i] as readonly [number, number, number]
@@ -680,14 +727,25 @@ export async function createShowcaseScene(
     cubes: cubeCount,
     shellVertices: 24,
     coreNodes: CORE_NODE_POSITIONS.length,
+    spikes: CORE_NODE_POSITIONS.length,
+    rotorSegments: 36,
   }
 
   return {
     counts,
     setCubes(state: Float64Array, timeSec: number): void {
-      const cubeDt = lastCubeTimeSec === undefined ? 0 : Math.max(0, timeSec - lastCubeTimeSec)
+      // Clamp the delta: while idle-slept/hidden/off-screen this is
+      // not called, so the next delta would otherwise include the
+      // whole gap and jump the tumble instead of resuming in place.
+      const cubeDt =
+        lastCubeTimeSec === undefined
+          ? 0
+          : Math.min(MAX_DT, Math.max(0, timeSec - lastCubeTimeSec))
       lastCubeTimeSec = timeSec
-      cubeClock += cubeDt
+      // Burst integrates into the clock incrementally (like
+      // shellSpin): it speeds the clock going forward instead of
+      // rescaling the accumulated tumble history.
+      cubeClock += cubeDt * (1 + burst * 1.5)
       const n = Math.min(cubeCount, Math.floor(state.length / 6))
       for (let i = 0; i < n; i++) {
         dummy.position.set(
@@ -698,7 +756,7 @@ export async function createShowcaseScene(
         axis.set(axes[i * 3] as number, axes[i * 3 + 1] as number, axes[i * 3 + 2] as number)
         dummy.quaternion.setFromAxisAngle(
           axis,
-          (phases[i] as number) + cubeClock * (rates[i] as number) * (1 + burst * 1.5),
+          (phases[i] as number) + cubeClock * (rates[i] as number),
         )
         dummy.scale.set(1, 1, 1)
         dummy.updateMatrix()
@@ -715,19 +773,24 @@ export async function createShowcaseScene(
       pointer.ty = Math.max(-1, Math.min(1, ny))
     },
     setVertexLoad(load: ReadonlyArray<number>): void {
+      vertexLoadOverride = true
       applyVertexLoad(load)
     },
     pulse(): void {
       burst = 1
     },
-    pickFieldPoint(nx: number, ny: number): [number, number, number] {
+    pickFieldPoint(nx: number, ny: number): [number, number, number] | null {
       // Cubes render at state × FIELD_SCALE as children of the
       // machine group, whose yaw is animated every update — so
       // field space is the hit point run back through the group's
       // world transform (its matrixWorld from the last render is
       // the frame the cubes are actually shown in), with the
       // render scale undone.
-      const local = machine.worldToLocal(pickWorldPoint(nx, ny))
+      const hit = pickWorldPoint(nx, ny)
+      if (hit === null) {
+        return null
+      }
+      const local = machine.worldToLocal(hit)
       return [local.x / FIELD_SCALE, local.y / FIELD_SCALE, local.z / FIELD_SCALE]
     },
     projectAnchors(): SceneAnchorPoint[] {
@@ -754,7 +817,8 @@ export async function createShowcaseScene(
       if (disposed || document.hidden) {
         return
       }
-      const dt = lastTimeSec === undefined ? 0 : Math.max(0, timeSec - lastTimeSec)
+      const dt =
+        lastTimeSec === undefined ? 0 : Math.min(MAX_DT, Math.max(0, timeSec - lastTimeSec))
       lastTimeSec = timeSec
       ambient += dt
       burst *= Math.exp(-dt * 2.2)
@@ -793,7 +857,9 @@ export async function createShowcaseScene(
       rig.coreLight.intensity = 5 + pulseWave * 4 + burst * 26
       rig.materials.crystal.emissiveIntensity = 1.1 + burst * 2.2
       machine.rotation.y = Math.sin(ambient * 0.1) * 0.06
-      applyVertexLoad(measuredVertexLoad())
+      if (!vertexLoadOverride) {
+        applyVertexLoad(measuredVertexLoad())
+      }
 
       // Intro settle: dolly eases from +7 to the chapter distance
       // on the ambient clock — deterministic, idle-safe.
@@ -844,6 +910,12 @@ export async function createShowcaseScene(
       cubes.dispose()
       rig.nodes.dispose()
       scene.traverse((child) => {
+        // Every InstancedMesh (cube field, thread nodes, and the 12
+        // shell beam/node meshes) must release its instanceMatrix
+        // buffer; geometry/material disposal alone leaks them.
+        if (child instanceof THREE.InstancedMesh) {
+          child.dispose()
+        }
         const mesh = child as THREE.Mesh
         if (mesh.geometry) {
           mesh.geometry.dispose()

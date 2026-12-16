@@ -279,6 +279,10 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       // never touch a not-yet-initialised binding.
       let activeScene: SceneRig | null = null
       let contextLost = false
+      // Shared clock origin (assigned where the frame loop starts):
+      // context-restore repaints must use the same relative base as
+      // the loop, or update() derives a page-age dt spike.
+      let clockStart = performance.now()
       let scrubShown = 0
       let next: SceneRig | null = null
       try {
@@ -293,12 +297,15 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
             setPartial({ status: 'ready' })
             activeScene?.resize()
             if (activeScene && !reducedMotion) {
-              activeScene.update(scrubShown, performance.now() / 1000)
+              activeScene.update(scrubShown, (performance.now() - clockStart) / 1000)
             }
           },
         })
-      } catch {
-        setPartial({ status: 'failed' })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        setPartial({
+          status: /webgl|precision/i.test(message) ? 'no-webgl' : 'failed',
+        })
         pushNotes(
           standingNote(currentNotes, 'WebGL renderer failed to start — showing the static hero.'),
         )
@@ -491,8 +498,12 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
           reticleEl.style.visibility = inside ? 'visible' : 'hidden'
           if (inside) {
             const picked = active.pickFieldPoint(nx, ny)
-            reticleCoordsEl.textContent = `x ${picked[0].toFixed(2)} · z ${picked[2].toFixed(2)}`
-            reticleEl.style.transform = `translate3d(${event.clientX - rect.left}px, ${event.clientY - rect.top}px, 0)`
+            if (picked === null) {
+              reticleEl.style.visibility = 'hidden'
+            } else {
+              reticleCoordsEl.textContent = `x ${picked[0].toFixed(2)} · z ${picked[2].toFixed(2)}`
+              reticleEl.style.transform = `translate3d(${event.clientX - rect.left}px, ${event.clientY - rect.top}px, 0)`
+            }
           }
         }
       }
@@ -581,7 +592,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         }
       }, 1000)
 
-      const clockStart = performance.now()
+      clockStart = performance.now()
       let beatPending = false
       let beatFailureNoted = false
 
@@ -747,7 +758,10 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
     }
     const nx = ((event.clientX - rect.left) / rect.width) * 2 - 1
     const ny = -(((event.clientY - rect.top) / rect.height) * 2 - 1)
-    field.impulse(scene.pickFieldPoint(nx, ny), 1)
+    const picked = scene.pickFieldPoint(nx, ny)
+    if (picked !== null) {
+      field.impulse(picked, 1)
+    }
   }
 
   const telemetry = hud.telemetry
