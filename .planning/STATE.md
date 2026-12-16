@@ -735,3 +735,23 @@ Linear/Notion mirrors remain host gates — runbook:
 - Ship rule (v0.4): Muse Code Review 5/5 + all-green CI on
   every PR; Greptile skipped; phase exits verified on merged main
   with uncached CI.
+
+
+## Current position - 2026-12-17 (v0.5.0 takeover)
+
+Omp session 01a27d76 died on a 429 at 03:32:39 AEDT 2026-12-17
+with PR #35 one todo from merge (Merge only if driver score
+5/5 and no open threads). Muse continues the programme on the
+evidenced-binding authorisation given by Ove (Realm pre-flight
+passed 6 of 7 checks; the labelled MCP probe outcome was None
+while the sandbox is active and daemon tool calls were
+attributed; receipt katalyst-takeover-binding-receipt.json).
+PR #35 gate state: finding F-5 resolved on evidence as a false
+positive; zero open review threads; the Actions review loop
+cannot terminate because each bot fix push spawns a competing
+run in the same concurrency group and every run is cancelled
+before posting a terminal verdict, so the pinned review driver
+(782a0c79) is being run locally on this host - a designed
+host-store token path - to reach a terminal verdict. SPE-47639
+(Vercel deploy) and the social-preview upload remain with Ove
+alone, untouched by this programme.

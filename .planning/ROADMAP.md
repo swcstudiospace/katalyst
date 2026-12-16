@@ -364,3 +364,22 @@ register with severity + FIX / ACCEPT-WITH-REASON verdicts;
 remediation PRs through the same 5/5 gate), then records
 reconciliation — Linear/Notion states checked against git merge
 evidence — and the milestone marked complete. Linear: SPE-47619.
+
+
+## v0.5.0 - Production Adapters (in progress)
+
+Three adapter PRs, serialised so the review loop converges one at
+a time; each merges only at Muse Code Review driver 5/5 +
+all-green CI + no open review threads, no owner exception.
+
+- PR #35 - data adapters: Postgres, S3 and Redis production
+  adapters for @swcstudio/db, @swcstudio/storage and
+  @swcstudio/cache. At its merge gate.
+- PR #36 - server adapters. Closed unmerged for serialisation;
+  reopens after #35 merges.
+- PR #37 - Engine scene. Closed unmerged for serialisation;
+  reopens after #36 merges.
+
+Linear: milestone v0.5.0 Production Adapters on P-SPE-12,
+parent SPE-51170, issues SPE-51171 (#35), SPE-51172 (#36),
+SPE-51173 (#37). Takeover record: .planning/V05-TAKEOVER.md.
