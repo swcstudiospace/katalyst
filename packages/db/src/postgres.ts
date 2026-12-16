@@ -120,15 +120,6 @@ const CLAUSE_KEYWORDS = new Set([
   'WINDOW',
   'OVER',
   'PARTITION',
-  'ILIKE',
-  'ESCAPE',
-  'TO',
-  'BY',
-  'DISTINCT',
-  'SIMILAR',
-  'PLACING',
-  'INTERVAL',
-  'OVERLAPS',
 ])
 
 /**
@@ -200,12 +191,10 @@ function skipDollarQuotedEnd(sql: string, i: number): number {
 }
 
 export function toPostgresPlaceholders(sql: string): string {
-  // A bare `?` outside literals/comments/quoted identifiers/
-  // dollar-quotes binds only in operand position (after `=`, `(`,
-  // `,`, a clause keyword, another operator, or at the start); in
-  // non-operand position (after a value) it is the literal JSONB
-  // existence operator, as are `?|`/`? &`. `??` always emits a
-  // literal `?` (the JDBC escape: `data ?? 'key'`).
+  // One rule, no operator-context guessing: a bare `?` outside
+  // literals/comments/quoted identifiers/dollar-quotes is a bind
+  // placeholder, and `??` emits a literal `?` (the JDBC escape) for
+  // the JSONB existence operators (`data ?? 'key'`, `data ??| array`).
   let index = 0
   let out = ''
   let i = 0
@@ -232,28 +221,20 @@ export function toPostgresPlaceholders(sql: string): string {
         // JDBC-style escape: `??` is a literal `?` (JSONB operator).
         out += '?'
         i += 2
-      } else if (isAtQuestionOperator(out)) {
-        // F-19: this `?` completes the `@?` JSON-path operator
-        // (`data @? ?`): emit literally; the following `?` binds.
+      } else if (!isOperandPosition(out)) {
+        // After a value, a bare `?` is the Postgres JSONB
+        // existence operator (`data ? 'k'`, `data ?| ?`,
+        // `data ?& ?`, `data @? ?`): emit it (and any following
+        // `|`/`&`) literally; the next `?` is the operand bind.
         out += '?'
-        i += 1
-      } else if (next === '|' || next === '&') {
-        // F-16: `?|`/`?&` JSONB operators — this `?` is operator
-        // text; the operand after `|`/`&` binds.
-        out += '?'
-        i += 1
-      } else if (isOperandPosition(out)) {
-        out += `$${++index}`
         i += 1
       } else {
-        // F-16: bare `?` after a value (`data ? 'k'`) is the JSONB
-        // existence operator — emit literally, never $n.
-        out += '?'
+        out += `$${++index}`
         i += 1
       }
       continue
     }
-    if (ch === '@' && /[A-Za-z_]/.test(next) && isNamedParamPosition(out)) {
+    if (ch === '@' && /[A-Za-z_]/.test(next) && isOperandPosition(out)) {
       throw new Error(
         'Postgres adapter takes positional (?) parameters only; named @param placeholders are a SQLite idiom',
       )
@@ -264,167 +245,20 @@ export function toPostgresPlaceholders(sql: string): string {
   return out
 }
 
-/** Strip SQL comments (outside literals/quoted identifiers/dollar bodies) to single spaces, so trailing-comment text never decides operand position (F-15). */
-function stripSqlComments(emitted: string): string {
-  let out = ''
-  let i = 0
-  while (i < emitted.length) {
-    const ch = emitted[i] as string
-    const next = emitted[i + 1] ?? ''
-    if (ch === '-' && next === '-') {
-      out += ' '
-      i = skipLineCommentEnd(emitted, i)
-      continue
-    }
-    if (ch === '/' && next === '*') {
-      out += ' '
-      i = skipBlockCommentEnd(emitted, i)
-      continue
-    }
-    if (ch === "'" || ch === '"') {
-      const stop = skipQuotedEnd(emitted, i)
-      out += emitted.slice(i, stop)
-      i = stop
-      continue
-    }
-    if (ch === '$') {
-      const stop = skipDollarQuotedEnd(emitted, i)
-      if (stop !== -1) {
-        out += emitted.slice(i, stop)
-        i = stop
-        continue
-      }
-    }
-    out += ch
-    i += 1
-  }
-  return out
-}
-
-/** Multi-word phrases whose last word is not itself a clause keyword but which take a following operand (F-15). */
-const OPERAND_PHRASES = new Set([
-  'AT TIME ZONE',
-  'TIME ZONE',
-  'IS DISTINCT FROM',
-  'IS NOT DISTINCT FROM',
-])
-
-/** True when the next token would be a value (after `=`, `(`, `,`, a clause keyword, or at the start), so `@name` is a SQLite named parameter rather than an operator. Inspects the last significant (non-comment) token, so `data /*x*/ ?` is the JSONB operator and `x AT TIME ZONE ?` binds (F-15). */
+/** True when the next token would be a value (after `=`, `(`, `,`, a clause keyword, or at the start), so `@name` is a SQLite named parameter rather than an operator. */
 function isOperandPosition(emitted: string): boolean {
-  const sig = stripSqlComments(emitted)
-  let pw = sig.length - 1
-  while (pw >= 0 && /\s/.test(sig[pw] as string)) pw -= 1
+  let pw = emitted.length - 1
+  while (pw >= 0 && /\s/.test(emitted[pw] as string)) pw -= 1
   if (pw < 0) return true
   let ws = pw
-  while (ws >= 0 && /[A-Za-z0-9_]/.test(sig[ws] as string)) ws -= 1
-  const word = sig.slice(ws + 1, pw + 1).toUpperCase()
+  while (ws >= 0 && /[A-Za-z0-9_]/.test(emitted[ws] as string)) ws -= 1
+  const word = emitted.slice(ws + 1, pw + 1).toUpperCase()
   // `@@` (text-search match) expects an operand; a single `@`
   // before `?` is the `@?` JSON-path operator (handled by the
   // caller as operator position).
-  const trimmed = sig.slice(0, pw + 1)
+  const trimmed = emitted.slice(0, pw + 1)
   if (trimmed.endsWith('@@') || trimmed.endsWith('<@')) return true
-  const words = trimmed.toUpperCase().match(/[A-Z0-9_]+/g) ?? []
-  if (
-    OPERAND_PHRASES.has(words.slice(-3).join(' ')) ||
-    OPERAND_PHRASES.has(words.slice(-2).join(' '))
-  ) {
-    return true
-  }
-  // '@' is an operator char expecting an operand (`@>`, `<@`,
-  // `@?`, `@@`): the following `?` binds. Named-param rejection
-  // uses isNamedParamPosition below, which excludes these
-  // operator positions so `@name` after `<@` is not conflated
-  // with a SQLite named parameter (F-17).
-  return CLAUSE_KEYWORDS.has(word) || '(,=<>!+-*/%|&[:~^?@'.includes(sig[pw] as string)
-}
-
-/** Named `@param` sits only in value position after a non-@ operator/clause; after a JSONB `@`-operator (`<@`, `@>`, `@@`, `@?`) an `@name` token is operator syntax, not a named bind (F-17). */
-function isNamedParamPosition(emitted: string): boolean {
-  if (!isOperandPosition(emitted)) return false
-  const sig = stripSqlComments(emitted)
-  let pw = sig.length - 1
-  while (pw >= 0 && /\s/.test(sig[pw] as string)) pw -= 1
-  const trimmed = sig.slice(0, pw + 1)
-  if (
-    trimmed.endsWith('<@') ||
-    trimmed.endsWith('@>') ||
-    trimmed.endsWith('@@') ||
-    trimmed.endsWith('@?')
-  ) {
-    return false
-  }
-  return true
-}
-
-/** True when `emitted` ends immediately with a standalone `@` starting the `@?` operator (F-19): the next `?` completes the operator, not a bind. Excludes `<@?` (containment bind, no space needed) and `@@?` (text-search bind) by the preceding char. Immediate adjacency (no trimming) is the discriminator `data @? ?` needs. */
-function isAtQuestionOperator(emitted: string): boolean {
-  if (!emitted.endsWith('@')) return false
-  const before = emitted[emitted.length - 2] ?? ''
-  return before !== '@' && before !== '<'
-}
-
-/** Single authoritative unbound-parameter scan of the ORIGINAL sql for exec() (F-18): a bare `?` in operand position, a `??` escape in operand position, a `$n` in code position, or an unterminated dollar-quote opener. Literal JSONB `?`/`@?` operators correctly left unbound by toPostgresPlaceholders are allowed — exec must not also count the translator's generated `$n` (double-counting/misclassification). */
-function hasUnboundParam(sql: string): boolean {
-  let i = 0
-  while (i < sql.length) {
-    const ch = sql[i] as string
-    const next = sql[i + 1] ?? ''
-    if (ch === '-' && next === '-') {
-      i = skipLineCommentEnd(sql, i)
-      continue
-    }
-    if (ch === '/' && next === '*') {
-      i = skipBlockCommentEnd(sql, i)
-      continue
-    }
-    if (ch === "'" || ch === '"') {
-      i = skipQuotedEnd(sql, i)
-      continue
-    }
-    if (ch === '$') {
-      const opener = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i))
-      const prevCh = i > 0 ? (sql[i - 1] as string) : ''
-      if (
-        opener &&
-        !/[A-Za-z0-9_$]/.test(prevCh) &&
-        sql.indexOf(opener[0], i + opener[0].length) === -1
-      ) {
-        return true
-      }
-      const stop = skipDollarQuotedEnd(sql, i)
-      if (stop !== -1) {
-        i = stop
-        continue
-      }
-      const digits = /^\$\d+/.exec(sql.slice(i))
-      if (digits) return true
-    }
-    if (ch === '?') {
-      // F-16/F-18: mirror the translator exactly — `??` and a bare
-      // `?` are unbound only in operand position; a bare `?` in
-      // non-operand position and `?|`/`?&`/`@?` are literal JSONB
-      // operators allowed in exec().
-      const prefix = sql.slice(0, i)
-      if (next === '?') {
-        if (isOperandPosition(prefix)) return true
-        i += 2
-        continue
-      }
-      if (isAtQuestionOperator(prefix)) {
-        i += 1
-        continue
-      }
-      if (next === '|' || next === '&') {
-        i += 1
-        continue
-      }
-      if (isOperandPosition(prefix)) return true
-      i += 1
-      continue
-    }
-    i += 1
-  }
-  return false
+  return CLAUSE_KEYWORDS.has(word) || '(,=<>!+-*/%|&[:~^?'.includes(emitted[pw] as string)
 }
 
 /**
@@ -552,14 +386,6 @@ function savepointName(id: number): string {
   return name
 }
 
-/** F-19: build a savepoint statement with the whitelist check at the composition site (no template interpolation at query call sites; identifiers cannot be bind parameters). */
-function savepointStatement(op: 'SAVEPOINT' | 'RELEASE' | 'ROLLBACK TO', name: string): string {
-  if (!/^katalyst_tx_\d+$/.test(name)) {
-    throw new Error(`Invalid savepoint name: ${name}`)
-  }
-  return op + ' ' + name
-}
-
 interface TxFrame {
   depth: number
   active: boolean
@@ -636,17 +462,13 @@ class PostgresDatabase implements AsyncDatabase {
    */
   async exec(sql: string): Promise<void> {
     this.#assertUsable()
-    // F-18: one scan of the original sql (hasUnboundParam); do not
-    // count $n in the translated text — legitimate literal JSONB
-    // `?` operators the translator leaves unbound must pass, and
-    // generated $n must not be double-counted against supplied $n.
-    if (hasUnboundParam(sql)) {
+    const translated = toPostgresPlaceholders(sql)
+    const generated = countDollarParams(translated)
+    const supplied = countDollarParams(sql)
+    if (generated > 0 || supplied > 0) {
       throw new Error('exec() takes no parameters; use run()/get()/all() for ? placeholders')
     }
-    const translated = toPostgresPlaceholders(sql)
-    // Check the original (F-23): translation adds/removes no semicolons
-    // (?->$n, ??->?), so both scans agree; original avoids double-counting.
-    if (hasMultipleStatements(sql)) {
+    if (hasMultipleStatements(translated)) {
       throw new Error(
         'exec() takes a single statement; use run()/get()/all() or separate exec() calls for multiple statements',
       )
@@ -728,7 +550,7 @@ class PostgresDatabase implements AsyncDatabase {
           const name = savepointName(++this.#savepointSeq)
           const frame = makeFrame(ctx.depth + 1, ctx)
           try {
-            await this.#client.query(savepointStatement('SAVEPOINT', name))
+            await this.#client.query(`SAVEPOINT ${name}`)
           } catch (error) {
             // Deactivate/finish the never-started frame so no stale
             // live frame can wedge sibling waiters on childTail;
@@ -751,11 +573,11 @@ class PostgresDatabase implements AsyncDatabase {
           let hasCleanup = false
           try {
             if (!hasPrimary) {
-              await this.#client.query(savepointStatement('RELEASE', name))
+              await this.#client.query(`RELEASE ${name}`)
             } else {
               let rollbackToOk = true
               try {
-                await this.#client.query(savepointStatement('ROLLBACK TO', name))
+                await this.#client.query(`ROLLBACK TO ${name}`)
               } catch (e) {
                 rollbackToOk = false
                 hasCleanup = true
@@ -767,7 +589,7 @@ class PostgresDatabase implements AsyncDatabase {
               // broken below and the primary error is rethrown).
               if (rollbackToOk) {
                 try {
-                  await this.#client.query(savepointStatement('RELEASE', name))
+                  await this.#client.query(`RELEASE ${name}`)
                 } catch (e) {
                   if (!hasCleanup) {
                     hasCleanup = true

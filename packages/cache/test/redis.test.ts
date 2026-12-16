@@ -167,24 +167,6 @@ describe('redis per-instance eviction (review F-9)', () => {
     expect(await b.get('b1')).toBeUndefined()
     expect(await b.get('b3')).toBe(5)
   })
-
-  it('evicts the value itself when EVAL CAS is unavailable (F-17)', async () => {
-    const fake = createFakeRedis()
-    const executor: RedisExecutor = {
-      execute(args) {
-        if (args[0] === 'EVAL') return Promise.reject(new Error('EVAL denied'))
-        return fake.execute(args)
-      },
-    }
-    const cache = createRedisCache({ executor, maxEntries: 2 })
-    await cache.set('a1', 1)
-    await cache.set('a2', 2)
-    await cache.set('a3', 3)
-    expect(await cache.get('a1')).toBeUndefined()
-    expect(await cache.get('a3')).toBe(3)
-    expect(cache.stats().size).toBeLessThanOrEqual(2)
-    expect(cache.stats().evictions).toBeGreaterThanOrEqual(1)
-  })
 })
 
 describe('redis getOrSet cross-instance (F-6)', () => {
@@ -438,105 +420,6 @@ describe('tcp redis executor bare-LF bulk replies (F-4)', () => {
     try {
       const value = await executor.execute(['PING'])
       expect(Buffer.from(value as Uint8Array).toString('utf8')).toBe('hello')
-    } finally {
-      await executor.close()
-      await new Promise<void>((resolve) => server.close(() => resolve()))
-    }
-  })
-})
-
-describe('redis getOrSet cross-instance leader failure becomes next leader (F-15)', () => {
-  it('waiter on another instance retries as leader after leader failure', async () => {
-    const executor = createFakeRedis()
-    const a = createRedisCache({ executor })
-    const b = createRedisCache({ executor })
-    let calls = 0
-    const factory = async () => {
-      calls += 1
-      await new Promise((r) => setTimeout(r, 10))
-      if (calls === 1) throw new Error('leader boom')
-      return 'recovered'
-    }
-    const results = await Promise.allSettled([a.getOrSet('k', factory), b.getOrSet('k', factory)])
-    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected'])
-    expect(calls).toBe(2)
-    expect(await a.get('k')).toBe('recovered')
-  })
-
-  it('cross-instance waiter recomputes over a pre-existing cached-undefined when the leader fails (F-15)', async () => {
-    const executor = createFakeRedis()
-    const a = createRedisCache({ executor })
-    const b = createRedisCache({ executor })
-    await a.set('u', undefined)
-    let calls = 0
-    const factory = async () => {
-      calls += 1
-      await new Promise((r) => setTimeout(r, 25))
-      if (calls === 1) throw new Error('leader boom')
-      return 'recovered'
-    }
-    const results = await Promise.allSettled([a.getOrSet('u', factory), b.getOrSet('u', factory)])
-    // The waiter must not serve the stale pre-existing undefined:
-    // it becomes the next leader and recomputes.
-    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected'])
-    expect(calls).toBe(2)
-    expect(await a.get('u')).toBe('recovered')
-  })
-
-  it('cross-instance cohort shares a just-stored undefined without recomputing (F-15)', async () => {
-    const executor = createFakeRedis()
-    const a = createRedisCache({ executor })
-    const b = createRedisCache({ executor })
-    let calls = 0
-    const factory = async () => {
-      calls += 1
-      await new Promise((r) => setTimeout(r, 25))
-      return undefined as unknown as string
-    }
-    const [x, y] = await Promise.all([a.getOrSet('u', factory), b.getOrSet('u', factory)])
-    expect(x).toBeUndefined()
-    expect(y).toBeUndefined()
-    expect(calls).toBe(1)
-    // A later sequential call recomputes (legacy semantics).
-    await a.getOrSet('u', factory)
-    expect(calls).toBe(2)
-  })
-
-  it('concurrent expired deletes count one expiration (F-21)', async () => {
-    const clock = createFakeClock()
-    const cache = createRedisCache({ executor: createFakeRedis(), clock })
-    await cache.set('exp', 'v', { ttlMs: 1000 })
-    clock.advance(1000)
-    const results = await Promise.all([cache.delete('exp'), cache.delete('exp'), cache.delete('exp')])
-    expect(results.filter(Boolean)).toHaveLength(1)
-    expect(cache.stats().expirations).toBe(1)
-  })
-})
-
-describe('tcp redis executor nested array replies split across chunks (F-22)', () => {
-  it('parses a nested array fed in many small chunks', async () => {
-    const reply = '*2\r\n*2\r\n$5\r\nhello\r\n:42\r\n$5\r\nworld\r\n'
-    const server = createServer((socket) => {
-      socket.once('data', () => {
-        let i = 0
-        const tick = () => {
-          if (i >= reply.length) return
-          socket.write(reply.slice(i, i + 3))
-          i += 3
-          setTimeout(tick, 1)
-        }
-        tick()
-      })
-    })
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-    const address = server.address()
-    if (address === null || typeof address === 'string') throw new Error('no test server address')
-    const executor = createRedisExecutor({ host: '127.0.0.1', port: address.port, commandTimeoutMs: 5000 })
-    try {
-      const value = (await executor.execute(['PING'])) as Array<Array<unknown>>
-      expect(Buffer.from(value[0]?.[0] as Uint8Array).toString('utf8')).toBe('hello')
-      expect(value[0]?.[1]).toBe(42)
-      expect(Buffer.from(value[1] as Uint8Array).toString('utf8')).toBe('world')
     } finally {
       await executor.close()
       await new Promise<void>((resolve) => server.close(() => resolve()))

@@ -119,54 +119,6 @@ function isCorruptEntryError(error: unknown): boolean {
   return error instanceof CorruptEntryError
 }
 
-/** Parse/validate one raw stored string (single GET, no second read). */
-function parseEnvelope(raw: string, key: string): Envelope {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    throw new CorruptEntryError(
-      `Redis cache entry for "${key}" is corrupt (invalid JSON envelope)`,
-    )
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new CorruptEntryError(`Redis cache entry for "${key}" is corrupt (non-object envelope)`)
-  }
-  const env = parsed as Partial<Envelope>
-  const valid =
-    'v' in env &&
-    'e' in env &&
-    't' in env &&
-    ((typeof env.v === 'string' && env.u === undefined) || (env.v === null && env.u === 1)) &&
-    (env.e === null || typeof env.e === 'number') &&
-    Array.isArray(env.t) &&
-    env.t.every((tag) => typeof tag === 'string') &&
-    (env.o === undefined || typeof env.o === 'string')
-  if (!valid) {
-    throw new CorruptEntryError(
-      `Redis cache entry for "${key}" is corrupt (invalid envelope shape)`,
-    )
-  }
-  return {
-    v: env.v as string | null,
-    ...(env.u === 1 ? { u: 1 as const } : {}),
-    e: env.e as number | null,
-    t: [...(env.t as Array<string>)],
-    ...(typeof env.o === 'string' ? { o: env.o } : {}),
-  }
-}
-
-function envelopesEqual(a: Envelope, b: Envelope): boolean {
-  return (
-    a.v === b.v &&
-    a.u === b.u &&
-    a.e === b.e &&
-    a.o === b.o &&
-    a.t.length === b.t.length &&
-    a.t.every((tag, i) => tag === b.t[i])
-  )
-}
-
 class RedisCacheImpl implements RedisCache {
   readonly #executor: RedisExecutor
   readonly #prefix: string
@@ -199,12 +151,6 @@ class RedisCacheImpl implements RedisCache {
     return `${this.#prefix}v:${encSegment(key)}`
   }
 
-  /** Unique per-store token (F-21): every stored envelope carries one, so a concurrently replaced entry is never byte-identical to the envelope a deleter read and CAS/GETDEL claims cannot mistake it for the original. */
-  #newStoreToken(): string {
-    const uuid = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.()
-    return uuid ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
-  }
-
   #tagKey(tag: string): string {
     return `${this.#prefix}t:${encSegment(tag)}`
   }
@@ -231,7 +177,44 @@ class RedisCacheImpl implements RedisCache {
     if (raw === null) {
       return undefined
     }
-    return parseEnvelope(raw, key)
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      // Corruption/foreign data under our key: surface it, never
+      // silently delete-and-miss (which also destroys evidence).
+      throw new CorruptEntryError(
+        `Redis cache entry for "${key}" is corrupt (invalid JSON envelope)`,
+      )
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      throw new CorruptEntryError(`Redis cache entry for "${key}" is corrupt (non-object envelope)`)
+    }
+    const env = parsed as Partial<Envelope>
+    // Strict envelope shape (F-9): missing/wrong-type v/e/t, or a
+    // v/u combination our writers never produce, is corruption —
+    // delete the foreign value instead of defaulting to a miss-hit.
+    const valid =
+      'v' in env &&
+      'e' in env &&
+      't' in env &&
+      ((typeof env.v === 'string' && env.u === undefined) || (env.v === null && env.u === 1)) &&
+      (env.e === null || typeof env.e === 'number') &&
+      Array.isArray(env.t) &&
+      env.t.every((tag) => typeof tag === 'string') &&
+      (env.o === undefined || typeof env.o === 'string')
+    if (!valid) {
+      throw new CorruptEntryError(
+        `Redis cache entry for "${key}" is corrupt (invalid envelope shape)`,
+      )
+    }
+    return {
+      v: env.v as string | null,
+      ...(env.u === 1 ? { u: 1 as const } : {}),
+      e: env.e as number | null,
+      t: [...(env.t as Array<string>)],
+      ...(typeof env.o === 'string' ? { o: env.o } : {}),
+    }
   }
 
   /** #readRaw with the one corrupt-tolerant policy shared by every store path: corrupt reads as absent, transport errors propagate. */
@@ -250,10 +233,6 @@ class RedisCacheImpl implements RedisCache {
     // first-time set/miss is O(N) on the hot path. Stale tag
     // membership is dropped lazily by invalidateTag, which re-reads
     // the envelope before removing.
-    // F-19: re-check the entry is still gone before removing
-    // membership, so a key concurrently re-set between the caller's
-    // GET-null and here keeps the membership its re-set installed.
-    if ((await this.#readRawTolerant(key)) !== undefined) return
     await this.#cmd('ZREM', this.#lruKey, key)
     await this.#cmd('ZREM', this.#expKey, key)
     this.#keys.delete(key)
@@ -271,50 +250,44 @@ class RedisCacheImpl implements RedisCache {
   }
 
   async #remove(key: string, envelope?: Envelope): Promise<boolean> {
-    // Single-GET CAS (F-16): parse the envelope from the exact raw
-    // string the CAS compares against, and only delete when it is
-    // still the envelope the caller read. `true` therefore means
-    // this call deleted that exact envelope — never a concurrent
-    // replacement, and never via purge when the entry merely
-    // vanished (concurrent delete/PX expiry) — so callers may
-    // count an expiration/eviction only on `true`.
-    const entryKey = this.#entryKey(key)
-    const raw = asString(await this.#cmd('GET', entryKey))
-    if (raw === null) {
-      await this.#purgeStaleMembership(key)
-      return false
-    }
-    let env: Envelope | undefined
-    try {
-      env = parseEnvelope(raw, key)
-    } catch (error) {
-      if (!isCorruptEntryError(error)) throw error
-      env = undefined
-    }
-    if (envelope !== undefined && (env === undefined || !envelopesEqual(env, envelope))) {
-      return false
+    // Corrupt-tolerant (F-7): a corrupt envelope must still be
+    // DEL-able. Compare-and-delete (F-16): DEL only when the
+    // current raw value is still the envelope the caller read, so
+    // a concurrent cross-instance re-set landing after that read
+    // is never deleted (or counted as expired/evicted by callers
+    // checking this return). Tag/index cleanup runs only after a
+    // successful CAS (or when the entry is now gone), never
+    // against a replacement envelope.
+    let env = envelope
+    let expectedRaw: string | undefined
+    if (env !== undefined) {
+      expectedRaw = JSON.stringify(env)
+    } else {
+      const raw = asString(await this.#cmd('GET', this.#entryKey(key)))
+      if (raw === null) {
+        await this.#cmd('ZREM', this.#lruKey, key)
+        await this.#cmd('ZREM', this.#expKey, key)
+        this.#keys.delete(key)
+        return false
+      }
+      expectedRaw = raw
+      env = await this.#readRawTolerant(key)
     }
     let deleted = false
     try {
-      deleted = asNumber(await this.#cmd('EVAL', CAS_DEL_SCRIPT, '1', entryKey, raw)) > 0
+      deleted =
+        asNumber(await this.#cmd('EVAL', CAS_DEL_SCRIPT, '1', this.#entryKey(key), expectedRaw)) > 0
     } catch {
-      // No Lua CAS (F-21): fail closed — claim nothing and delete
-      // nothing. A GET+DEL (or GETDEL-and-discard) fallback cannot
-      // prove the value it removes is still the envelope read: a
-      // concurrently replaced entry deleted that way was counted as
-      // this caller's expiration/eviction (and lost). Returning
-      // false keeps stats() exact; a later touch retries the Lua CAS.
-      return false
+      // Executor without Lua CAS: fall back to re-check + DEL.
+      const current = asString(await this.#cmd('GET', this.#entryKey(key)))
+      if (current !== expectedRaw) return current === null ? this.#purgeRemoved(key, env) : false
+      deleted = asNumber(await this.#cmd('DEL', this.#entryKey(key))) > 0
     }
     if (!deleted) {
-      const current = asString(await this.#cmd('GET', entryKey))
+      const current = asString(await this.#cmd('GET', this.#entryKey(key)))
       if (current !== null) return false
-      // Vanished without us deleting it: purge stale membership
-      // for the envelope we read, but return false so no caller
-      // counts an expiration/eviction for another deleter's work.
-      return this.#purgeRemoved(key, env, false)
     }
-    return this.#purgeRemoved(key, env, true)
+    return this.#purgeRemoved(key, env, deleted)
   }
 
   async #purgeRemoved(key: string, env: Envelope | undefined, deleted = false): Promise<boolean> {
@@ -464,14 +437,11 @@ class RedisCacheImpl implements RedisCache {
       // prior entry was itself already expired (F-1): removing a
       // live entry via an explicit dead set is a delete, not an expiry.
       const old = await this.#readRawTolerant(key)
-      // Count only on #remove true (F-16): a CAS mismatch, PX-expired
-      // entry or EVAL failure means this call removed nothing.
-      if (await this.#remove(key, old)) {
-        if (old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
-          this.#expirations += 1
-        } else if (old !== undefined) {
-          this.#evictions += 1
-        }
+      await this.#remove(key, old)
+      if (old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
+        this.#expirations += 1
+      } else if (old !== undefined) {
+        this.#evictions += 1
       }
       return
     }
@@ -489,10 +459,7 @@ class RedisCacheImpl implements RedisCache {
       ...(value === undefined ? { u: 1 as const } : {}),
       e: expiresAt,
       t: tags,
-      // F-21: always stamp a unique per-store token (the leader's
-      // fencing token when given), never a bare value-identical
-      // envelope a concurrent replacement could collide with.
-      o: storeToken ?? this.#newStoreToken(),
+      ...(storeToken !== undefined ? { o: storeToken } : {}),
     }
     const old = await this.#readRawTolerant(key)
     if (this.#maxEntries <= 0) {
@@ -501,13 +468,11 @@ class RedisCacheImpl implements RedisCache {
       // an expiration only when the prior entry was itself expired,
       // exactly once — mirroring the dead-ttl branch above and
       // MemoryCache, with no second purge path to double-count.
-      // Count only on #remove true (F-16), as in the dead-TTL branch.
-      if (await this.#remove(key, old)) {
-        if (old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
-          this.#expirations += 1
-        } else if (old !== undefined) {
-          this.#evictions += 1
-        }
+      await this.#remove(key, old)
+      if (old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
+        this.#expirations += 1
+      } else if (old !== undefined) {
+        this.#evictions += 1
       }
       return
     }
@@ -536,53 +501,12 @@ class RedisCacheImpl implements RedisCache {
     // Re-read ZCARD each round: #remove may find the entry already
     // gone (PX-expired) while concurrent touches change the set, so a
     // locally decremented size can diverge from the actual count.
-    const attemptedEvictions = new Set<string>()
     while (asNumber(await this.#cmd('ZCARD', this.#lruKey)) > this.#maxEntries) {
-      // F-17: pick the oldest not-yet-attempted candidate instead of
-      // always re-reading index 0 — a candidate whose envelope kept
-      // changing (both CAS attempts failed against a live replacement)
-      // is skipped this round and the next-oldest is evicted, so the
-      // bound is still enforced rather than breaking with ZCARD high.
-      const candidates = asArray(await this.#cmd('ZRANGE', this.#lruKey, '0', '-1'))
-      const oldest = candidates.find((candidate) => !attemptedEvictions.has(candidate))
+      const [oldest] = asArray(await this.#cmd('ZRANGE', this.#lruKey, '0', '0'))
       if (oldest === undefined) {
         break
       }
-      attemptedEvictions.add(oldest)
       if (await this.#remove(oldest)) {
-        this.#evictions += 1
-        continue
-      }
-      // #remove false may mean the entry was concurrently replaced
-      // (live, CAS mismatch) — never purge a live key's LRU
-      // membership. Re-read and retry once with the current envelope;
-      // purge only when the entry is actually gone.
-      const current = await this.#readRawTolerant(oldest)
-      if (current === undefined) {
-        await this.#purgeStaleMembership(oldest)
-        continue
-      }
-      if (await this.#remove(oldest, current)) {
-        this.#evictions += 1
-        continue
-      }
-      const again = await this.#readRawTolerant(oldest)
-      if (again === undefined) {
-        await this.#purgeStaleMembership(oldest)
-        continue
-      }
-      if (!envelopesEqual(again, current)) {
-        // Changed live envelope: leave it (and its membership) alone
-        // and evict the next-oldest candidate this round (F-17).
-        continue
-      }
-      // Same envelope proven by two re-reads but Lua CAS unavailable
-      // (e.g. ACL-denied EVAL): delete the value itself — not just
-      // LRU membership — so get() cannot still read it and values do
-      // not accumulate past the per-instance bound while stats()
-      // reports evictions (F-17). Count only when DEL removed it.
-      const deleted = asNumber(await this.#cmd('DEL', this.#entryKey(oldest)))
-      if (await this.#purgeRemoved(oldest, current, deleted > 0)) {
         this.#evictions += 1
       }
     }
@@ -689,17 +613,11 @@ class RedisCacheImpl implements RedisCache {
           // single miss for this factory run; counting a hit per
           // waiter inflated hits for a concurrent-miss cohort.
           // A later sequential call peeks the cached value and hits.
-          const waited = (await existing) as T
-          return waited
+          return (await existing) as T
         } catch (error) {
-          this.#misses += 1
           // Share the leader's rejection (F-15): this cohort must
           // not retry as a new leader. A later sequential call retries.
-          // The waiter never deletes #inflight (F-20): the leader's
-          // finally is the sole deleter (guarded on its own pending
-          // promise), so a waiter arriving after the leader rejected
-          // but before that finally runs cannot delete a new leader's
-          // entry installed after this cohort's entry is cleared.
+          if (this.#inflight.get(key) === existing) this.#inflight.delete(key)
           throw error
         }
       }
@@ -724,10 +642,6 @@ class RedisCacheImpl implements RedisCache {
         // Absolute cap independent of lock liveness, checked before
         // sleeping: token churn must not keep waiters polling forever.
         const absoluteDeadline = Date.now() + 300_000
-        // F-19: exponential backoff with jitter between polls, so
-        // Redis command load does not scale as a fixed 5ms per waiter;
-        // reset when a new leader token is observed (progress).
-        let pollDelayMs = 5
         let acquired = false
         for (;;) {
           const peeked = await this.#peek<T>(key, { touch: false })
@@ -744,10 +658,7 @@ class RedisCacheImpl implements RedisCache {
             throw error
           }
           if (Date.now() > deadline || Date.now() > absoluteDeadline) break
-          await new Promise((resolve) =>
-            setTimeout(resolve, pollDelayMs + Math.random() * pollDelayMs),
-          )
-          pollDelayMs = Math.min(pollDelayMs * 2, 250)
+          await new Promise((resolve) => setTimeout(resolve, 5))
           const after = await this.#peek<T>(key, { touch: false })
           if (after.found) return hit(after.value)
           const lockAlive = asString(await this.#cmd('GET', lockKey).catch(() => null))
@@ -761,47 +672,17 @@ class RedisCacheImpl implements RedisCache {
               // released the lock after the post-sleep peek above:
               // re-read the raw envelope before declaring failure.
               const stored = await this.#readRawTolerant(key)
-              // F-18: only a live (unexpired) just-stored entry is
-              // served, exactly as #peek decides — an entry expired
-              // by the injected clock is a miss even when it bears
-              // this cohort leader's store token, never served stale.
-              // A cached-undefined returns stat-neutrally only when
-              // it bears this cohort leader's store token (its
-              // lock token, F-15): like the same-instance waiter
-              // (F-5: no hit for a waiter), whose waited value is
-              // provably the leader's. A pre-existing cached-
-              // undefined the failed leader never overwrote has a
-              // different token — serving it would mask the leader
-              // failure and skip the legacy recompute, so it falls
-              // through to become the next leader below.
               if (stored !== undefined && (stored.e === null || stored.e > this.#clock.now())) {
-                if (stored.u === 1 && stored.o === seenLockToken) return undefined as T
-                // A non-matching cached-undefined must not reach the
-                // parse below (JSON.parse(null) would yield a hit on
-                // null): it falls through to become the next leader.
-                if (stored.u !== 1) {
-                  try {
-                    return hit(JSON.parse(stored.v as string) as T)
-                  } catch {
-                    // Unparseable value: fall through to leader failure.
-                  }
+                if (stored.u === 1) return hit(undefined as T)
+                try {
+                  return hit(JSON.parse(stored.v as string) as T)
+                } catch {
+                  // Unparseable value: fall through to leader failure.
                 }
               }
-              // No live parseable value (leader failed without
-              // storing, expired by the injected clock/PX race,
-              // cached-undefined since expired, unparseable, or a
-              // pre-existing cached-undefined bearing another
-              // store token): no leader remains, so do not break to
-              // a lock-timeout that stalls this cohort until a later
-              // sequential call (F-15). Continue the election loop
-              // and become the next leader; the deadline checks at
-              // the top of the loop still bound repeated failed
-              // elections. Only a cached-undefined bearing this
-              // cohort leader's own store token was returned above,
-              // so a just-finished leader's undefined is not
-              // recomputed, while a stale one is.
-              if (Date.now() > deadline || Date.now() > absoluteDeadline) break
-              continue
+              throw new Error(
+                `Cache leader for "${key}" failed without storing a value; retry the call`,
+              )
             }
             continue
           }
@@ -811,7 +692,6 @@ class RedisCacheImpl implements RedisCache {
           if (lockAlive !== seenLockToken) {
             seenLockToken = lockAlive
             deadline = Date.now() + 30_000
-            pollDelayMs = 5
           }
           if (Date.now() > deadline || Date.now() > absoluteDeadline) break
         }
@@ -1190,13 +1070,8 @@ function parseResp(
   return { value: new Error(`Unknown RESP type byte: ${type}`), next: buffer.length }
 }
 
-/** Byte length of the reply at `start` when cheaply known, else null. Relative to `start`. Handles nested arrays recursively (F-22): an incomplete nested element with a declared bulk length yields the whole reply's total, so #onData waits without concat/reparse per chunk instead of returning null for any non-bulk element. */
+/** Byte length of the reply at `start` when cheaply known ($ bulk / + - : lines), else null. Relative to `start`. */
 function expectedReplyBytes(buffer: Buffer, start: number): number | null {
-  return expectedReplyBytesAt(buffer, start, 0)
-}
-
-function expectedReplyBytesAt(buffer: Buffer, start: number, depth: number): number | null {
-  if (depth > MAX_RESP_DEPTH) return null
   if (start >= buffer.length) return null
   const le = respLineEnd(buffer, start)
   if (le === null) return null
@@ -1214,54 +1089,11 @@ function expectedReplyBytesAt(buffer: Buffer, start: number, depth: number): num
     const length = Number(line)
     if (length === -1) return afterLine
     if (length < -1 || length > MAX_RESP_BULK_BYTES) return null
-    // A complete payload with a bad terminator is a protocol error:
-    // return null to force the reparse that raises it.
-    const payloadEnd = le.afterLine + length
-    if (buffer.length > payloadEnd) {
-      const termByte = buffer[payloadEnd] as number
-      if (termByte !== 0x0d && termByte !== 0x0a) return null
-    }
     // Minimum terminator (F-4): bare-LF servers use 1 byte, CRLF
     // uses 2. Returning +1 lets #onData reparse as soon as a
     // bare-LF reply is complete; for CRLF, parseResp returns null
     // on the lone '\r' and the next chunk completes it.
     return afterLine + length + 1
-  }
-  if (type === '*') {
-    const line = buffer.toString('utf8', start + 1, le.lineEnd)
-    if (!/^-?\d+$/.test(line)) return null
-    const count = Number(line)
-    if (count === -1) return afterLine
-    if (count < -1 || count > MAX_RESP_ARRAY_ITEMS) return null
-    let cursor = start + afterLine
-    for (let i = 0; i < count; i += 1) {
-      if (cursor >= buffer.length) return null
-      const elemBytes = expectedReplyBytesAt(buffer, cursor, depth + 1)
-      if (elemBytes === null) return null
-      // Incomplete element (declared total beyond the buffer): its
-      // end is a watermark even when it is not the last element
-      // (F-18). Remaining elements have no headers yet, so the
-      // whole array's total is unknowable, but #onData only needs
-      // a lower bound: returning elemEnd makes it wait for this
-      // element to complete instead of concat/reparsing the
-      // buffered prefix on every chunk. Once reached, the reparse
-      // advances to the next element and recomputes a watermark.
-      const elemEnd = cursor + elemBytes
-      if (buffer.length < elemEnd) {
-        // F-17: for a non-last element elemEnd-start would truncate
-        // the watermark — the reply necessarily continues past this
-        // element, so reparsing the moment it completes (only to
-        // recompute an unknown total while awaiting the next
-        // header) wastes a concat/reparse per element. Watermark
-        // one byte past the element instead: #onData keeps waiting
-        // until at least the next element's first byte arrives,
-        // then reparses once. The last element's end is the exact
-        // reply total.
-        return i === count - 1 ? elemEnd - start : elemEnd - start + 1
-      }
-      cursor = elemEnd
-    }
-    return cursor - start
   }
   return null
 }
@@ -1585,15 +1417,7 @@ class TcpRedisExecutor implements RedisExecutor {
       // Bind replies to their socket generation (F-5): only the first waiter queued on this socket may consume this reply.
       const waiterIndex = this.#waiters.findIndex((w) => w.socket === socket)
       if (waiterIndex === -1) {
-        // Extra reply with no pending command (F-22): the server
-        // is desynced; silently dropping it would shift FIFO
-        // alignment for every later command. Destroy the socket
-        // and reject this generation's waiters instead.
-        const desync = new Error('Redis protocol error: reply with no pending command')
-        this.#buffers.delete(socket)
-        this.#rejectSocketWaiters(socket, desync)
-        socket.destroy(desync)
-        return
+        continue
       }
       const waiter = this.#waiters[waiterIndex] as Waiter
       this.#waiters.splice(waiterIndex, 1)

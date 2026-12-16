@@ -29,13 +29,6 @@ export interface S3Response {
   headers: { get(name: string): string | null }
   arrayBuffer(): Promise<ArrayBuffer>
   text(): Promise<string>
-  /** Optional streaming body (platform fetch); readers fall back to `arrayBuffer()` when absent. */
-  body?: {
-    getReader(): {
-      read(): Promise<{ done: boolean; value?: Uint8Array }>
-      cancel(): Promise<void>
-    }
-  }
 }
 
 export type S3Fetch = (
@@ -124,14 +117,6 @@ function assertValidPrefix(prefix: string): void {
 
 const NS_PREFIX = String.raw`(?:[A-Za-z_][\w.-]*:)?`
 
-/** Upper bound for one ListObjectsV2 XML page (F-21): 1000 keys/page keeps legitimate pages far below this. */
-const MAX_LIST_RESPONSE_BYTES = 16 * 1024 * 1024
-
-/** F-20: total bounds across all list() pages, so a server returning endless distinct continuation tokens cannot accumulate unbounded keys/tokens in memory. */
-const MAX_LIST_TOTAL_KEYS = 1_000_000
-const MAX_LIST_PAGES = 10_000
-const MAX_LIST_TOTAL_BYTES = 256 * 1024 * 1024
-
 /**
  * True only for an S3 error *document* (F-3/F-13): an XML
  * declaration followed by `<Error>`, or `<Error><Code>` at the
@@ -155,110 +140,6 @@ function isS3ErrorDocument(body: string, contentType: string | null): boolean {
     return true
   }
   return new RegExp(String.raw`^${errorOpen}\s*<${NS_PREFIX}Code(?:\s[^>]*)?>`).test(trimmed)
-}
-
-/** Read at most `maxBytes` of a response body (F-16/F-17): streams via getReader when available (cancelling past the bound, never materialising an unbounded body), else falls back to text() sliced to the bound. */
-async function readBodyPrefix(response: S3Response, maxBytes: number): Promise<string> {
-  const body = (response as { body?: { getReader?: unknown } }).body
-  if (body && typeof body.getReader === 'function') {
-    const reader = (body.getReader as () => {
-      read(): Promise<{ done: boolean; value?: Uint8Array }>
-      cancel(): Promise<void>
-    }).call(body)
-    const chunks: Array<Uint8Array> = []
-    let total = 0
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      if (value) {
-        chunks.push(value)
-        total += value.byteLength
-        if (total > maxBytes) {
-          await reader.cancel().catch(() => undefined)
-          break
-        }
-      }
-    }
-    const all = new Uint8Array(total)
-    let off = 0
-    for (const c of chunks) {
-      all.set(c, off)
-      off += c.byteLength
-    }
-    return new TextDecoder().decode(all.slice(0, maxBytes))
-  }
-  // Non-streaming fallback (F-16): an honestly declared oversize
-  // body fails closed before text() materialises it; otherwise the
-  // byte-length check below bounds what is returned (a lying
-  // content-length is still caught after the read, never before a
-  // caller scans unbounded text).
-  // Non-streaming fallback (F-15/F-16): `body` is optional with a
-  // documented arrayBuffer() fallback, so a missing/invalid (or
-  // oversize) declared length must not fail before arrayBuffer()
-  // is tried — a conforming chunked non-streaming fetch may omit
-  // content-length. This is a prefix probe: read via the guaranteed
-  // arrayBuffer() and slice to the bound; the caller only scans
-  // the bounded prefix.
-  void declaredContentLength(response)
-  const bytes = new Uint8Array(await response.arrayBuffer())
-  return new TextDecoder().decode(bytes.slice(0, maxBytes))
-}
-
-/** Parsed content-length, or null when absent/invalid (invalid is handled by callers that must fail closed on it). */
-function declaredContentLength(response: S3Response): number | null {
-  const header = response.headers.get('content-length')
-  if (header === null || header.trim() === '') return null
-  const n = Number(header)
-  return Number.isFinite(n) && n >= 0 ? n : null
-}
-
-/** Read a whole body bounded by `maxBytes` (F-17): throws past the bound without materialising it when streaming; text() fallback is length-checked by the caller. */
-async function readBodyBounded(response: S3Response, maxBytes: number): Promise<string> {
-  const body = (response as { body?: { getReader?: unknown } }).body
-  if (body && typeof body.getReader === 'function') {
-    const reader = (body.getReader as () => {
-      read(): Promise<{ done: boolean; value?: Uint8Array }>
-      cancel(): Promise<void>
-    }).call(body)
-    const chunks: Array<Uint8Array> = []
-    let total = 0
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      if (value) {
-        total += value.byteLength
-        if (total > maxBytes) {
-          await reader.cancel().catch(() => undefined)
-          throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
-        }
-        chunks.push(value)
-      }
-    }
-    const all = new Uint8Array(total)
-    let off = 0
-    for (const c of chunks) {
-      all.set(c, off)
-      off += c.byteLength
-    }
-    return new TextDecoder().decode(all)
-  }
-  // Non-streaming fallback (F-16): reject an honestly declared
-  // oversize body before text() materialises it, and byte-check the
-  // result inside this function (not only in the list() caller).
-  const declaredBounded = declaredContentLength(response)
-  // F-16: an honestly declared oversize body fails closed before
-  // materialising; a missing/invalid length on a conforming
-  // non-streaming fetch (optional `body`, arrayBuffer() fallback)
-  // must still be read — the actual byte-length check below bounds
-  // what is returned, so a small chunked list response parses.
-  if (declaredBounded !== null && declaredBounded > maxBytes) {
-    throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
-  }
-  const bytes = new Uint8Array(await response.arrayBuffer())
-  if (bytes.byteLength > maxBytes) {
-    throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
-  }
-  return new TextDecoder().decode(bytes)
 }
 
 /** Element content at `start` up to the matching close tag, resolving mixed text/CDATA (F-19): text runs are XML-unescaped, CDATA runs are literal, in order — `a<![CDATA[<b>]]>c` and `<![CDATA[x]]>tail` keep every segment. */
@@ -617,43 +498,23 @@ class S3Storage implements StorageAdapter {
       putContentType === null ||
       putContentType.trim() === '' ||
       putContentType.toLowerCase().includes('xml')
-    // F-22: some stores return a text/html error page (or an XML
-    // error document mislabelled text/html) with 200 on PUT.
-    const looksHtml = putContentType?.toLowerCase().includes('html') ?? false
     const lengthHeader = response.headers.get('content-length')
     const declaredLength =
       lengthHeader === null || lengthHeader.trim() === '' ? Number.NaN : Number(lengthHeader)
-    // F-20: an honestly declared oversize body skips the probe
-    // (an error document is small), but chunked/absent/invalid
-    // length must still probe — otherwise a 200 Error document
-    // with no content-length reports success for a failed PUT.
-    // Only the anchored prefix matters, so probe at most 64KiB.
-    void declaredLength
-    // F-16: probe the prefix regardless of declared length — a
-    // 200 <Error> document may declare a chunked/oversize length.
-    // readBodyPrefix bounds the read to 64KiB (streaming when
-    // available), so a large legitimate body is never fully read.
-    if (looksXml || looksHtml) {
+    // F-10: probe only under a finite declared bound (chunked/
+    // absent length reads nothing), and discard an over-bound
+    // actual body even if the declared length lied small.
+    const bodyTooLargeToProbe =
+      !Number.isFinite(declaredLength) || declaredLength < 0 || declaredLength > 64 * 1024
+    if (looksXml && !bodyTooLargeToProbe) {
       let putBody: string | undefined
       try {
-        putBody = await readBodyPrefix(response, 64 * 1024)
+        const read = await response.text()
+        putBody = read.length > 64 * 1024 ? undefined : read
       } catch {
-        // F-18: fail closed — a body that cannot be read cannot be
-        // cleared of being a 200 <Error>/HTML error document, so a
-        // rejected PUT must not resolve as a successful StoredObject.
-        throw new StorageError('s3_error', `S3 PUT ${key} failed`)
+        putBody = undefined
       }
-      // For text/html, ignore the (mis)label for the anchored XML
-      // check (F-22) and also treat an anchored HTML document as an
-      // error page: a real PUT 200 body is empty, never an HTML page.
-      const htmlError =
-        looksHtml &&
-        putBody !== undefined &&
-        /^(<!doctype\s+html|<html[\s>])/i.test(putBody.replace(/^﻿/, '').trimStart())
-      if (
-        putBody !== undefined &&
-        (htmlError || isS3ErrorDocument(putBody, looksHtml ? null : putContentType))
-      ) {
+      if (putBody !== undefined && isS3ErrorDocument(putBody, putContentType)) {
         throw new StorageError('s3_error', `S3 PUT ${key} failed`)
       }
     }
@@ -696,16 +557,7 @@ class S3Storage implements StorageAdapter {
     assertValidPrefix(prefix)
     const keys: Array<string> = []
     let continuation: string | undefined
-    const seenContinuationTokens = new Set<string>()
-    let listPages = 0
-    let listTotalBytes = 0
     for (;;) {
-      // F-20: page/total bounds checked before each further page.
-      listPages += 1
-      if (listPages > MAX_LIST_PAGES || keys.length > MAX_LIST_TOTAL_KEYS) {
-        throw new StorageError('s3_error', 'S3 list failed: result exceeds maximum size')
-      }
-      const requestedToken = continuation
       const response = await this.#checked('GET', undefined, {
         query: {
           'list-type': '2',
@@ -713,29 +565,7 @@ class S3Storage implements StorageAdapter {
           ...(continuation ? { 'continuation-token': continuation } : {}),
         },
       })
-      // Bound the page before reading/parsing (F-21): an invalid
-      // or oversize declared length fails closed without a read,
-      // and an over-bound actual body is rejected before any
-      // XML scanner runs over it.
-      const listLengthHeader = response.headers.get('content-length')
-      const declaredListLength =
-        listLengthHeader === null || listLengthHeader.trim() === ''
-          ? Number.NaN
-          : Number(listLengthHeader)
-      // F-16: only an honestly declared oversize length fails closed
-      // here; a missing/invalid length falls through to the bounded
-      // read, which byte-checks the actual body (a small chunked
-      // non-streaming list response must parse).
-      if (declaredListLength > MAX_LIST_RESPONSE_BYTES) {
-        throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
-      }
-      // F-17: bounded read — an unbounded/chunked body is rejected
-      // past MAX_LIST_RESPONSE_BYTES without first materialising it
-      // via an unconditional text() when streaming is available.
-      const xml = await readBodyBounded(response, MAX_LIST_RESPONSE_BYTES)
-      if (xml.length > MAX_LIST_RESPONSE_BYTES) {
-        throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
-      }
+      const xml = await response.text()
       if (isS3ErrorDocument(xml, response.headers.get('content-type'))) {
         throw new StorageError('s3_error', 'S3 list failed')
       }
@@ -759,15 +589,7 @@ class S3Storage implements StorageAdapter {
           'S3 list returned a ListBucketResult without IsTruncated',
         )
       }
-      listTotalBytes += xml.length
-      if (listTotalBytes > MAX_LIST_TOTAL_BYTES) {
-        throw new StorageError('s3_error', 'S3 list failed: result exceeds maximum size')
-      }
-      const pageKeys = xmlContentsKeys(xml)
-      if (keys.length + pageKeys.length > MAX_LIST_TOTAL_KEYS) {
-        throw new StorageError('s3_error', 'S3 list failed: result exceeds maximum size')
-      }
-      keys.push(...pageKeys)
+      keys.push(...xmlContentsKeys(xml))
       const truncated = isTruncatedValues[0]?.trim() === 'true'
       continuation = xmlValuesOutsideCdata(xml, 'NextContinuationToken')[0]?.trim()
       if (!truncated) {
@@ -779,15 +601,6 @@ class S3Storage implements StorageAdapter {
           'S3 list returned IsTruncated=true with no continuation token',
         )
       }
-      // Progress guard (F-20): a repeated/echoed token would page
-      // forever accumulating duplicates; fail instead of looping.
-      if (continuation === requestedToken || seenContinuationTokens.has(continuation)) {
-        throw new StorageError(
-          's3_error',
-          'S3 list returned a repeated continuation token (no progress)',
-        )
-      }
-      seenContinuationTokens.add(continuation)
     }
     return keys
       .filter((key) => key.startsWith(prefix))
