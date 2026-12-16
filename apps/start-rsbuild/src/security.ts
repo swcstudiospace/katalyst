@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   createCsrfProtection,
   createRateLimiter,
@@ -41,8 +41,8 @@ const { logger } = createObservability()
 /* shipping a baked-in secret.                                        */
 /* ------------------------------------------------------------------ */
 
-const csrfSecret = process.env.CSRF_SECRET ?? randomBytes(32).toString('base64url')
-if (process.env.CSRF_SECRET === undefined) {
+const csrfSecret = process.env.CSRF_SECRET || randomBytes(32).toString('base64url')
+if (!process.env.CSRF_SECRET) {
   logger.warn(
     'CSRF_SECRET not set — using a per-boot random CSRF secret (set CSRF_SECRET in production)',
   )
@@ -93,18 +93,35 @@ export const CSRF_EXEMPT_PATHS: ReadonlySet<string> = new Set<string>()
 
 /** Cookie carrying the per-visitor anonymous id (random, server-minted on safe responses). */
 export const ANONYMOUS_VISITOR_COOKIE = 'katalyst-anon'
-const VISITOR_ID = /^[A-Za-z0-9_-]{16,64}$/
+// Signed visitor ids only (`<raw>.<hmac>`): an unsigned/self-chosen
+// id is never trusted as a CSRF or rate-limit identity, so a caller
+// (or a subdomain tossing cookies) cannot fixate another visitor's
+// anonymous key or mint unlimited fresh limiter buckets offline.
+const VISITOR_ID = /^([A-Za-z0-9_-]{32})\.([A-Za-z0-9_-]{43})$/
 
-/** Per-visitor anonymous key (`anon:<id>`) from the visitor cookie, or null. */
-export function anonymousVisitorKey(request: Request): string | null {
-  const id = readCookie(request.headers.get('cookie'), ANONYMOUS_VISITOR_COOKIE)
-  return id !== undefined && VISITOR_ID.test(id) ? `anon:${id}` : null
+function signVisitorId(raw: string): string {
+  return createHmac('sha256', csrfSecret).update(`visitor:${raw}`).digest('base64url')
 }
 
-/** Mint a fresh per-visitor anonymous identity. */
+/** Per-visitor anonymous key (`anon:<raw>`) from a correctly signed visitor cookie, or null. */
+export function anonymousVisitorKey(request: Request): string | null {
+  const id = readCookie(request.headers.get('cookie'), ANONYMOUS_VISITOR_COOKIE)
+  const match = id === undefined ? null : VISITOR_ID.exec(id)
+  if (match === null) {
+    return null
+  }
+  const expected = Buffer.from(signVisitorId(match[1]!), 'utf8')
+  const provided = Buffer.from(match[2]!, 'utf8')
+  if (expected.length !== provided.length || !timingSafeEqual(expected, provided)) {
+    return null
+  }
+  return `anon:${match[1]}`
+}
+
+/** Mint a fresh per-visitor anonymous identity; `id` is the signed cookie value. */
 export function mintAnonymousVisitor(): { id: string; key: string } {
-  const id = randomBytes(24).toString('base64url')
-  return { id, key: `anon:${id}` }
+  const raw = randomBytes(24).toString('base64url')
+  return { id: `${raw}.${signVisitorId(raw)}`, key: `anon:${raw}` }
 }
 
 /**
@@ -178,21 +195,34 @@ export async function csrfRequestAllowed(request: Request): Promise<boolean> {
  * the session store; null for missing, forged, spoofed or expired
  * tokens. This is the sole source of session-keyed rate-limit buckets.
  */
-export async function authenticatedSessionKey(request: Request): Promise<string | null> {
-  const token = readSessionToken(request)
-  if (token === null) {
-    return null
+const authenticatedSessionCache = new WeakMap<Request, Promise<string | null>>()
+
+export function authenticatedSessionKey(request: Request): Promise<string | null> {
+  // Memoised per request: rate limiting, CSRF checking and CSRF
+  // minting all key off the same authentication within one request,
+  // so the session store is consulted once, not two or three times.
+  const cached = authenticatedSessionCache.get(request)
+  if (cached !== undefined) {
+    return cached
   }
-  try {
-    const auth = await getAuthService()
-    if (auth === null) {
+  const pending = (async (): Promise<string | null> => {
+    const token = readSessionToken(request)
+    if (token === null) {
       return null
     }
-    const resolved = await auth.authenticate(token)
-    return resolved === null ? null : resolved.session.id
-  } catch {
-    return null
-  }
+    try {
+      const auth = await getAuthService()
+      if (auth === null) {
+        return null
+      }
+      const resolved = await auth.authenticate(token)
+      return resolved === null ? null : resolved.session.id
+    } catch {
+      return null
+    }
+  })()
+  authenticatedSessionCache.set(request, pending)
+  return pending
 }
 
 /** Trusted proxy hops from the right of X-Forwarded-For (0 = header untrusted). */

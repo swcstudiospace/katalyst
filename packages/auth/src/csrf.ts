@@ -95,6 +95,11 @@ class Protection implements CsrfProtection {
       return false
     }
     const [nonce = '', expiryRaw = '', signature = ''] = parts
+    // Canonical decimal expiry only: Number() would also parse
+    // '1e9', hex and whitespace forms the issuer never emits.
+    if (nonce === '' || !/^\d+$/.test(expiryRaw) || !/^[-_A-Za-z0-9]+$/.test(signature)) {
+      return false
+    }
     const expiry = Number(expiryRaw)
     if (!Number.isInteger(expiry) || expiry <= this.#now().getTime()) {
       return false

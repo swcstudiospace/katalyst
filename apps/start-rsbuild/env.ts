@@ -17,9 +17,14 @@ export const serverEnvSchema = v.object({
   // Request security (v0.5.0). CSRF_SECRET signs the double-submit
   // tokens; unset means a per-boot random secret (development
   // posture — tokens die with the process). Set it in production.
-  CSRF_SECRET: v.optional(v.string()),
+  // Non-empty when set: an empty CSRF_SECRET= would otherwise pass
+  // schema and crash boot inside createCsrfProtection instead of
+  // failing here with a named env error.
+  CSRF_SECRET: v.optional(
+    v.pipe(v.string(), v.minLength(1, 'CSRF_SECRET must be non-empty when set')),
+  ),
   RATE_LIMIT_PER_MINUTE: v.optional(
-    v.pipe(v.string(), v.regex(/^\d+$/, 'RATE_LIMIT_PER_MINUTE must be a positive integer')),
+    v.pipe(v.string(), v.regex(/^\d*[1-9]\d*$/, 'RATE_LIMIT_PER_MINUTE must be a positive integer')),
     '120',
   ),
   // Trusted proxies appending X-Forwarded-For. 0 (default) ignores the header.

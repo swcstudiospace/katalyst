@@ -78,7 +78,14 @@ interface Jwk extends Record<string, unknown> {
   use?: string
 }
 
+function normalizeIssuer(issuer: string): string {
+  return issuer.replace(/\/+$/, '')
+}
+
 function decodeJsonSegment(segment: string, what: string): Record<string, unknown> {
+  if (!/^[A-Za-z0-9_-]+$/.test(segment)) {
+    throw new OidcError('oidc_malformed_token', `ID token ${what} is not base64url JSON`)
+  }
   let parsed: unknown
   try {
     parsed = JSON.parse(Buffer.from(segment, 'base64url').toString('utf8'))
@@ -107,7 +114,7 @@ class Verifier implements OidcVerifier {
   readonly #fetchTimeoutMs: number
 
   constructor(options: OidcVerifierOptions) {
-    this.#issuer = options.issuer.replace(/\/$/, '')
+    this.#issuer = normalizeIssuer(options.issuer)
     this.#audience = options.audience
     this.#jwksUri = options.jwksUri
     this.#fetch =
@@ -221,7 +228,7 @@ class Verifier implements OidcVerifier {
     const config = parsed as { issuer?: unknown; jwks_uri?: unknown }
     // Never trust a discovery document minted for another issuer:
     // its jwks_uri would point key fetching at the wrong authority.
-    if (typeof config.issuer !== 'string' || config.issuer.replace(/\/$/, '') !== this.#issuer) {
+    if (typeof config.issuer !== 'string' || normalizeIssuer(config.issuer) !== this.#issuer) {
       throw new OidcError(
         'oidc_discovery_failed',
         'OIDC discovery document issuer does not match the configured issuer',
@@ -253,14 +260,26 @@ class Verifier implements OidcVerifier {
         throw new OidcError('oidc_jwks_failed', 'JWKS document has no keys array')
       }
       const keys = new Map<string, Jwk>()
+      const kidless: Array<Jwk> = []
       for (const entry of body.keys as Array<unknown>) {
         if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
           continue
         }
         const key = entry as Jwk
-        if (typeof key.kid === 'string' && (key.use === undefined || key.use === 'sig')) {
-          keys.set(key.kid, key)
+        if (key.use !== undefined && key.use !== 'sig') {
+          continue
         }
+        if (typeof key.kid === 'string') {
+          keys.set(key.kid, key)
+        } else {
+          kidless.push(key)
+        }
+      }
+      // Providers with a single signing key sometimes omit kid on
+      // both the JWKS entry and the token header; accept that only
+      // when exactly one kid-less key exists (never ambiguous).
+      if (kidless.length === 1) {
+        keys.set('', kidless[0] as Jwk)
       }
       this.#keys = keys
       this.#keysFetchedAt = this.#now().getTime()
@@ -291,6 +310,9 @@ class Verifier implements OidcVerifier {
       }
     }
     if (key === undefined) {
+      if (kid === '') {
+        throw new OidcError('oidc_missing_kid', 'ID token header has no kid and no single kid-less JWKS key exists')
+      }
       throw new OidcError('oidc_unknown_kid', `No JWKS key with kid "${kid}"`)
     }
     return key
@@ -308,13 +330,22 @@ class Verifier implements OidcVerifier {
     if (alg !== 'RS256' && alg !== 'ES256') {
       throw new OidcError('oidc_unsupported_alg', `Unsupported ID token alg: ${String(alg)}`)
     }
-    if (typeof header.kid !== 'string' || header.kid === '') {
-      throw new OidcError('oidc_missing_kid', 'ID token header has no kid')
+    const kid = typeof header.kid === 'string' ? header.kid : ''
+    const jwk = await this.#keyFor(kid)
+    if (jwk.alg !== undefined && jwk.alg !== alg) {
+      throw new OidcError('oidc_bad_key', 'JWKS key alg does not match the ID token alg')
     }
-    const jwk = await this.#keyFor(header.kid)
     let publicKey: ReturnType<typeof createPublicKey>
     try {
-      publicKey = createPublicKey({ key: jwk, format: 'jwk' } as JsonWebKeyInput)
+      // Import public components only: a JWKS entry carrying private
+      // material (d, p, q, ...) must never reach createPublicKey.
+      const publicJwk: Record<string, unknown> = {}
+      for (const field of ['kty', 'kid', 'use', 'alg', 'n', 'e', 'x', 'y', 'crv']) {
+        if (jwk[field] !== undefined) {
+          publicJwk[field] = jwk[field]
+        }
+      }
+      publicKey = createPublicKey({ key: publicJwk, format: 'jwk' } as JsonWebKeyInput)
     } catch {
       throw new OidcError('oidc_bad_key', 'JWKS key cannot be imported')
     }
@@ -324,6 +355,9 @@ class Verifier implements OidcVerifier {
     const curve = publicKey.asymmetricKeyDetails?.namedCurve
     if (alg === 'RS256' ? keyType !== 'rsa' : keyType !== 'ec' || curve !== 'prime256v1') {
       throw new OidcError('oidc_bad_signature', 'ID token alg does not match the signing key type')
+    }
+    if (!/^[A-Za-z0-9_-]+$/.test(signatureSegment)) {
+      throw new OidcError('oidc_bad_signature', 'ID token signature verification failed')
     }
     const signature = Buffer.from(signatureSegment, 'base64url')
     const signingInput = Buffer.from(`${encodedHeader}.${encodedClaims}`, 'utf8')
@@ -347,7 +381,7 @@ class Verifier implements OidcVerifier {
 
     const nowSec = Math.floor(this.#now().getTime() / 1000)
     const tolerance = this.#toleranceSec
-    if (claims.iss !== this.#issuer) {
+    if (typeof claims.iss !== 'string' || normalizeIssuer(claims.iss) !== this.#issuer) {
       throw new OidcError('oidc_bad_issuer', 'ID token issuer does not match')
     }
     const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud]

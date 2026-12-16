@@ -96,6 +96,11 @@ function serialize(data: unknown, name: string): string {
       seen.add(value)
       try {
         if (isArray) {
+          // Extra own properties on an array are silently dropped by
+          // JSON.stringify — reject instead of persisting a mutilated copy.
+          if (Object.keys(value).length !== (value as unknown[]).length) {
+            reject()
+          }
           for (let i = 0; i < (value as unknown[]).length; i += 1) {
             walk((value as unknown[])[i])
           }
@@ -198,24 +203,38 @@ class SqliteJobQueue implements PersistentJobQueue {
     enqueuedAt: number
     id?: string
   }): string {
-    const id = fields.id ?? `job-${this.#nextCounter('counter')}`
-    const seq = this.#nextCounter('seq')
-    this.#db
-      .prepare(
-        'INSERT INTO katalyst_jobs (id, name, data, attempts, max_attempts, backoff_ms, run_at, seq, enqueued_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      )
-      .run(
-        id,
-        fields.name,
-        fields.dataText,
-        fields.attempts,
-        fields.maxAttempts,
-        fields.backoffMs,
-        fields.runAt,
-        seq,
-        fields.enqueuedAt,
-      )
-    return id
+    // Counter allocation + insert in one immediate transaction, so
+    // two processes sharing the file cannot interleave id/seq
+    // allocation with another process's insert.
+    this.#db.exec('BEGIN IMMEDIATE')
+    try {
+      const id = fields.id ?? `job-${this.#nextCounter('counter')}`
+      const seq = this.#nextCounter('seq')
+      this.#db
+        .prepare(
+          'INSERT INTO katalyst_jobs (id, name, data, attempts, max_attempts, backoff_ms, run_at, seq, enqueued_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(
+          id,
+          fields.name,
+          fields.dataText,
+          fields.attempts,
+          fields.maxAttempts,
+          fields.backoffMs,
+          fields.runAt,
+          seq,
+          fields.enqueuedAt,
+        )
+      this.#db.exec('COMMIT')
+      return id
+    } catch (error) {
+      try {
+        this.#db.exec('ROLLBACK')
+      } catch {
+        // No transaction was active (e.g. COMMIT already landed).
+      }
+      throw error
+    }
   }
 
   register<TData>(name: string, handler: JobHandler<TData>): void {
@@ -489,22 +508,43 @@ class SqliteJobQueue implements PersistentJobQueue {
         return
       }
       const placeholders = names.map(() => '?').join(', ')
-      const row = this.#db
-        .prepare(
-          `SELECT id, name, data, attempts, max_attempts, backoff_ms, run_at, seq, enqueued_at FROM katalyst_jobs WHERE run_at <= ? AND name IN (${placeholders}) ORDER BY run_at, seq LIMIT 1`,
-        )
-        .get(now, ...names) as unknown as JobRow | undefined
-      if (row === undefined) {
-        return
+      // Transactional claim: SELECT + DELETE under BEGIN IMMEDIATE
+      // so two processes sharing the file cannot both select the
+      // same row and execute it twice (a plain SELECT then DELETE
+      // interleaves freely between processes).
+      this.#db.exec('BEGIN IMMEDIATE')
+      let row: JobRow | undefined
+      try {
+        row = this.#db
+          .prepare(
+            `SELECT id, name, data, attempts, max_attempts, backoff_ms, run_at, seq, enqueued_at FROM katalyst_jobs WHERE run_at <= ? AND name IN (${placeholders}) ORDER BY run_at, seq LIMIT 1`,
+          )
+          .get(now, ...names) as unknown as JobRow | undefined
+        if (row === undefined) {
+          this.#db.exec('COMMIT')
+          return
+        }
+        executions += 1
+        if (executions > DRAIN_EXECUTION_LIMIT) {
+          this.#db.exec('COMMIT')
+          throw new JobError(
+            'drain_limit_exceeded',
+            `drain() stopped after ${DRAIN_EXECUTION_LIMIT} executions — a handler is likely enqueueing itself unconditionally`,
+          )
+        }
+        this.#db.prepare('DELETE FROM katalyst_jobs WHERE id = ?').run(row.id)
+        this.#db.exec('COMMIT')
+      } catch (error) {
+        if (error instanceof JobError) {
+          throw error
+        }
+        try {
+          this.#db.exec('ROLLBACK')
+        } catch {
+          // No transaction was active (e.g. COMMIT already landed).
+        }
+        throw error
       }
-      executions += 1
-      if (executions > DRAIN_EXECUTION_LIMIT) {
-        throw new JobError(
-          'drain_limit_exceeded',
-          `drain() stopped after ${DRAIN_EXECUTION_LIMIT} executions — a handler is likely enqueueing itself unconditionally`,
-        )
-      }
-      this.#db.prepare('DELETE FROM katalyst_jobs WHERE id = ?').run(row.id)
       await this.#execute(row)
     }
   }

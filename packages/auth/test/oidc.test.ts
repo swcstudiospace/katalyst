@@ -78,6 +78,27 @@ describe('oidc verifier', () => {
     expect(identity.name).toBe('Ada')
   })
 
+  it('accepts a kid-less token against a single kid-less JWKS key and normalises issuer slashes', async () => {
+    const kidlessFetch: OidcFetch = (url) => {
+      if (url.endsWith('/jwks.json')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({ keys: [{ ...publicJwk, use: 'sig', alg: 'RS256' }] }),
+        })
+      }
+      return fakeFetch(url)
+    }
+    const v = createOidcVerifier({
+      issuer: `${ISSUER}//`,
+      audience: AUDIENCE,
+      fetch: kidlessFetch,
+      now: () => NOW,
+    })
+    const identity = await v.verifyIdToken(makeToken(validClaims(), { kid: undefined }))
+    expect(identity.subject).toBe('subject-123')
+  })
+
   it('rejects tampered signatures, expired tokens, and wrong iss/aud', async () => {
     const good = makeToken(validClaims())
     const tampered = `${good.slice(0, -4)}AAAA`

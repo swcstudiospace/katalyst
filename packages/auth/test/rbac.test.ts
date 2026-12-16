@@ -58,6 +58,15 @@ describe('rbac authorizer', () => {
     expect(authorizer.can({ userId: 'u5', roles: ['viewer'] }, 'admin:users')).toBe(false)
   })
 
+  it('snapshots role definitions so later caller mutation cannot change grants', () => {
+    const permissions = ['notes:read']
+    const definitions = { viewer: permissions }
+    const snapshot = createAuthorizer(definitions)
+    permissions.push('*')
+    expect(snapshot.can({ userId: 'u7', roles: ['viewer'] }, 'admin:users')).toBe(false)
+    expect(snapshot.permissionsFor(['viewer'])).toEqual(['notes:read'])
+  })
+
   it('fails closed instead of throwing when a policy callback throws', () => {
     const guarded = createAuthorizer(
       { viewer: ['notes:read'] },

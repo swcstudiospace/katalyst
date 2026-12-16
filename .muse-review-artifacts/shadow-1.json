@@ -1,10 +1,10 @@
 {
-  "briefHash": "da779eeca332bc66052533187ae729484ccc4c4ac4b4a33093da78a21283b908",
+  "briefHash": "a379be0cab3fa3a96782083117854303990a35adcb6402d011d3dead1c388821",
   "verdict": {
-    "briefHash": "da779eeca332bc66052533187ae729484ccc4c4ac4b4a33093da78a21283b908",
+    "briefHash": "a379be0cab3fa3a96782083117854303990a35adcb6402d011d3dead1c388821",
     "repo": "swcstudiospace/katalyst",
     "pr": 36,
-    "headSha": "57aeecb56dc8fd8684e39f450682233f7a8a53b0",
+    "headSha": "1de13c31309c6a495b2197070ed92b6c2973ce84",
     "round": 1,
     "score": {
       "score": 4,
@@ -27,16 +27,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 36,
-        "headSha": "57aeecb56dc8fd8684e39f450682233f7a8a53b0",
+        "headSha": "1de13c31309c6a495b2197070ed92b6c2973ce84",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "apps/start-rsbuild/src/security.ts"
         },
-        "title": "Unauthenticated store-exhaustion bypass of the anonymous global rate-limit ceiling: rotating self-chosen visitor cookies fills the per-key rate-limiter store so new legitimate callers fail closed with",
-        "body": "Unauthenticated store-exhaustion bypass of the anonymous global rate-limit ceiling: rotating self-chosen visitor cookies fills the per-key rate-limiter store so new legitimate callers fail closed with 429.\n\nChain: 1) anonymousVisitorKey() accepts any client-supplied katalyst-anon value matching /^[A-Za-z0-9_-]{16,64}$/ as a trusted rate-limit identity, with no proof it was server-minted. 2) checkApiRateLimit() calls apiRateLimiter.check(key) BEFORE anonymousGlobalRateLimiter.check('anonymous-global'), so every distinct visitor id creates/consumes a per-key entry even after the global 10x ceiling would deny the request. 3) The in-memory store in packages/auth/src/rate-limit.ts caps tracked keys at 10,000 live entries and, when full, reports new keys over-limit (fail closed) rather than evicting. 4) An unauthenticated attacker sends >10,000 /api/* requests with fresh random katalyst-anon cookies within a 60s window (global limiter returns 429s but does not stop per-key insertion). 5) New anonymous visitors cannot sign in and returning authenticated sessions whose fixed window has expired are denied as new keys, sustaining API denial of service by refilling each window despite the global anonymous limiter intended to bound cookie rotation.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Independent code signals: security.ts accepts unverified visitor cookies and checks the per-key limiter before the global ceiling; rate-limit.ts MemoryStore enforces a 10,000-key cap with fail-closed denial for new keys\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Authenticated-session exemption from the anonymous global ceiling, combined with the shared 10,000-key fail-closed MemoryStore, lets a multi-account attacker exhaust the per-key rate-limiter store and",
+        "body": "Authenticated-session exemption from the anonymous global ceiling, combined with the shared 10,000-key fail-closed MemoryStore, lets a multi-account attacker exhaust the per-key rate-limiter store and deny service to legitimate new sessions despite the global anonymous limiter. The global-first ordering fixes anonymous visitor rotation, but session keys bypass it entirely.\n\nChain: 1) An unauthenticated attacker creates or obtains >10,000 distinct valid sessions (open sign-up/sign-in surface in the auth service) within one 60s window. 2) For each session, checkApiRateLimit() in apps/start-rsbuild/src/security.ts returns apiRateLimiter.check('session:<id>') immediately, never consulting anonymousGlobalRateLimiter, because authenticated sessions are explicitly exempt from the shared ceiling. 3) Each distinct session key inserts a new live entry into the single shared MemoryStore in packages/auth/src/rate-limit.ts, which caps tracked keys at 10,000. 4) Once full, MemoryStore.increment() refuses new keys and reports count=Number.MAX_SAFE_INTEGER (allowed=false, fail-closed) rather than evicting attacker entries. 5) Legitimate authenticated users whose fixed window has expired are now treated as new keys and denied 429 on /api/*, and new anonymous visitors whose per-key entry expires during the window are likewise denied; attacker sustains the DoS by rotating fresh accounts/sessions each window, an impact the global anonymous ceiling was intended to prevent but does not reach for session-keyed traffic.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Independent code signals: security.ts session branch returns apiRateLimiter.check(key) before/without anonymousGlobalRateLimiter.check, and rate-limit.ts MemoryStore enforces DEFAULT_MAX_TRACKED_KEYS=10_000 with fail-closed over-limit for new keys in the same shared store used for session keys\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -183,8 +183,8 @@
         }
       ]
     },
-    "synthesisAt": 1797405650957,
-    "signature": "decb8ef8c6abfb8b8940f39baee6af80096bda6c9cc1cb96f261387360348a2b"
+    "synthesisAt": 1797406604785,
+    "signature": "2cb81ccb99e65a3e9ef485e0f4444638305e2dfd5eef9cbf6b6fdc58c0f04d9d"
   },
   "panelScore": {
     "score": 4,
@@ -207,8 +207,8 @@
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 2,
-    "openMinors": 6,
-    "openNits": 0,
+    "openMinors": 10,
+    "openNits": 5,
     "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
@@ -227,28 +227,37 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (20 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "apps/start-rsbuild/src/security.ts|security|Unauthenticated store-exhaustion bypass of the anonymous global rate-limit ceiling: rotating self-chosen visitor cookies"
+      "apps/start-rsbuild/src/security.ts|security|Authenticated-session exemption from the anonymous global ceiling, combined with the shared 10,000-key fail-closed Memor"
     ],
     "incumbentOnly": [
-      "apps/start-rsbuild/src/middleware.ts|correctness|csrfMiddleware only mints/rotates the visitor and CSRF cookies on GET. A client whose first interaction is HEAD/OPTIONS ",
-      "apps/start-rsbuild/src/security.ts|correctness|checkApiRateLimit increments the per-key limiter before the global anonymous limiter. When the global ceiling denies, th",
-      "packages/auth/src/oidc.ts|security|OIDC claim time checks only apply when nbf/iat are numbers; a correctly-signed token with non-numeric (string) nbf/iat b",
-      "packages/auth/src/rbac.ts|correctness|can() is documented as never throwing, but a registered Policy callback that throws propagates out of can()/assertCan() ",
-      "packages/auth/src/rbac.ts|security|permissionsFor returns the cached array instance directly. A caller mutating the returned ReadonlyArray (e.g. pushing '*",
-      "packages/jobs/src/index.ts|correctness|In-process cron handling now coalesces all missed occurrences into a single job (and after >10000 misses stamps it at no",
-      "packages/jobs/src/persistent.ts|correctness|#nextCounter performs UPDATE then SELECT without a transaction. Two processes sharing the same SQLite file can interleav",
-      "packages/jobs/src/persistent.ts|correctness|Persistent close() sets #closed=true before draining, but #fireSchedules() early-returns when #closed, so cron schedules"
+      ".muse-review-artifacts/shadow-1.json|correctness|Shadow artifact .muse-review-artifacts/shadow-1.json committed: contains internal review panel output, headSha 57aeecb s",
+      "apps/start-rsbuild/env.ts|correctness|Env: RATE_LIMIT_PER_MINUTE regex allows '0' -> security.ts Number>0 fallback to 120 silently, env schema message says po",
+      "apps/start-rsbuild/src/middleware.ts|correctness|csrfMiddleware mints tokens on GET/HEAD/OPTIONS for any path including /api/* responses - Response.json 429/403 paths? R",
+      "apps/start-rsbuild/src/security.ts|optimisation|Middleware ordering/start.ts comment says rateLimit before csrf sheds before token work, but csrfMiddleware still runs a",
+      "apps/start-rsbuild/src/security.ts|security|CSRF tokens are not bound to HttpOnly/authentication transition: csrfRequestAllowed falls back to anonymousVisitorKey wh",
+      "apps/start-rsbuild/src/security.ts|security|Store-exhaustion DoS persists despite global-ceiling-first fix: anonymousVisitorKey() still accepts any client-chosen ka",
+      "packages/auth/src/csrf.ts|security|CSRF verify: expiry check uses Number(expiryRaw); token 'nonce.1e9.sig'?? Number parses scientific, signature computed o",
+      "packages/auth/src/oidc.ts|correctness|OIDC: exp check uses nowSec > exp + tolerance, correct. nbf/iat non-numeric now rejected - fixed vs shadow. But claims a",
+      "packages/auth/src/rate-limit.ts|runtime|Rate limiter #increment fallback (get/set stores): locks map entry deleted only if chained matches, but release() resolv",
+      "packages/auth/src/rate-limit.ts|security|Rate-limiter fail-closed on full store enables cross-tenant DoS: MemoryStore.increment returns MAX_SAFE_INTEGER for new ",
+      "packages/auth/src/rbac.ts|correctness|RBAC permissionsFor now returns copy and can() catches policy throws - both shadow findings fixed. Remaining: normalize(",
+      "packages/auth/src/rbac.ts|security|RBAC permission cache key is an unescaped join, so one crafted role string can collide with a legitimate multi-role set ",
+      "packages/jobs/src/index.ts|correctness|In-process and persistent cron catch-up: while loop advances entry.nextAt via nextCronTime(schedule, new Date(entry.next",
+      "packages/jobs/src/persistent.ts|correctness|Persistent #execute handler-missing branch reinserts job with same id but new seq (via #insertJob without id? it passes ",
+      "packages/jobs/src/persistent.ts|correctness|Persistent jobs: #nextCounter UPDATE...RETURNING is atomic per statement, but #insertJob does two separate #nextCounter ",
+      "packages/jobs/src/persistent.ts|correctness|Persistent serialize(): walk rejects Date/Map etc via prototype check, but allows arrays with extra props? JSON drops th",
+      "packages/jobs/src/persistent.ts|security|The persistent SQLite job queue invites multi-process sharing (WAL, busy_timeout, atomic counter UPDATE...RETURNING) but"
     ]
   },
   "perLens": [
@@ -289,7 +298,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-36-57aeecb56dc8",
+    "runId": "ci-swcstudiospace/katalyst-36-1de13c31309c",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

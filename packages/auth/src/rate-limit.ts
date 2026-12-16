@@ -95,26 +95,34 @@ class MemoryStore implements RateLimitStore {
   }
 
   /**
-   * Whether a NEW key may be inserted. Distinct keys are capped so
-   * rotating callers cannot grow the map (and sweep cost) without
-   * bound within a window: at capacity a sweep runs (throttled, so
-   * a full map costs one bounded scan per interval, not per op) and
-   * if nothing expired the new key is refused — `increment` then
-   * reports an over-limit counter (fail closed) instead of evicting
-   * a legitimate caller's bucket back to zero.
+   * Make room for a NEW key. Distinct keys are capped so rotating
+   * callers cannot grow the map (and sweep cost) without bound
+   * within a window. At capacity a throttled sweep first drops
+   * expired entries; if still full, the least-recently-used entry
+   * (Map insertion order, refreshed on every hit) is evicted.
+   * Evicting — rather than refusing the new key fail-closed —
+   * keeps one caller's key rotation from denying service to every
+   * legitimate new caller (cross-tenant DoS via store exhaustion);
+   * the evicted caller's counter simply restarts, bounded by any
+   * aggregate ceiling the caller composes above this limiter.
    */
-  #roomForNewKey(nowMs: number): boolean {
+  #makeRoomForNewKey(nowMs: number): void {
     if (this.#entries.size < this.#maxKeys) {
       if (nowMs - this.#lastSweepAt >= PERIODIC_SWEEP_MS) {
         this.#sweep(nowMs)
       }
-      return true
+      return
     }
-    if (nowMs - this.#lastSweepAt < SWEEP_MIN_INTERVAL_MS) {
-      return false
+    if (nowMs - this.#lastSweepAt >= SWEEP_MIN_INTERVAL_MS) {
+      this.#sweep(nowMs)
     }
-    this.#sweep(nowMs)
-    return this.#entries.size < this.#maxKeys
+    while (this.#entries.size >= this.#maxKeys) {
+      const oldest = this.#entries.keys().next().value
+      if (oldest === undefined) {
+        break
+      }
+      this.#entries.delete(oldest)
+    }
   }
 
   get<T>(key: string): Promise<T | undefined> {
@@ -133,9 +141,11 @@ class MemoryStore implements RateLimitStore {
     const nowMs = this.#now().getTime()
     const existing = this.#entries.get(key)
     const isNew = existing === undefined || existing.expiresAt <= nowMs
-    if (isNew && !this.#roomForNewKey(nowMs)) {
-      // The limiter fails closed on a throwing store.
-      throw new Error('rate-limit store is full')
+    if (isNew) {
+      this.#makeRoomForNewKey(nowMs)
+    } else {
+      // Refresh LRU position on hits.
+      this.#entries.delete(key)
     }
     this.#entries.set(key, {
       value,
@@ -155,18 +165,15 @@ class MemoryStore implements RateLimitStore {
     ) {
       const existing = entry.value as WindowCounter
       const counter = { count: existing.count + 1, resetAt: existing.resetAt }
+      // Refresh LRU position so hot keys are evicted last.
+      this.#entries.delete(key)
       this.#entries.set(key, { value: counter, expiresAt: counter.resetAt })
       return Promise.resolve(counter)
     }
     if (entry !== undefined) {
       this.#entries.delete(key)
     }
-    if (!this.#roomForNewKey(nowMs)) {
-      return Promise.resolve({
-        count: Number.MAX_SAFE_INTEGER,
-        resetAt: nowMs + windowMs,
-      })
-    }
+    this.#makeRoomForNewKey(nowMs)
     const counter = { count: 1, resetAt: nowMs + windowMs }
     this.#entries.set(key, { value: counter, expiresAt: counter.resetAt })
     return Promise.resolve(counter)

@@ -52,6 +52,10 @@ describe('csrf protection', () => {
     const timed = createCsrfProtection({ secret: 's', ttlMs: 1000, now: () => now })
     const token = timed.issue('k')
     expect(timed.verify(token, 'k')).toBe(true)
+    // Non-canonical expiry/signature forms the issuer never emits.
+    const [noncePart = '', , sigPart = ''] = token.split('.')
+    expect(timed.verify(`${noncePart}.1e9.${sigPart}`, 'k')).toBe(false)
+    expect(timed.verify(`${noncePart}.9999999999999.${sigPart}!!`, 'k')).toBe(false)
     now = new Date(now.getTime() + 1001)
     expect(timed.verify(token, 'k')).toBe(false)
     expect(readCookie('a=1; katalyst-csrf=tok%20en; b=2', 'katalyst-csrf')).toBe('tok en')
@@ -108,15 +112,19 @@ describe('rate limiter', () => {
     expect((await limiter.check('live-1499')).allowed).toBe(true)
   })
 
-  it('bounds distinct tracked keys and fails closed at capacity', async () => {
+  it('bounds distinct tracked keys by evicting the least-recently-used at capacity', async () => {
     let now = new Date('2026-12-14T00:00:00Z')
     const limiter = createRateLimiter({ limit: 1, windowMs: 1000, now: () => now })
     for (let i = 0; i < 10_000; i += 1) {
       expect((await limiter.check(`cap-${i}`)).allowed).toBe(true)
     }
-    // Store full of live keys: a brand-new key is denied, not inserted.
-    expect((await limiter.check('cap-overflow')).allowed).toBe(false)
-    // After the window passes, capacity frees and new keys count again.
+    // Store full of live keys: a brand-new key is served by evicting
+    // the oldest (LRU) entry rather than failing closed, so rotating
+    // callers cannot deny service to legitimate new keys.
+    expect((await limiter.check('cap-overflow')).allowed).toBe(true)
+    // cap-0 was the LRU entry: evicted, so it starts a fresh window.
+    expect((await limiter.check('cap-0')).allowed).toBe(true)
+    // After the window passes, capacity frees and new keys count normally.
     now = new Date(now.getTime() + 2000)
     expect((await limiter.check('cap-overflow')).allowed).toBe(true)
   })

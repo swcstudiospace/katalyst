@@ -1,6 +1,12 @@
 import { describe, expect, it } from '@rstest/core'
 import { getAuthService } from '../src/auth'
-import { csrf, csrfRequestAllowed, csrfSessionKey, rateLimitKey } from '../src/security'
+import {
+  csrf,
+  csrfRequestAllowed,
+  csrfSessionKey,
+  mintAnonymousVisitor,
+  rateLimitKey,
+} from '../src/security'
 
 // getAuthService memoises on first call, so the demo credentials must exist before any test runs.
 process.env.DEMO_AUTH_EMAIL = 'rate-limit@example.com'
@@ -19,9 +25,10 @@ function request(
 }
 
 const SESSION = 'katalyst_session=session-123.secret-value'
-const VISITOR_ID = 'visitor-1234567890abcdef'
+const mintedVisitor = mintAnonymousVisitor()
+const VISITOR_ID = mintedVisitor.id
 const VISITOR = `katalyst-anon=${VISITOR_ID}`
-const VISITOR_KEY = `anon:${VISITOR_ID}`
+const VISITOR_KEY = mintedVisitor.key
 
 describe('csrf session binding', () => {
   it('derives the session key from the session id half of the token', () => {
@@ -153,6 +160,11 @@ describe('rate limit identity', () => {
     )
     // Distinct visitors get distinct buckets via the visitor cookie.
     expect(await rateLimitKey(request({ cookie: VISITOR }))).toBe(VISITOR_KEY)
+    // An unsigned/self-chosen visitor id is never trusted: it earns
+    // no per-visitor bucket (and no CSRF key), only the global one.
+    expect(
+      await rateLimitKey(request({ cookie: 'katalyst-anon=visitor-1234567890abcdef' })),
+    ).toBe('anonymous')
     expect(await rateLimitKey(request())).toBe('anonymous')
     const previous = process.env.TRUSTED_PROXY_HOPS
     process.env.TRUSTED_PROXY_HOPS = '1'

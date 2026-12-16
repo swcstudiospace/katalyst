@@ -97,6 +97,12 @@ describe('persistent queue', () => {
     await expect(queue.enqueue('tick', { fn: () => 1 } as never)).rejects.toMatchObject({
       code: 'unserializable_data',
     })
+    // Arrays with extra own properties would silently lose them in JSON.
+    const arrayWithExtra = [1, 2] as unknown as Record<string, unknown>
+    arrayWithExtra.extra = 'lost-by-json'
+    await expect(queue.enqueue('tick', arrayWithExtra as never)).rejects.toMatchObject({
+      code: 'unserializable_data',
+    })
     queue.dispose()
   })
 

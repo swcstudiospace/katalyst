@@ -65,10 +65,19 @@ export interface Authorizer {
 function normalize(definitions: RoleDefinitions): Map<string, RoleDefinition> {
   const roles = new Map<string, RoleDefinition>()
   for (const [name, definition] of Object.entries(definitions)) {
-    roles.set(
-      name,
-      Array.isArray(definition) ? { permissions: definition } : (definition as RoleDefinition),
-    )
+    // Deep-copy the arrays: caller-side mutation of the original
+    // definition objects after createAuthorizer must not silently
+    // change this authorizer's grants.
+    if (Array.isArray(definition)) {
+      roles.set(name, { permissions: [...definition] })
+    } else {
+      const source = definition as RoleDefinition
+      const copy: RoleDefinition = { permissions: [...source.permissions] }
+      if (source.inherits !== undefined) {
+        copy.inherits = [...source.inherits]
+      }
+      roles.set(name, copy)
+    }
   }
   return roles
 }
