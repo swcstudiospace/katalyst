@@ -675,3 +675,57 @@ describe('cross-instance leader failure (F-6)', () => {
     expect(waiterRan).toBe(false)
   })
 })
+
+describe('redis non-UTF8 corrupt entries and TLS connect (F-17/F-15)', () => {
+  const entryKey = (key: string) =>
+    `katalyst:cache:v:${Buffer.from(key, 'utf8').toString('base64url')}`
+
+  it('delete() removes a corrupt entry whose bytes are not valid UTF-8 (F-17)', async () => {
+    const fake = createFakeRedis()
+    let stored: Uint8Array | null = new Uint8Array([0xff, 0xfe, 0x7b, 0x22])
+    const executor: RedisExecutor = {
+      execute(args) {
+        if (args[0] === 'GET' && args[1] === entryKey('bad')) return Promise.resolve(stored)
+        if (args[0] === 'DEL' && args[1] === entryKey('bad')) {
+          stored = null
+          return Promise.resolve(1)
+        }
+        if (args[0] === 'EVAL' && args[3] === entryKey('bad')) {
+          // Real server: ARGV is binary; the lossy-decoded CAS argument never matches.
+          const expected = Buffer.from(args[4] ?? '', 'utf8')
+          const match = stored !== null && expected.equals(Buffer.from(stored))
+          if (match) stored = null
+          return Promise.resolve(match ? 1 : 0)
+        }
+        return fake.execute(args)
+      },
+    }
+    const cache = createRedisCache({ executor })
+    await expect(cache.delete('bad')).resolves.toBe(true)
+    expect(stored).toBeNull()
+  })
+
+  it('tls executor waits for secureConnect, not TCP connect (F-15)', async () => {
+    let held: import('node:net').Socket | undefined
+    const server = createServer((socket) => {
+      held = socket
+      socket.on('data', () => undefined)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('no test server address')
+    const executor = createRedisExecutor({
+      host: '127.0.0.1',
+      port: address.port,
+      tls: true,
+      commandTimeoutMs: 300,
+    })
+    try {
+      await expect(executor.execute(['PING'])).rejects.toThrow('Redis connection timed out')
+    } finally {
+      await executor.close()
+      held?.destroy()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+})

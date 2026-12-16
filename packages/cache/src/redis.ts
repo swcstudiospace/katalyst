@@ -80,6 +80,29 @@ function asString(value: unknown): string | null {
   return String(value)
 }
 
+function rawBytes(value: unknown): Uint8Array | null {
+  if (value === null || value === undefined) return null
+  if (value instanceof Uint8Array) return value
+  return Buffer.from(asString(value) ?? '', 'utf8')
+}
+
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  return a.byteLength === b.byteLength && Buffer.from(a).equals(Buffer.from(b))
+}
+
+/** True only when `text` re-encodes to the exact executor bytes (F-17): non-fatal UTF-8 decoding of invalid/BOM/overlong bytes is lossy, so a CAS built from it can never match the server bytes. */
+function isLosslessUtf8(value: unknown, text: string): boolean {
+  if (value instanceof Uint8Array) {
+    try {
+      const decoded = new TextDecoder('utf-8', { fatal: true }).decode(value)
+      return decoded === text && Buffer.from(decoded, 'utf8').equals(Buffer.from(value))
+    } catch {
+      return false
+    }
+  }
+  return Buffer.from(text, 'utf8').toString('utf8') === text
+}
+
 function asNumber(value: unknown): number {
   const n = typeof value === 'number' ? value : Number(asString(value))
   return Number.isFinite(n) ? n : 0
@@ -275,7 +298,8 @@ class RedisCacheImpl implements RedisCache {
       // compare the parsed envelope, then DEL only that exact raw
       // value. Re-stringifying `env` would miss stored envelopes
       // differing only in key order/whitespace/extra fields.
-      const raw = asString(await this.#cmd('GET', this.#entryKey(key)))
+      const rawValue = await this.#cmd('GET', this.#entryKey(key))
+      const raw = asString(rawValue)
       if (raw === null) {
         return this.#purgeRemoved(key, env, false)
       }
@@ -286,9 +310,14 @@ class RedisCacheImpl implements RedisCache {
         return false
       }
       if (!envelopeEquals(current, env)) return false
+      // Lossy bytes can never match an EVAL CAS argument (F-17): byte-check + DEL instead.
+      if (!isLosslessUtf8(rawValue, raw)) {
+        return this.#delIfUnchanged(key, rawBytes(rawValue), env)
+      }
       expectedRaw = raw
     } else {
-      const raw = asString(await this.#cmd('GET', this.#entryKey(key)))
+      const rawValue = await this.#cmd('GET', this.#entryKey(key))
+      const raw = asString(rawValue)
       if (raw === null) {
         await this.#cmd('ZREM', this.#lruKey, key)
         await this.#cmd('ZREM', this.#expKey, key)
@@ -297,6 +326,12 @@ class RedisCacheImpl implements RedisCache {
       }
       expectedRaw = raw
       env = await this.#readRawTolerant(key)
+      // Lossy bytes (a corrupt non-UTF-8 entry) can never match an EVAL
+      // CAS argument (F-17): byte-check + DEL so delete/clear/invalidateTag
+      // can still remove the poisoned entry instead of leaving it forever.
+      if (!isLosslessUtf8(rawValue, raw)) {
+        return this.#delIfUnchanged(key, rawBytes(rawValue), env)
+      }
     }
     let deleted = false
     try {
@@ -312,6 +347,23 @@ class RedisCacheImpl implements RedisCache {
       const current = asString(await this.#cmd('GET', this.#entryKey(key)))
       if (current !== null) return false
     }
+    return this.#purgeRemoved(key, env, deleted)
+  }
+
+  /** Byte-exact re-check + DEL for entries whose stored bytes are not losslessly UTF-8 text (F-17), where an EVAL CAS argument built from asString() could never match the server bytes. */
+  async #delIfUnchanged(
+    key: string,
+    expected: Uint8Array | null,
+    env: Envelope | undefined,
+  ): Promise<boolean> {
+    if (expected === null) return false
+    const currentValue = await this.#cmd('GET', this.#entryKey(key))
+    if (currentValue === null || currentValue === undefined) {
+      return this.#purgeRemoved(key, env, false)
+    }
+    const currentBytes = rawBytes(currentValue)
+    if (currentBytes === null || !bytesEqual(currentBytes, expected)) return false
+    const deleted = asNumber(await this.#cmd('DEL', this.#entryKey(key))) > 0
     return this.#purgeRemoved(key, env, deleted)
   }
 
@@ -1373,10 +1425,16 @@ class TcpRedisExecutor implements RedisExecutor {
         const clear = () => {
           if (timer !== undefined) clearTimeout(timer)
         }
-        socket.once('connect', () => {
+        const onReady = () => {
           clear()
           resolve()
-        })
+        }
+        // TLS completes its handshake via 'secureConnect', not 'connect' (F-15).
+        if (tls) {
+          ;(socket as unknown as import('node:tls').TLSSocket).once('secureConnect', onReady)
+        } else {
+          socket.once('connect', onReady)
+        }
         socket.once('error', (error: Error) => {
           clear()
           reject(error)

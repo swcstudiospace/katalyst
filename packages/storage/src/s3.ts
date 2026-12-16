@@ -559,7 +559,7 @@ class S3Storage implements StorageAdapter {
         new RegExp(String.raw`^<\?xml[^>]*\?>\s*<${NS_PREFIX}Error(?:\s[^>]*)?>\s*(<[^>]*)?$`).test(
           trimmed,
         ) ||
-        new RegExp(String.raw`^<${NS_PREFIX}Error(?:\s[^>]*)?$`).test(trimmed)
+        new RegExp(String.raw`^<${NS_PREFIX}Error(?:\s[^>]*)?(?:>\s*(<[^>]*)?)?$`).test(trimmed)
       if (inconclusive) {
         throw new StorageError('s3_error', `S3 PUT ${key} failed`)
       }
