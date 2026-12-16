@@ -284,9 +284,9 @@ describe('review regressions (Round 1)', () => {
   it('validates sort direction and rejects raw order strings (F-1/F-3)', async () => {
     const { client } = scriptedClient([{ rows: [], rowCount: 0 }])
     const typed = createAsyncDb(createPostgresDatabase(client))
-    expect(() =>
-      typed.select(users).orderBy(users.c.id, 'asc; DROP TABLE users' as never),
-    ).toThrow('Invalid sort direction')
+    expect(() => typed.select(users).orderBy(users.c.id, 'asc; DROP TABLE users' as never)).toThrow(
+      'Invalid sort direction',
+    )
     await expect(
       typed.select(users).paginate(users.c.id, { limit: 1, direction: 'DESC; x' as never }),
     ).rejects.toThrow('Invalid sort direction')

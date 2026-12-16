@@ -16,9 +16,9 @@ import {
   lt,
   type Page,
   type SelectOrder,
+  type SortDirection,
   selectStatement,
   sortOrder,
-  type SortDirection,
   unjoinRow,
   updateStatement,
 } from './query'
@@ -68,9 +68,41 @@ export interface AsyncDatabase {
  * statement shape serves both adapters.
  */
 const CLAUSE_KEYWORDS = new Set([
-  'SELECT', 'WHERE', 'AND', 'OR', 'NOT', 'WHEN', 'THEN', 'ELSE', 'FROM', 'VALUES', 'SET', 'INTO',
-  'UPDATE', 'DELETE', 'INSERT', 'RETURNING', 'AS', 'ON', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER',
-  'CROSS', 'UNION', 'EXCEPT', 'INTERSECT', 'CASE', 'BETWEEN', 'IS', 'LIKE', 'IN', 'EXISTS', 'ALL', 'ANY',
+  'SELECT',
+  'WHERE',
+  'AND',
+  'OR',
+  'NOT',
+  'WHEN',
+  'THEN',
+  'ELSE',
+  'FROM',
+  'VALUES',
+  'SET',
+  'INTO',
+  'UPDATE',
+  'DELETE',
+  'INSERT',
+  'RETURNING',
+  'AS',
+  'ON',
+  'JOIN',
+  'LEFT',
+  'RIGHT',
+  'INNER',
+  'OUTER',
+  'CROSS',
+  'UNION',
+  'EXCEPT',
+  'INTERSECT',
+  'CASE',
+  'BETWEEN',
+  'IS',
+  'LIKE',
+  'IN',
+  'EXISTS',
+  'ALL',
+  'ANY',
 ])
 
 export function toPostgresPlaceholders(sql: string): string {
@@ -161,8 +193,9 @@ export function toPostgresPlaceholders(sql: string): string {
       // in `a$b$c` the `$b$` is part of an identifier, not a
       // dollar-quote opener swallowing following placeholders.
       const prev = i > 0 ? (sql[i - 1] as string) : ''
-      const m =
-        /[A-Za-z0-9_$]/.test(prev) ? null : /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i))
+      const m = /[A-Za-z0-9_$]/.test(prev)
+        ? null
+        : /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i))
       if (m) {
         const tag = m[0] as string
         const end = sql.indexOf(tag, i + tag.length)
@@ -189,12 +222,16 @@ export function toPostgresPlaceholders(sql: string): string {
       }
       const operand = sql[operandAt] ?? ''
       const hasOperand =
-        operand === "'" || operand === '"' || operand === '?' || operand === '(' ||
-        /[A-Za-z_$]/.test(operand) || /[0-9]/.test(operand)
+        operand === "'" ||
+        operand === '"' ||
+        operand === '?' ||
+        operand === '(' ||
+        /[A-Za-z_$]/.test(operand) ||
+        /[0-9]/.test(operand)
       if (
         !prevJsonOperator &&
         hasValueBefore &&
-        ((next === '|' || next === '&' || next === '@') || hasOperand)
+        (next === '|' || next === '&' || next === '@' || hasOperand)
       ) {
         out += ch
         i += 1

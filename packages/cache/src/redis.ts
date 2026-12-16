@@ -702,7 +702,8 @@ class TcpRedisExecutor implements RedisExecutor {
       socket.on('error', (error: Error) => this.#onSocketDown(socket, error))
       socket.on('close', () => this.#onSocketDown(socket, new Error('Redis connection closed')))
       await new Promise<void>((resolve, reject) => {
-        const timeoutMs = this.#connection.commandTimeoutMs > 0 ? this.#connection.commandTimeoutMs : 10_000
+        const timeoutMs =
+          this.#connection.commandTimeoutMs > 0 ? this.#connection.commandTimeoutMs : 10_000
         const timer = setTimeout(() => {
           socket.destroy(new Error('Redis connection timed out'))
           reject(new Error('Redis connection timed out'))
@@ -855,7 +856,7 @@ class TcpRedisExecutor implements RedisExecutor {
         timer.unref?.()
       }
       try {
-        const flushed = socket.write(encodeCommand(args), (error?: Error) => {
+        const flushed = socket.write(encodeCommand(args), (error?: Error | null) => {
           if (error) fail(error)
         })
         if (!flushed) {

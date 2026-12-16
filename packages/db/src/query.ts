@@ -39,8 +39,11 @@ function makeCondition(sql: string, params: ReadonlyArray<SqlValue>): Condition 
 function assertCondition(condition: unknown): asserts condition is Condition {
   const c = condition as { sql?: unknown; params?: unknown } | null
   if (
-    typeof c !== 'object' || c === null || typeof c.sql !== 'string' ||
-    !Array.isArray(c.params) || (c as Record<symbol, unknown>)[CONDITION_BRAND] !== true
+    typeof c !== 'object' ||
+    c === null ||
+    typeof c.sql !== 'string' ||
+    !Array.isArray(c.params) ||
+    (c as Record<symbol, unknown>)[CONDITION_BRAND] !== true
   ) {
     throw new Error(
       'Condition must be created via the eq()/gt()/and()/onEq() helpers; raw {sql, params} objects are not trusted SQL',
@@ -156,9 +159,7 @@ export type SortDirection = 'asc' | 'desc'
 /** Runtime whitelist for a sort direction interpolated into SQL. */
 export function assertSortDirection(direction: unknown): SortDirection {
   if (direction !== 'asc' && direction !== 'desc') {
-    throw new Error(
-      `Invalid sort direction ${JSON.stringify(direction)}: expected 'asc' or 'desc'`,
-    )
+    throw new Error(`Invalid sort direction ${JSON.stringify(direction)}: expected 'asc' or 'desc'`)
   }
   return direction
 }
@@ -176,10 +177,7 @@ export interface SelectOrder {
   readonly direction: SortDirection
 }
 
-export function sortOrder<V>(
-  ref: ColumnRef<V>,
-  direction: SortDirection = 'asc',
-): SelectOrder {
+export function sortOrder<V>(ref: ColumnRef<V>, direction: SortDirection = 'asc'): SelectOrder {
   const dir = assertSortDirection(direction)
   if (
     typeof ref?.table !== 'string' ||

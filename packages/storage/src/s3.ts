@@ -111,9 +111,7 @@ class S3Storage implements StorageAdapter {
     // Derive the endpoint base and canonical path prefix once, from the
     // URL-normalized (percent-encoded) pathname, so the signed canonical
     // URI is byte-identical to the path actually sent.
-    const endpointUrl = new URL(
-      options.endpoint ?? `https://s3.${options.region}.amazonaws.com`,
-    )
+    const endpointUrl = new URL(options.endpoint ?? `https://s3.${options.region}.amazonaws.com`)
     const pathPrefix = endpointUrl.pathname.replace(/\/+$/, '')
     this.#pathPrefix = pathPrefix
     this.#host = endpointUrl.host

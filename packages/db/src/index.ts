@@ -64,6 +64,7 @@ export {
 } from './postgres'
 export {
   and,
+  assertSortDirection,
   type Condition,
   countStatement,
   createDb,
@@ -88,10 +89,9 @@ export {
   type Page,
   type SelectOrder,
   type SortDirection,
-  assertSortDirection,
-  sortOrder,
   type Statement,
   selectStatement,
+  sortOrder,
   type TypedDb,
   updateStatement,
 } from './query'
