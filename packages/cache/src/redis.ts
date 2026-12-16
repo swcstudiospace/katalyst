@@ -538,44 +538,52 @@ class RedisCacheImpl implements RedisCache {
     // locally decremented size can diverge from the actual count.
     const attemptedEvictions = new Set<string>()
     while (asNumber(await this.#cmd('ZCARD', this.#lruKey)) > this.#maxEntries) {
-      const [oldest] = asArray(await this.#cmd('ZRANGE', this.#lruKey, '0', '0'))
-      if (oldest === undefined || attemptedEvictions.has(oldest)) {
+      // F-17: pick the oldest not-yet-attempted candidate instead of
+      // always re-reading index 0 — a candidate whose envelope kept
+      // changing (both CAS attempts failed against a live replacement)
+      // is skipped this round and the next-oldest is evicted, so the
+      // bound is still enforced rather than breaking with ZCARD high.
+      const candidates = asArray(await this.#cmd('ZRANGE', this.#lruKey, '0', '-1'))
+      const oldest = candidates.find((candidate) => !attemptedEvictions.has(candidate))
+      if (oldest === undefined) {
         break
       }
       attemptedEvictions.add(oldest)
       if (await this.#remove(oldest)) {
         this.#evictions += 1
-      } else {
-        // F-22: #remove false may mean the entry was concurrently
-        // replaced (live, CAS mismatch) — never purge a live key's
-        // LRU membership. Re-read and retry once with the current
-        // envelope; purge only when the entry is actually gone.
-        // If both CAS attempts fail (e.g. EVAL unavailable) the
-        // membership stays and the attempted-set guard breaks the
-        // loop, leaving the bound to the next set — not a silent
-        // bound violation by membership loss.
-        const current = await this.#readRawTolerant(oldest)
-        if (current === undefined) {
-          await this.#purgeStaleMembership(oldest)
-        } else if (await this.#remove(oldest, current)) {
-          this.#evictions += 1
-        } else {
-          // F-19: both CAS attempts failed (EVAL unavailable / CAS
-          // race) — do not leave ZCARD > maxEntries silently.
-          // Enforce the per-instance bound by dropping this
-          // instance's LRU membership for the exact envelope just
-          // re-read (a concurrent re-set bears a new store token,
-          // so its membership is never dropped), without deleting
-          // an entry CAS could not prove is the one read.
-          const again = await this.#readRawTolerant(oldest)
-          if (again !== undefined && envelopesEqual(again, current)) {
-            await this.#cmd('ZREM', this.#lruKey, oldest)
-            this.#keys.delete(oldest)
-            this.#evictions += 1
-          } else if (again === undefined) {
-            await this.#purgeStaleMembership(oldest)
-          }
-        }
+        continue
+      }
+      // #remove false may mean the entry was concurrently replaced
+      // (live, CAS mismatch) — never purge a live key's LRU
+      // membership. Re-read and retry once with the current envelope;
+      // purge only when the entry is actually gone.
+      const current = await this.#readRawTolerant(oldest)
+      if (current === undefined) {
+        await this.#purgeStaleMembership(oldest)
+        continue
+      }
+      if (await this.#remove(oldest, current)) {
+        this.#evictions += 1
+        continue
+      }
+      const again = await this.#readRawTolerant(oldest)
+      if (again === undefined) {
+        await this.#purgeStaleMembership(oldest)
+        continue
+      }
+      if (!envelopesEqual(again, current)) {
+        // Changed live envelope: leave it (and its membership) alone
+        // and evict the next-oldest candidate this round (F-17).
+        continue
+      }
+      // Same envelope proven by two re-reads but Lua CAS unavailable
+      // (e.g. ACL-denied EVAL): delete the value itself — not just
+      // LRU membership — so get() cannot still read it and values do
+      // not accumulate past the per-instance bound while stats()
+      // reports evictions (F-17). Count only when DEL removed it.
+      const deleted = asNumber(await this.#cmd('DEL', this.#entryKey(oldest)))
+      if (await this.#purgeRemoved(oldest, current, deleted > 0)) {
+        this.#evictions += 1
       }
     }
   }
@@ -716,6 +724,10 @@ class RedisCacheImpl implements RedisCache {
         // Absolute cap independent of lock liveness, checked before
         // sleeping: token churn must not keep waiters polling forever.
         const absoluteDeadline = Date.now() + 300_000
+        // F-19: exponential backoff with jitter between polls, so
+        // Redis command load does not scale as a fixed 5ms per waiter;
+        // reset when a new leader token is observed (progress).
+        let pollDelayMs = 5
         let acquired = false
         for (;;) {
           const peeked = await this.#peek<T>(key, { touch: false })
@@ -732,7 +744,10 @@ class RedisCacheImpl implements RedisCache {
             throw error
           }
           if (Date.now() > deadline || Date.now() > absoluteDeadline) break
-          await new Promise((resolve) => setTimeout(resolve, 5))
+          await new Promise((resolve) =>
+            setTimeout(resolve, pollDelayMs + Math.random() * pollDelayMs),
+          )
+          pollDelayMs = Math.min(pollDelayMs * 2, 250)
           const after = await this.#peek<T>(key, { touch: false })
           if (after.found) return hit(after.value)
           const lockAlive = asString(await this.#cmd('GET', lockKey).catch(() => null))
@@ -796,6 +811,7 @@ class RedisCacheImpl implements RedisCache {
           if (lockAlive !== seenLockToken) {
             seenLockToken = lockAlive
             deadline = Date.now() + 30_000
+            pollDelayMs = 5
           }
           if (Date.now() > deadline || Date.now() > absoluteDeadline) break
         }

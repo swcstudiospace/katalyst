@@ -1,19 +1,19 @@
 {
-  "briefHash": "b5f8e9f9dae252063351ac48104a5ba75217c30791b86f4390c199d0ecffa4b9",
+  "briefHash": "692bdc55b0768eb31d822e0cd9477e133524c0798258137128cd64b26128228a",
   "verdict": {
-    "briefHash": "b5f8e9f9dae252063351ac48104a5ba75217c30791b86f4390c199d0ecffa4b9",
+    "briefHash": "692bdc55b0768eb31d822e0cd9477e133524c0798258137128cd64b26128228a",
     "repo": "swcstudiospace/katalyst",
     "pr": 35,
-    "headSha": "88a40ac28d18512041c7b0425ffa904d8aa5f364",
+    "headSha": "462c0fefdb29e263ebc7c9f7625997b9dad8a3be",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 4,
-      "openMinors": 4,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 2,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "88a40ac28d18512041c7b0425ffa904d8aa5f364",
+        "headSha": "462c0fefdb29e263ebc7c9f7625997b9dad8a3be",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "packages/cache/src/redis.ts RedisCacheImpl.getOrSet election waiter: when the observed lock vanishes it serves any live stored envelope without checking stored.o against seenLockToken; a pre-existing ",
-        "body": "packages/cache/src/redis.ts RedisCacheImpl.getOrSet election waiter: when the observed lock vanishes it serves any live stored envelope without checking stored.o against seenLockToken; a pre-existing live cached-undefined is therefore returned as the failed leader's result instead of becoming the next leader and running factory, because #peek always reports cached-undefined as a miss.",
+        "title": "packages/db/src/postgres.ts: isOperandPosition() inspects only the last emitted character/word, including comment text appended to out, so data /*x*/ ? 'k' ends at '/' (an operator char) and the JSONB",
+        "body": "packages/db/src/postgres.ts: isOperandPosition() inspects only the last emitted character/word, including comment text appended to out, so data /*x*/ ? 'k' ends at '/' (an operator char) and the JSONB existence operator is mistranslated to $1 instead of a literal ?; likewise AT TIME ZONE ? ends in the unlisted word ZONE and emits a literal ? instead of $n. hasUnboundParam() mirrors the same misclassification for exec(), falsely rejecting the valid literal-operator form.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "88a40ac28d18512041c7b0425ffa904d8aa5f364",
+        "headSha": "462c0fefdb29e263ebc7c9f7625997b9dad8a3be",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "packages/db/src/postgres.ts isOperandPosition inspects only the last emitted character/word, so a comment between a value and the JSONB operator (e.g. data /*x*/ ? 'k') ends at '/' and binds $1 instea",
-        "body": "packages/db/src/postgres.ts isOperandPosition inspects only the last emitted character/word, so a comment between a value and the JSONB operator (e.g. data /*x*/ ? 'k') ends at '/' and binds $1 instead of emitting a literal ?, and phrases ending in unlisted words such as AT TIME ZONE ? emit a literal ? instead of $n; hasUnboundParam mirrors the same misclassification for exec().",
+        "title": "packages/cache/src/redis.ts #setImpl eviction: if both CAS deletes fail and the re-read envelope changed again, nothing is removed and the attemptedEvictions guard breaks with ZCARD still above maxEnt",
+        "body": "packages/cache/src/redis.ts #setImpl eviction: if both CAS deletes fail and the re-read envelope changed again, nothing is removed and the attemptedEvictions guard breaks with ZCARD still above maxEntries; if the envelope is unchanged (e.g. EVAL unavailable, #remove fails closed), the fallback ZREMs only this instance's LRU membership and counts an eviction while leaving the v:/t: entry in Redis readable and resurrectable via get()'s #touch, so the per-instance capacity bound and stats are not actually enforced.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "88a40ac28d18512041c7b0425ffa904d8aa5f364",
+        "headSha": "462c0fefdb29e263ebc7c9f7625997b9dad8a3be",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "packages/cache/src/redis.ts #setImpl eviction: when both CAS deletes fail against a changed live envelope it leaves the oldest key in the LRU set and the attemptedEvictions guard breaks with ZCARD sti",
-        "body": "packages/cache/src/redis.ts #setImpl eviction: when both CAS deletes fail against a changed live envelope it leaves the oldest key in the LRU set and the attemptedEvictions guard breaks with ZCARD still above maxEntries; in the same-envelope fallback it drops only LRU membership while leaving the Redis value and tag/expiry membership readable, so the per-instance capacity bound can remain exceeded after set().",
+        "title": "packages/storage/src/s3.ts readBodyBounded()/readBodyPrefix(): the non-streaming fallback throws 'response exceeds maximum size' when content-length is missing/invalid before calling arrayBuffer(), de",
+        "body": "packages/storage/src/s3.ts readBodyBounded()/readBodyPrefix(): the non-streaming fallback throws 'response exceeds maximum size' when content-length is missing/invalid before calling arrayBuffer(), despite S3Response.body being optional with a documented arrayBuffer fallback; a conforming chunked non-streaming fetch returning a small ListObjectsV2 page without content-length therefore fails list() instead of being parsed.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "88a40ac28d18512041c7b0425ffa904d8aa5f364",
+        "headSha": "462c0fefdb29e263ebc7c9f7625997b9dad8a3be",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "packages/storage/src/s3.ts readBodyBounded/readBodyPrefix: the non-streaming fallback throws on a missing/invalid content-length before calling arrayBuffer(), despite S3Response.body being optional wi",
-        "body": "packages/storage/src/s3.ts readBodyBounded/readBodyPrefix: the non-streaming fallback throws on a missing/invalid content-length before calling arrayBuffer(), despite S3Response.body being optional with a documented arrayBuffer fallback; a conforming chunked non-streaming fetch returning a small list response without content-length fails list() as exceeding maximum size instead of being parsed.",
+        "title": "packages/storage/src/s3.ts put(): any readBodyPrefix failure, including the missing/invalid content-length throw above for a chunked non-streaming response, is caught and converted to putBody=undefine",
+        "body": "packages/storage/src/s3.ts put(): any readBodyPrefix failure, including the missing/invalid content-length throw above for a chunked non-streaming response, is caught and converted to putBody=undefined, skipping the <Error>/HTML checks and resolving as a successful StoredObject for data the store may have rejected with a 200 error document.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,16 +93,16 @@
         "id": "F-5",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "88a40ac28d18512041c7b0425ffa904d8aa5f364",
+        "headSha": "462c0fefdb29e263ebc7c9f7625997b9dad8a3be",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "packages/cache/src/redis.ts"
         },
-        "title": "In packages/cache/src/redis.ts, #remove fails closed when the CAS_DEL EVAL script cannot run (returns false, deleting nothing), and the #setImpl eviction loop's fallback for that case drops only the i",
-        "body": "In packages/cache/src/redis.ts, #remove fails closed when the CAS_DEL EVAL script cannot run (returns false, deleting nothing), and the #setImpl eviction loop's fallback for that case drops only the instance's LRU membership (ZREM lruKey, #keys.delete, evictions+=1) without deleting the v:/t: keys. The per-instance bound therefore looks enforced in ZCARD/stats while the actual Redis values accumulate without bound.\n\nChain: 1) Redis is hardened by an ACL that denies EVAL (a common managed-Redis restriction), so CAS_DEL, LOCK_RENEW and LOCK_RELEASE scripts all fail. 2) An attacker who can influence cache keys through normal application requests (distinct resource/user keys) drives set() past maxEntries. 3) Eviction calls #remove(oldest): EVAL throws, #remove returns false; the retry with the re-read envelope also returns false. 4) The F-19 fallback ZREMs the LRU membership and counts an eviction, but never DELs the v: entry or its t: tag memberships. 5) Each subsequent set repeats this, so ZCARD and stats().size stay bounded while v:/t: keys grow indefinitely until the shared Redis OOMs.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent code paths in the diff: #remove's EVAL catch returning false (fail-closed CAS) and #setImpl's membership-drop eviction branch that counts an eviction without deleting the value\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Under a managed Redis that denies EVAL, #remove fails closed (CAS_DEL cannot run), so delete()/invalidateTag()/clear() cannot remove v: envelopes, yet clear() still DELs only the instance lru:/exp: in",
+        "body": "Under a managed Redis that denies EVAL, #remove fails closed (CAS_DEL cannot run), so delete()/invalidateTag()/clear() cannot remove v: envelopes, yet clear() still DELs only the instance lru:/exp: indexes and reports size 0. #live/#peek read v: envelopes without checking LRU membership, and the #setImpl eviction fallback drops LRU membership while counting an eviction and leaving v:/t: readable. Revoked or poisoned no-TTL entries therefore remain servable after explicit invalidation while stats() looks bounded.\n\nChain: 1) Deployment uses a managed Redis ACL denying EVAL (common hardening). 2) Attacker influences an application cache key (e.g. a session/authorization or resource value with no TTL) so it is stored. 3) Victim/operator calls delete(), invalidateTag(), or clear() to revoke it: #remove's EVAL CAS throws and returns false deleting nothing; clear() additionally DELs only lru:/exp: and zeroes local stats. 4) Attacker re-requests the key: #live GETs the surviving v: envelope (LRU membership is not consulted) and serves the revoked value indefinitely for no-TTL entries. 5) Separately, continued set() evictions take the F-19 fallback, ZREM LRU membership and count evictions without DELeting v:/t:, so stats stay bounded while Redis memory grows toward OOM.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two code paths in redis.ts: #remove's EVAL-catch fail-closed return combined with #live reading v: envelopes without LRU-membership checks, plus clear() deleting only lru:/exp: index keys\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -114,58 +114,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "88a40ac28d18512041c7b0425ffa904d8aa5f364",
+        "headSha": "462c0fefdb29e263ebc7c9f7625997b9dad8a3be",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "packages/cache/src/redis.ts"
         },
-        "title": "In packages/cache/src/redis.ts getOrSet, cross-instance waiters run an election loop that polls Redis every 5ms (#peek GET, SET NX attempt, post-sleep #peek, GET lock) with no backoff or jitter, and a",
-        "body": "In packages/cache/src/redis.ts getOrSet, cross-instance waiters run an election loop that polls Redis every 5ms (#peek GET, SET NX attempt, post-sleep #peek, GET lock) with no backoff or jitter, and a lock-token change renews the 30s inactivity deadline (absolute cap 300s). Same-instance callers coalesce onto one pending promise, but each additional app instance sharing Redis adds its own polling waiter for the same key.\n\nChain: 1) Attacker sends concurrent requests for one uncached/heavy key across the fleet (the shared-Redis deployment this adapter exists for). 2) One instance becomes leader and runs a slow factory (e.g. a slow upstream/DB lookup the attacker can influence). 3) Every other instance's waiter loops at ~5ms intervals issuing GET/SET NX/GET/GET against Redis for the whole leader duration. 4) If leaders keep failing over, each new lock token resets the 30s inactivity deadline, extending polling toward the 300s absolute cap. 5) Redis command load scales with fleet size and duration, saturating the shared server that every instance depends on, while the factory work the polling was meant to deduplicate still runs.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"The 5ms sleep, per-iteration SET NX lock attempt, and token-change deadline renewal in the getOrSet election loop in packages/cache/src/redis.ts\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/katalyst",
-        "pr": 35,
-        "headSha": "88a40ac28d18512041c7b0425ffa904d8aa5f364",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "packages/storage/src/s3.ts"
-        },
-        "title": "In packages/storage/src/s3.ts put(), any failure of readBodyPrefix (which itself fails closed for non-streaming fetch implementations lacking a declared content-length) is caught and converted to putB",
-        "body": "In packages/storage/src/s3.ts put(), any failure of readBodyPrefix (which itself fails closed for non-streaming fetch implementations lacking a declared content-length) is caught and converted to putBody=undefined, after which the <Error>/HTML error-document checks are skipped and put() resolves as a successful StoredObject. The fail-closed bound in readBodyPrefix is thus defeated by its only security-relevant caller.\n\nChain: 1) App uses a custom non-streaming S3Fetch (no body.getReader, e.g. a wrapper exposing only arrayBuffer/text). 2) The S3-compatible endpoint or a proxy returns HTTP 200 with an <Error> document or HTML error page, chunked with no content-length (typical for quota/ACL/proxy errors from buggy compatible stores). 3) readBodyPrefix throws 'response exceeds maximum size' because the declared length is missing. 4) put()'s catch sets putBody=undefined, so isS3ErrorDocument/htmlError are never evaluated. 5) put() returns a StoredObject, so the app records the object (and may issue a capability URL) for data the store rejected — a false-success integrity/audit bypass.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"readBodyPrefix's fail-closed declared-length check (F-21 branch) combined with put()'s catch-to-undefined handling in the same file\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-8",
-        "repo": "swcstudiospace/katalyst",
-        "pr": 35,
-        "headSha": "88a40ac28d18512041c7b0425ffa904d8aa5f364",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "packages/cache/src/index.ts"
-        },
-        "title": "Both cache adapters treat a stored undefined as a miss: MemoryCache.getOrSet (#live probe requires live.value !== undefined, legacy F-14 semantics documented in the contract) and RedisCacheImpl.#peek ",
-        "body": "Both cache adapters treat a stored undefined as a miss: MemoryCache.getOrSet (#live probe requires live.value !== undefined, legacy F-14 semantics documented in the contract) and RedisCacheImpl.#peek (env.u === 1 returns found:false). A load-through factory that returns undefined for a missing resource is therefore re-run on every subsequent call despite has() reporting true, and on Redis each repeat also pays a full SET NX lock acquisition, store and release cycle.\n\nChain: 1) App uses getOrSet(key, factory) where factory returns undefined for not-found resources (the standard negative-caching pattern) and performs a DB/API lookup otherwise. 2) First request stores undefined; has(key) is true, so the entry looks cached. 3) Attacker enumerates missing ids; every repeat request hits the cached-undefined branch, misses in both adapters, and re-runs factory (on Redis: peek-miss, lock acquire, factory, re-store undefined, lock release). 4) Negative results receive zero caching protection, so attacker request rate translates 1:1 into underlying DB/API query rate, enabling cache-bypass DB overload with ordinary missing-key requests.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"The F-14 cached-undefined contract test in packages/cache/test/contract.ts (expects factory to run again) plus the env.u===1 miss branch in Redis #peek and the live.value!==undefined probe in MemoryCache.getOrSet\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Cross-instance getOrSet waiters that observe a leader lock vanish become the next leader and re-run factory, while remaining waiters poll Redis every 5ms and each new lock token renews the 30s inactiv",
+        "body": "Cross-instance getOrSet waiters that observe a leader lock vanish become the next leader and re-run factory, while remaining waiters poll Redis every 5ms and each new lock token renews the 30s inactivity deadline (300s absolute cap). Combined with cached-undefined/missing keys always being misses, one attacker cohort for a single expensive missing key serially executes factory once per fleet instance and sustains high Redis polling load, defeating getOrSet deduplication.\n\nChain: 1) Attacker sends concurrent requests for the same missing/undefined key (factory returns undefined or performs a slow upstream/DB lookup for not-found ids) to multiple app instances sharing Redis. 2) One leader runs the expensive factory and fails or times out under attacker-influenced upstream conditions; its lock is released. 3) A cross-instance waiter sees the lock vanish, finds no live stored value, continues the election loop and becomes the next leader, re-running factory. 4) Remaining waiters keep polling at ~5ms (#peek GET, SET NX, post-sleep #peek, GET lock) and each token change renews their 30s deadline up to the 300s cap. 5) Repeat until every instance has led once: N instances produce N serial factory executions plus hundreds of Redis commands per second per waiter, amplifying attacker request rate into upstream DB/API and Redis load.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Election-loop code in redis.ts: lock-vanish fallthrough to next-leader, 5ms sleep with per-iteration SET NX/GET polling, and token-change deadline renewal, combined with #peek treating cached-undefined as a miss\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -183,7 +141,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 4 confidence 0.72"
+        "detail": "score 1 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -193,7 +151,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "4 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -208,7 +166,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "4 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -312,17 +270,17 @@
         }
       ]
     },
-    "synthesisAt": 1797430009041,
-    "signature": "9f83926ee7ca8edcb0788abb23e9aa40ee8b67733e9ffc238081b5fc9f386c3f"
+    "synthesisAt": 1797430441752,
+    "signature": "0bbb62f1096289625e6ed1608f039b8371a6a714f0f9a1f8bb064213f06c8f68"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 4,
-    "openMinors": 4,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -330,10 +288,10 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 3.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
+    "openMajors": 7,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
@@ -359,24 +317,28 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "packages/cache/src/index.ts|security|Both cache adapters treat a stored undefined as a miss: MemoryCache.getOrSet (#live probe requires live.value !== undefi",
-      "packages/cache/src/redis.ts|security|In packages/cache/src/redis.ts getOrSet, cross-instance waiters run an election loop that polls Redis every 5ms (#peek G",
-      "packages/cache/src/redis.ts|security|In packages/cache/src/redis.ts, #remove fails closed when the CAS_DEL EVAL script cannot run (returns false, deleting no",
-      "packages/storage/src/s3.ts|security|In packages/storage/src/s3.ts put(), any failure of readBodyPrefix (which itself fails closed for non-streaming fetch im",
-      "|correctness|packages/cache/src/redis.ts #setImpl eviction: when both CAS deletes fail against a changed live envelope it leaves the ",
-      "|correctness|packages/cache/src/redis.ts RedisCacheImpl.getOrSet election waiter: when the observed lock vanishes it serves any live ",
-      "|correctness|packages/db/src/postgres.ts isOperandPosition inspects only the last emitted character/word, so a comment between a valu",
-      "|correctness|packages/storage/src/s3.ts readBodyBounded/readBodyPrefix: the non-streaming fallback throws on a missing/invalid conten"
+      "packages/cache/src/redis.ts|security|Cross-instance getOrSet waiters that observe a leader lock vanish become the next leader and re-run factory, while remai",
+      "packages/cache/src/redis.ts|security|Under a managed Redis that denies EVAL, #remove fails closed (CAS_DEL cannot run), so delete()/invalidateTag()/clear() c",
+      "|correctness|packages/cache/src/redis.ts #setImpl eviction: if both CAS deletes fail and the re-read envelope changed again, nothing ",
+      "|correctness|packages/db/src/postgres.ts: isOperandPosition() inspects only the last emitted character/word, including comment text a",
+      "|correctness|packages/storage/src/s3.ts put(): any readBodyPrefix failure, including the missing/invalid content-length throw above f",
+      "|correctness|packages/storage/src/s3.ts readBodyBounded()/readBodyPrefix(): the non-streaming fallback throws 'response exceeds maxim"
     ],
     "incumbentOnly": [
-      "packages/cache/src/redis.ts|correctness|Redis getOrSet cross-instance waiter in #peek path: when stored envelope is cached-undefined (u===1) and lock vanished, ",
-      "packages/cache/src/redis.ts|security|Redis maxEntries bound can be silently defeated when Lua CAS deletes fail: entries are dropped from the per-instance LRU"
+      "packages/cache/src/redis.ts|correctness|#setImpl eviction: the attemptedEvictions guard breaks the loop with ZCARD still above maxEntries when both CAS deletes ",
+      "packages/cache/src/redis.ts|optimisation|getOrSet cross-instance waiters poll Redis every 5ms (peek GET, SET NX attempt, post-sleep peek, GET lock) with no backo",
+      "packages/cache/src/redis.ts|security|In packages/cache/src/redis.ts, #remove fails closed when the CAS_DEL EVAL script cannot run (EVAL denied by a managed-R",
+      "packages/cache/src/redis.ts|security|In packages/cache/src/redis.ts, three mechanisms compound: cached-undefined is always a miss (#peek env.u===1 returns fo",
+      "packages/db/src/postgres.ts|correctness|isOperandPosition only inspects the last emitted character/word, so a comment between a value and the JSONB operator (e.",
+      "packages/storage/src/s3.ts|correctness|readBodyBounded/readBodyPrefix non-streaming fallback throws on a missing/invalid content-length before calling arrayBuf",
+      "packages/storage/src/s3.ts|security|In packages/storage/src/s3.ts, readBodyPrefix's non-streaming fallback throws 'S3 response exceeds maximum size' before ",
+      "packages/storage/src/s3.ts|security|In put(), any failure of readBodyPrefix (including its fail-closed StorageError for a non-streaming fetch lacking declar"
     ]
   },
   "perLens": [
@@ -403,7 +365,7 @@
     },
     {
       "lens": "security",
-      "raised": 4,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -417,7 +379,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-35-88a40ac28d18",
+    "runId": "ci-swcstudiospace/katalyst-35-462c0fefdb29",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

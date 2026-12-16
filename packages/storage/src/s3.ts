@@ -192,18 +192,14 @@ async function readBodyPrefix(response: S3Response, maxBytes: number): Promise<s
   // byte-length check below bounds what is returned (a lying
   // content-length is still caught after the read, never before a
   // caller scans unbounded text).
-  const declaredPrefix = declaredContentLength(response)
-  // F-21: without a reader the body cannot be bounded before the
-  // fetch impl materialises it, so a missing/invalid declared
-  // length fails closed instead of calling arrayBuffer() on a
-  // potentially unbounded body; an honestly declared oversize
-  // likewise never reaches arrayBuffer().
-  if (declaredPrefix === null || declaredPrefix > maxBytes) {
-    throw new StorageError('s3_error', 'S3 response exceeds maximum size')
-  }
-  // Non-streaming fallback (F-15): the typed contract guarantees
-  // arrayBuffer(), so read through it and slice to the bound — a
-  // conforming non-streaming fetch must work for tiny bodies too.
+  // Non-streaming fallback (F-15/F-16): `body` is optional with a
+  // documented arrayBuffer() fallback, so a missing/invalid (or
+  // oversize) declared length must not fail before arrayBuffer()
+  // is tried — a conforming chunked non-streaming fetch may omit
+  // content-length. This is a prefix probe: read via the guaranteed
+  // arrayBuffer() and slice to the bound; the caller only scans
+  // the bounded prefix.
+  void declaredContentLength(response)
   const bytes = new Uint8Array(await response.arrayBuffer())
   return new TextDecoder().decode(bytes.slice(0, maxBytes))
 }
@@ -250,15 +246,14 @@ async function readBodyBounded(response: S3Response, maxBytes: number): Promise<
   // oversize body before text() materialises it, and byte-check the
   // result inside this function (not only in the list() caller).
   const declaredBounded = declaredContentLength(response)
-  // F-21: as in readBodyPrefix — no reader means no pre-materialisation
-  // bound, so missing/invalid or oversize declared length fails
-  // closed before arrayBuffer() is called.
-  if (declaredBounded === null || declaredBounded > maxBytes) {
+  // F-16: an honestly declared oversize body fails closed before
+  // materialising; a missing/invalid length on a conforming
+  // non-streaming fetch (optional `body`, arrayBuffer() fallback)
+  // must still be read — the actual byte-length check below bounds
+  // what is returned, so a small chunked list response parses.
+  if (declaredBounded !== null && declaredBounded > maxBytes) {
     throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
   }
-  // Non-streaming fallback (F-15): read via the guaranteed
-  // arrayBuffer() and byte-check before returning — never scan an
-  // unbounded body, never fail a tiny well-declared one.
   const bytes = new Uint8Array(await response.arrayBuffer())
   if (bytes.byteLength > maxBytes) {
     throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
@@ -643,7 +638,10 @@ class S3Storage implements StorageAdapter {
       try {
         putBody = await readBodyPrefix(response, 64 * 1024)
       } catch {
-        putBody = undefined
+        // F-18: fail closed — a body that cannot be read cannot be
+        // cleared of being a 200 <Error>/HTML error document, so a
+        // rejected PUT must not resolve as a successful StoredObject.
+        throw new StorageError('s3_error', `S3 PUT ${key} failed`)
       }
       // For text/html, ignore the (mis)label for the anchored XML
       // check (F-22) and also treat an anchored HTML document as an
@@ -724,12 +722,11 @@ class S3Storage implements StorageAdapter {
         listLengthHeader === null || listLengthHeader.trim() === ''
           ? Number.NaN
           : Number(listLengthHeader)
-      if (
-        (listLengthHeader !== null &&
-          listLengthHeader.trim() !== '' &&
-          !Number.isFinite(declaredListLength)) ||
-        declaredListLength > MAX_LIST_RESPONSE_BYTES
-      ) {
+      // F-16: only an honestly declared oversize length fails closed
+      // here; a missing/invalid length falls through to the bounded
+      // read, which byte-checks the actual body (a small chunked
+      // non-streaming list response must parse).
+      if (declaredListLength > MAX_LIST_RESPONSE_BYTES) {
         throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
       }
       // F-17: bounded read — an unbounded/chunked body is rejected

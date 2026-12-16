@@ -486,6 +486,31 @@ describe('s3 adapter signing', () => {
     const s2 = createS3Storage({ bucket: 'b', region: 'us-east-1', accessKeyId: 'k', secretAccessKey: 's', fetch: streaming })
     await expect(s2.list()).rejects.toMatchObject({ code: 's3_error' })
     expect(cancelled).toBe(true)
+    // F-16/F-18: a non-streaming chunked response (no body reader, no
+    // content-length) parses for list() and a 200 <Error> PUT fails.
+    const nonStreaming = (body: string): S3Fetch = () =>
+      Promise.resolve({
+        ...response(200, body, { 'content-type': 'application/xml' }),
+        body: undefined,
+      } as unknown as S3Response)
+    const sList2 = createS3Storage({
+      bucket: 'b',
+      region: 'us-east-1',
+      accessKeyId: 'k',
+      secretAccessKey: 's',
+      fetch: nonStreaming(
+        '<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>a.txt</Key></Contents></ListBucketResult>',
+      ),
+    })
+    await expect(sList2.list()).resolves.toEqual(['a.txt'])
+    const sPut2 = createS3Storage({
+      bucket: 'b',
+      region: 'us-east-1',
+      accessKeyId: 'k',
+      secretAccessKey: 's',
+      fetch: nonStreaming('<?xml version="1.0"?><Error><Code>AccessDenied</Code></Error>'),
+    })
+    await expect(sPut2.put('x.txt', 'hi')).rejects.toMatchObject({ code: 's3_error' })
   })
 
   it('resolves mixed text/CDATA list values (F-19)', async () => {

@@ -167,6 +167,24 @@ describe('redis per-instance eviction (review F-9)', () => {
     expect(await b.get('b1')).toBeUndefined()
     expect(await b.get('b3')).toBe(5)
   })
+
+  it('evicts the value itself when EVAL CAS is unavailable (F-17)', async () => {
+    const fake = createFakeRedis()
+    const executor: RedisExecutor = {
+      execute(args) {
+        if (args[0] === 'EVAL') return Promise.reject(new Error('EVAL denied'))
+        return fake.execute(args)
+      },
+    }
+    const cache = createRedisCache({ executor, maxEntries: 2 })
+    await cache.set('a1', 1)
+    await cache.set('a2', 2)
+    await cache.set('a3', 3)
+    expect(await cache.get('a1')).toBeUndefined()
+    expect(await cache.get('a3')).toBe(3)
+    expect(cache.stats().size).toBeLessThanOrEqual(2)
+    expect(cache.stats().evictions).toBeGreaterThanOrEqual(1)
+  })
 })
 
 describe('redis getOrSet cross-instance (F-6)', () => {

@@ -127,6 +127,8 @@ const CLAUSE_KEYWORDS = new Set([
   'DISTINCT',
   'SIMILAR',
   'PLACING',
+  'INTERVAL',
+  'OVERLAPS',
 ])
 
 /**
@@ -262,33 +264,87 @@ export function toPostgresPlaceholders(sql: string): string {
   return out
 }
 
-/** True when the next token would be a value (after `=`, `(`, `,`, a clause keyword, or at the start), so `@name` is a SQLite named parameter rather than an operator. */
+/** Strip SQL comments (outside literals/quoted identifiers/dollar bodies) to single spaces, so trailing-comment text never decides operand position (F-15). */
+function stripSqlComments(emitted: string): string {
+  let out = ''
+  let i = 0
+  while (i < emitted.length) {
+    const ch = emitted[i] as string
+    const next = emitted[i + 1] ?? ''
+    if (ch === '-' && next === '-') {
+      out += ' '
+      i = skipLineCommentEnd(emitted, i)
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      out += ' '
+      i = skipBlockCommentEnd(emitted, i)
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      const stop = skipQuotedEnd(emitted, i)
+      out += emitted.slice(i, stop)
+      i = stop
+      continue
+    }
+    if (ch === '$') {
+      const stop = skipDollarQuotedEnd(emitted, i)
+      if (stop !== -1) {
+        out += emitted.slice(i, stop)
+        i = stop
+        continue
+      }
+    }
+    out += ch
+    i += 1
+  }
+  return out
+}
+
+/** Multi-word phrases whose last word is not itself a clause keyword but which take a following operand (F-15). */
+const OPERAND_PHRASES = new Set([
+  'AT TIME ZONE',
+  'TIME ZONE',
+  'IS DISTINCT FROM',
+  'IS NOT DISTINCT FROM',
+])
+
+/** True when the next token would be a value (after `=`, `(`, `,`, a clause keyword, or at the start), so `@name` is a SQLite named parameter rather than an operator. Inspects the last significant (non-comment) token, so `data /*x*/ ?` is the JSONB operator and `x AT TIME ZONE ?` binds (F-15). */
 function isOperandPosition(emitted: string): boolean {
-  let pw = emitted.length - 1
-  while (pw >= 0 && /\s/.test(emitted[pw] as string)) pw -= 1
+  const sig = stripSqlComments(emitted)
+  let pw = sig.length - 1
+  while (pw >= 0 && /\s/.test(sig[pw] as string)) pw -= 1
   if (pw < 0) return true
   let ws = pw
-  while (ws >= 0 && /[A-Za-z0-9_]/.test(emitted[ws] as string)) ws -= 1
-  const word = emitted.slice(ws + 1, pw + 1).toUpperCase()
+  while (ws >= 0 && /[A-Za-z0-9_]/.test(sig[ws] as string)) ws -= 1
+  const word = sig.slice(ws + 1, pw + 1).toUpperCase()
   // `@@` (text-search match) expects an operand; a single `@`
   // before `?` is the `@?` JSON-path operator (handled by the
   // caller as operator position).
-  const trimmed = emitted.slice(0, pw + 1)
+  const trimmed = sig.slice(0, pw + 1)
   if (trimmed.endsWith('@@') || trimmed.endsWith('<@')) return true
+  const words = trimmed.toUpperCase().match(/[A-Z0-9_]+/g) ?? []
+  if (
+    OPERAND_PHRASES.has(words.slice(-3).join(' ')) ||
+    OPERAND_PHRASES.has(words.slice(-2).join(' '))
+  ) {
+    return true
+  }
   // '@' is an operator char expecting an operand (`@>`, `<@`,
   // `@?`, `@@`): the following `?` binds. Named-param rejection
   // uses isNamedParamPosition below, which excludes these
   // operator positions so `@name` after `<@` is not conflated
   // with a SQLite named parameter (F-17).
-  return CLAUSE_KEYWORDS.has(word) || '(,=<>!+-*/%|&[:~^?@'.includes(emitted[pw] as string)
+  return CLAUSE_KEYWORDS.has(word) || '(,=<>!+-*/%|&[:~^?@'.includes(sig[pw] as string)
 }
 
 /** Named `@param` sits only in value position after a non-@ operator/clause; after a JSONB `@`-operator (`<@`, `@>`, `@@`, `@?`) an `@name` token is operator syntax, not a named bind (F-17). */
 function isNamedParamPosition(emitted: string): boolean {
   if (!isOperandPosition(emitted)) return false
-  let pw = emitted.length - 1
-  while (pw >= 0 && /\s/.test(emitted[pw] as string)) pw -= 1
-  const trimmed = emitted.slice(0, pw + 1)
+  const sig = stripSqlComments(emitted)
+  let pw = sig.length - 1
+  while (pw >= 0 && /\s/.test(sig[pw] as string)) pw -= 1
+  const trimmed = sig.slice(0, pw + 1)
   if (
     trimmed.endsWith('<@') ||
     trimmed.endsWith('@>') ||

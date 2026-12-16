@@ -101,6 +101,12 @@ describe('postgres placeholders', () => {
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE a @> ? AND b <@ ?')).toBe(
       'SELECT * FROM t WHERE a @> $1 AND b <@ $2',
     )
+    // F-15: comment between value and ? keeps ? a literal JSONB
+    // operator; AT TIME ZONE takes a following operand.
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data /*x*/ ? 'k'")).toBe(
+      "SELECT * FROM t WHERE data /*x*/ ? 'k'",
+    )
+    expect(toPostgresPlaceholders('SELECT x AT TIME ZONE ?')).toBe('SELECT x AT TIME ZONE $1')
   })
 
   it('rejects named @param placeholders', () => {
