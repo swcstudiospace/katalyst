@@ -755,3 +755,28 @@ before posting a terminal verdict, so the pinned review driver
 host-store token path - to reach a terminal verdict. SPE-47639
 (Vercel deploy) and the social-preview upload remain with Ove
 alone, untouched by this programme.
+
+## Current position - 2026-12-17 (v0.5.0 PR #35 merged)
+
+PR #35 (production data adapters) is MERGED to main as squash
+commit d941514, under Ove's documented owner exception of
+2026-12-17 08:15 AEDT ("Repair the CI break, then merge #35
+on receipts under my owner exception") - recorded on the PR
+(comment 7786379075) and on SPE-51171 (comment d48dd0ec)
+before merging; no 5/5 is claimed and the on-record driver
+score remains the stale round-1 0/5. The CI break was a
+formatter failure in the bot fix generations, repaired at
+root in ee5daee; CI run 49908310914 on that head is all-green
+(6/6). Post-merge battery on main: install/build/lint/
+typecheck/docs:check/scaffold all exit 0; the test leg's
+only failure is a pre-existing @swcstudio/multithreading
+progress-callback flake in a package #35 does not touch
+(15/15 in two isolated reruns; defect note in
+V05-TAKEOVER.md). SPE-51171 is Done. Next in the v0.5
+serialisation: PR #36 (server adapters, SPE-51172), then
+PR #37 (SPE-51173) - both still closed, neither covered by
+any owner exception, and the Muse Review machinery defect
+(P-SPE-21) is unchanged, so their gates cannot currently
+produce a verdict either. The review workflow remains
+disabled. SPE-47639 (Vercel deploy) and the social-preview
+upload remain with Ove alone.

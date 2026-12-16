@@ -371,12 +371,23 @@ evidence — and the milestone marked complete. Linear: SPE-47619.
 Three adapter PRs, serialised so the review loop converges one at
 a time; each merges only at Muse Code Review driver 5/5 +
 all-green CI + no open review threads, no owner exception.
+Sole deviation: PR #35 merged 2026-12-17 under a documented
+owner exception (Ove, 2026-12-17 08:15 AEDT) after the review
+machinery proved unable to produce a terminal verdict (see
+V05-TAKEOVER.md); no 5/5 is claimed for it. PRs #36 and #37
+remain under the original rule - no exception covers them.
 
 - PR #35 - data adapters: Postgres, S3 and Redis production
   adapters for @swcstudio/db, @swcstudio/storage and
-  @swcstudio/cache. At its merge gate.
+  @swcstudio/cache. MERGED 2026-12-17 under owner exception,
+  squash commit d941514; CI repaired at root first (ee5daee,
+  CI run 49908310914 all 6 checks SUCCESS); post-merge battery
+  on main all exit 0 except one pre-existing multithreading
+  progress-callback flake in the test leg (untouched package,
+  15/15 on isolated reruns - recorded in V05-TAKEOVER.md).
 - PR #36 - server adapters. Closed unmerged for serialisation;
-  reopens after #35 merges.
+  next in line now that #35 has merged, but it carries NO
+  owner exception and the review machinery is unchanged.
 - PR #37 - Engine scene. Closed unmerged for serialisation;
   reopens after #36 merges.
 

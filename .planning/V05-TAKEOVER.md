@@ -90,3 +90,53 @@ or push identity for App pushes, verdict posting independent
 of fix pushes, or cross-run round persistence. PRs #36 and
 #37 stay closed pending #35, per the serialisation plan.
 Linear record: SPE-51171.
+
+## Addendum - 2026-12-17: PR #35 merged under owner exception
+
+Owner ruling (Ove, 2026-12-17 08:15 AEDT, verbatim): "Repair
+the CI break, then merge #35 on receipts under my owner
+exception." Executed the same morning:
+
+- The branch had advanced past the gate-stop head: the relay
+  review run left in flight (49901244375) pushed five more bot
+  generations (6064bdc..ddb2309) and a sixth (f9690bc) before
+  it was cancelled by the coordinator. Every bot head failed
+  CI the same way.
+- CI root cause: the bot fix generations never ran the
+  formatter. Biome format errors in packages/storage (s3.ts,
+  s3.test.ts), packages/cache (redis.ts) and packages/db
+  (postgres.ts, postgres.test.ts) failed the CI lint step
+  (run 49906170720 on ddb2309: build (22) FAILURE, build (24)
+  cancelled by fail-fast).
+- Fix commit ee5daee on head f9690bc: formatting only
+  (whitespace-insensitive diff = line-wrap changes, zero
+  semantic change) plus removal of the tracked
+  .muse-review-artifacts/ scratch files the bot re-created
+  (its .gitignore entry kept). Local battery on the three
+  affected packages, separate sequential turbo invocations:
+  build/lint/typecheck/test all exit 0 (storage 41, cache 69,
+  db 54 rstest + Deno contract leg PASS).
+- CI on final head ee5daee: run 49908310914 - all 6 checks
+  SUCCESS (build (22), build (24), scaffold-proof, no-js-guard,
+  motion-engine-guard, docs-examples). Open review threads
+  re-verified: 0.
+- Exception recorded BEFORE merging: PR comment 7786379075
+  and Linear SPE-51171 comment d48dd0ec (ruling verbatim,
+  gate state, findings disposition, explicit no-5/5).
+- MERGED: squash commit d9415144c7770a4ddb792512cd56187eefcc907c
+  (2026-12-16T21:30:08Z). Receipt comment on the PR: 7786760116.
+- Post-merge battery on merged main (d941514, uncached,
+  systemd unit katalyst-v05-postmerge-battery): install 0,
+  build 0, lint 0, typecheck 0, test 1, docs:check 0,
+  scaffold proof 0. The test leg's sole failure is a
+  pre-existing timing flake in @swcstudio/multithreading
+  (test/pool.test.ts:124 - final progress fraction 0.9508...
+  instead of exactly 1 under full-suite parallel load). The
+  package is untouched by PR #35 (0 files in d941514; last
+  change f65f5ef, v0.4 Phase 3) and passed 15/15 in two
+  isolated reruns on merged main. Recorded as a defect note,
+  not fixed forward in this run.
+- The Muse Review workflow remains disabled; the machinery
+  defect is unchanged and still belongs to P-SPE-21. PRs #36
+  and #37 remain closed with NO owner exception. stash@{0}
+  untouched.
