@@ -97,11 +97,6 @@ class RedisCacheImpl implements RedisCache {
   // to this instance so eviction never removes another instance's
   // entries that happen to share the same key prefix/server.
   readonly #instanceId: string
-  // An injected clock may be fake or skewed relative to Redis's
-  // wall-clock PX enforcement (F-6): honour it via the envelope
-  // expiry only, and skip PX so wall time cannot delete an entry
-  // whose logical expiry is still in the future (or vice versa).
-  readonly #skipPx: boolean
   #setTail: Promise<void> = Promise.resolve()
   #hits = 0
   #misses = 0
@@ -112,7 +107,6 @@ class RedisCacheImpl implements RedisCache {
     this.#executor = options.executor ?? new TcpRedisExecutor(options.connection ?? {})
     this.#prefix = options.keyPrefix ?? 'katalyst:cache:'
     this.#clock = options.clock ?? { now: () => Date.now() }
-    this.#skipPx = options.clock !== undefined
     this.#defaultTtlMs = options.defaultTtlMs
     this.#maxEntries = options.maxEntries ?? 1000
     const uuid = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.()
@@ -173,11 +167,25 @@ class RedisCacheImpl implements RedisCache {
     }
   }
 
-  /** Best-effort removal of orphan own-instance LRU/expiry membership for a missing entry. Deliberately does NOT scan/SREM every `t:*` set (F-3/F-22): tag sets are shared across instances, and a missing envelope here may mean another instance re-set the key, whose tag membership this instance must not strip. Stale shared tag membership is cleaned by invalidateTag, which names the one tag it owns. */
+  /** Removal of orphan membership for a missing entry (F-3): own LRU/expiry indexes plus every shared `t:*` set, re-checking the entry is still gone before each SREM so a concurrent re-set keeps its membership. */
   async #purgeStaleMembership(key: string): Promise<void> {
     await this.#cmd('ZREM', this.#lruKey, key)
     await this.#cmd('ZREM', this.#expKey, key)
     this.#keys.delete(key)
+    let cursor = '0'
+    do {
+      const res: unknown = await this.#cmd('SCAN', cursor, 'MATCH', `${this.#prefix}t:*`, 'COUNT', '100')
+      if (!Array.isArray(res) || res.length < 2) {
+        break
+      }
+      cursor = asString(res[0]) ?? '0'
+      for (const tagKey of asArray(res[1])) {
+        if ((await this.#readRaw(key)) !== undefined) {
+          return
+        }
+        await this.#cmd('SREM', tagKey, key)
+      }
+    } while (cursor !== '0')
   }
 
   async #remove(key: string, envelope?: Envelope): Promise<boolean> {
@@ -196,12 +204,7 @@ class RedisCacheImpl implements RedisCache {
   async #live(key: string): Promise<Envelope | undefined> {
     const env = await this.#readRaw(key)
     if (env === undefined) {
-      this.#keys.delete(key)
-      // Orphaned index membership (e.g. value expired via PX): drop
-      // this instance's own LRU/expiry entries only (both indexes are
-      // per-instance), never a foreign instance's shared accounting.
-      await this.#cmd('ZREM', this.#lruKey, key)
-      await this.#cmd('ZREM', this.#expKey, key)
+      await this.#purgeStaleMembership(key)
       return undefined
     }
     if (env.e !== null && env.e <= this.#clock.now()) {
@@ -299,26 +302,23 @@ class RedisCacheImpl implements RedisCache {
       return
     }
     const old = await this.#readRaw(key)
-    for (const tag of old?.t ?? []) {
-      await this.#cmd('SREM', this.#tagKey(tag), key)
-    }
-    if (old === undefined) {
-      // Value may have expired via PX, leaving orphan tag membership
-      // that the (missing) old envelope cannot name.
-      await this.#purgeStaleMembership(key)
-    }
     if (this.#maxEntries <= 0) {
-      // Capacity zero stores nothing (F-5): drop any prior value
-      // instead of inserting then evicting the just-set key.
-      const oldForZero = await this.#readRaw(key)
-      await this.#remove(key, oldForZero)
-      if (oldForZero === undefined) {
+      // Capacity zero stores nothing: reuse the already-read envelope (F-2).
+      await this.#remove(key, old)
+      if (old === undefined) {
         await this.#purgeStaleMembership(key)
       }
       return
     }
+    for (const tag of old?.t ?? []) {
+      await this.#cmd('SREM', this.#tagKey(tag), key)
+    }
+    if (old === undefined) {
+      await this.#purgeStaleMembership(key)
+    }
     const setArgs = ['SET', this.#entryKey(key), JSON.stringify(envelope)]
-    if (ttlMs !== undefined && !this.#skipPx) {
+    // Always PX (F-4): Redis-side physical expiry backstops the envelope's logical expiry, so entries cannot live indefinitely when an injected clock is skewed/replaced.
+    if (ttlMs !== undefined) {
       setArgs.push('PX', String(Math.trunc(ttlMs)))
     }
     await this.#cmd(...setArgs)
@@ -387,7 +387,7 @@ class RedisCacheImpl implements RedisCache {
       }
       return value
     }
-    const cached = await this.#peek<T>(key)
+    const cached = await this.#peek<T>(key, { touch: false })
     if (cached.found) return hit(cached.value)
     const existing = this.#inflight.get(key)
     if (existing) {
@@ -434,20 +434,40 @@ class RedisCacheImpl implements RedisCache {
         throw new Error(`Timed out waiting for cache lock for "${key}"; retry the call`)
       }
       try {
-        const peeked = await this.#peek<T>(key)
+        const peeked = await this.#peek<T>(key, { touch: false })
         if (peeked.found) return hit(peeked.value)
         this.#misses += 1
         let renewTimer: ReturnType<typeof setInterval> | undefined
+        let lockLost = false
         if (acquired) {
           renewTimer = setInterval(() => {
-            void this.#cmd('EVAL', LOCK_RENEW_SCRIPT, '1', lockKey, token, String(lockMs)).catch(
-              () => undefined,
-            )
+            void (async () => {
+              try {
+                const r = await this.#cmd('EVAL', LOCK_RENEW_SCRIPT, '1', lockKey, token, String(lockMs))
+                if (asNumber(r) === 0) {
+                  lockLost = true
+                }
+              } catch {
+                lockLost = true
+              }
+            })()
           }, lockMs / 3)
           renewTimer.unref?.()
         }
         try {
           const value = await factory()
+          if (renewTimer !== undefined) {
+            clearInterval(renewTimer)
+            renewTimer = undefined
+          }
+          // Fencing (F-6): never store if renewal failed or the lock token is no longer ours (expired and possibly re-acquired while factory ran).
+          if (lockLost) {
+            throw new Error(`Cache lock for "${key}" was lost while factory ran; refusing to store`)
+          }
+          const currentLock = asString(await this.#cmd('GET', lockKey).catch(() => null))
+          if (currentLock !== token) {
+            throw new Error(`Cache lock for "${key}" was lost while factory ran; refusing to store`)
+          }
           await this.set(key, value, options)
           return value
         } finally {
@@ -697,15 +717,14 @@ class TcpRedisExecutor implements RedisExecutor {
       const socket: Socket = tls
         ? (await import('node:tls')).connect({ host, port, servername: host })
         : (await import('node:net')).connect({ host, port })
+      // Register synchronously on creation (F-7) so close() can destroy this socket even before the connect handshake starts.
+      this.#connectingSocket = socket
       if (this.#closed) {
+        this.#connectingSocket = undefined
         socket.destroy()
         throw new Error('Redis executor is closed')
       }
-      // Stay ref'd while connecting/handshaking so a standalone
-      // operation cannot let the process exit mid-connect; unref
-      // only once idle (see #maybeUnref / waiter settle below).
       this.#refSocket(socket)
-      this.#connectingSocket = socket
       socket.on('data', (chunk: Buffer) => this.#onData(socket, chunk))
       socket.on('error', (error: Error) => this.#onSocketDown(socket, error))
       socket.on('close', () => this.#onSocketDown(socket, new Error('Redis connection closed')))
@@ -812,10 +831,13 @@ class TcpRedisExecutor implements RedisExecutor {
         return
       }
       this.#buffer = this.#buffer.subarray(parsed.next)
-      const waiter = this.#waiters.shift()
-      if (waiter === undefined) {
+      // Bind replies to their socket generation (F-5): only the first waiter queued on this socket may consume this reply.
+      const waiterIndex = this.#waiters.findIndex((w) => w.socket === socket)
+      if (waiterIndex === -1) {
         continue
       }
+      const waiter = this.#waiters[waiterIndex] as Waiter
+      this.#waiters.splice(waiterIndex, 1)
       if (parsed.value instanceof Error) {
         waiter.reject(parsed.value)
       } else {

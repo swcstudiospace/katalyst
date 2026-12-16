@@ -48,6 +48,12 @@ describe('postgres placeholders', () => {
       'SELECT * FROM t WHERE a = $1 AND b = $2',
     )
     expect(toPostgresPlaceholders('SELECT 1')).toBe('SELECT 1')
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ? | ?')).toBe(
+      'SELECT * FROM t WHERE data ? | $1',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ? & ?')).toBe(
+      'SELECT * FROM t WHERE data ? & $1',
+    )
   })
 
   it('rejects named @param placeholders', () => {
@@ -301,6 +307,8 @@ describe('review regressions (Round 1)', () => {
     const db = createPostgresDatabase(client)
     await expect(db.exec('SELECT ?')).rejects.toThrow('exec() takes no parameters')
     expect(calls).toHaveLength(0)
+    await expect(db.exec('SELECT $1')).rejects.toThrow('exec() takes no parameters')
+    expect(calls).toHaveLength(0)
   })
 
   it('keeps ? after a string literal as JSONB operator, rejects null cursors and duplicate join tables', () => {
@@ -366,7 +374,18 @@ describe('review regressions (Round 1)', () => {
   it('insertStatement returns DEFAULT VALUES rows and validates columns', () => {
     expect(insertStatement(users, {}, true).sql).toContain('DEFAULT VALUES RETURNING *')
     expect(() => insertStatement(users, { 'x"y': 1 })).toThrow('Unknown column')
+    expect(() => insertStatement(users, { naem: undefined })).toThrow('Unknown column')
+    expect(insertStatement(users, { email: 'a@b.c', name: 'A', age: undefined }).sql).not.toContain(
+      '"age"',
+    )
     expect(() => updateStatement(users, { nope: 1 })).toThrow('Unknown column')
+  })
+
+  it('rejects Pool-shaped clients and forged null cursors (F-11/F-16)', () => {
+    const pool = { query: () => Promise.resolve({ rows: [], rowCount: 0 }), totalCount: 1 }
+    expect(() => createPostgresDatabase(pool as never)).toThrow('dedicated single-session')
+    const forgedNull = Buffer.from(JSON.stringify({ v: null }), 'utf8').toString('base64url')
+    expect(() => decodeCursor(forgedNull)).toThrow('Invalid pagination cursor')
   })
 
   it('unjoinRow with join specs keeps all-NULL inner/base rows', async () => {

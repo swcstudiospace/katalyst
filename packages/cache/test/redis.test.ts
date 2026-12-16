@@ -16,6 +16,16 @@ function createFakeRedis(): RedisExecutor {
   const strings = new Map<string, string>()
   const zsets = new Map<string, ZSet>()
   const sets = new Map<string, Set<string>>()
+  const expiries = new Map<string, number>()
+  const isExpired = (k: string): boolean => {
+    const exp = expiries.get(k)
+    if (exp !== undefined && exp <= Date.now()) {
+      strings.delete(k)
+      expiries.delete(k)
+      return true
+    }
+    return false
+  }
 
   const zset = (key: string): ZSet => {
     let found = zsets.get(key)
@@ -43,10 +53,16 @@ function createFakeRedis(): RedisExecutor {
       const [command = '', key = '', ...rest] = args
       switch (command) {
         case 'GET':
-          return Promise.resolve(strings.get(key) ?? null)
+          return Promise.resolve(isExpired(key) ? null : (strings.get(key) ?? null))
         case 'SET': {
-          if (rest.includes('NX') && strings.has(key)) return Promise.resolve(null)
+          if (rest.includes('NX') && !isExpired(key) && strings.has(key)) return Promise.resolve(null)
           strings.set(key, rest[0] ?? '')
+          const pxAt = rest.indexOf('PX')
+          if (pxAt >= 0) {
+            expiries.set(key, Date.now() + Number(rest[pxAt + 1]))
+          } else {
+            expiries.delete(key)
+          }
           return Promise.resolve('OK')
         }
         case 'DEL': {
@@ -101,16 +117,26 @@ function createFakeRedis(): RedisExecutor {
           return Promise.resolve(['0', all])
         }
         case 'EVAL': {
-          // args: EVAL <script> <numkeys> <key> <token> [...]
+          // Generic: EVAL <script> <numkeys> <KEY...> <ARGV...>
           const script = key
-          const lockKey = rest[1] ?? ''
-          const token = rest[2] ?? ''
-          if (strings.get(lockKey) !== token) return Promise.resolve(0)
-          if (script.includes('pexpire')) return Promise.resolve(1)
+          const numkeys = Number(rest[0] ?? 0)
+          const keys = rest.slice(1, 1 + numkeys)
+          const argv = rest.slice(1 + numkeys)
+          const lockKey = keys[0] ?? ''
+          const token = argv[0] ?? ''
+          if (isExpired(lockKey) || strings.get(lockKey) !== token) return Promise.resolve(0)
+          if (script.includes('pexpire')) {
+            expiries.set(lockKey, Date.now() + Number(argv[1] ?? 0))
+            return Promise.resolve(1)
+          }
+          expiries.delete(lockKey)
           return Promise.resolve(strings.delete(lockKey) ? 1 : 0)
         }
-        case 'PEXPIRE':
-          return Promise.resolve(strings.has(key) ? 1 : 0)
+        case 'PEXPIRE': {
+          if (isExpired(key) || !strings.has(key)) return Promise.resolve(0)
+          expiries.set(key, Date.now() + Number(rest[0] ?? 0))
+          return Promise.resolve(1)
+        }
         default:
           return Promise.reject(new Error(`FakeRedis: unsupported command ${command}`))
       }
@@ -243,5 +269,19 @@ describe('tcp redis executor close during connect', () => {
     await executor.close()
     await expect(pending).rejects.toThrow(/closed/)
     await expect(executor.execute(['PING'])).rejects.toThrow(/closed/)
+  })
+})
+
+describe('fake redis EVAL generic KEYS/ARGV (F-9)', () => {
+  it('renew extends expiry; wrong or swapped token fails', async () => {
+    const fake = createFakeRedis()
+    const renew =
+      "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end"
+    await fake.execute(['SET', 'lock', 'tok', 'NX', 'PX', '30'])
+    expect(await fake.execute(['EVAL', renew, '1', 'lock', 'tok', '10000'])).toBe(1)
+    expect(await fake.execute(['EVAL', renew, '1', 'lock', 'wrong', '10000'])).toBe(0)
+    expect(await fake.execute(['EVAL', renew, '1', 'tok', 'lock', '10000'])).toBe(0)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(await fake.execute(['GET', 'lock'])).toBe('tok')
   })
 })

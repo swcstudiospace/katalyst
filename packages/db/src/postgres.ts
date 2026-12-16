@@ -234,10 +234,11 @@ export function toPostgresPlaceholders(sql: string): string {
         operand === '(' ||
         /[A-Za-z_$]/.test(operand) ||
         /[0-9]/.test(operand)
+      const hasOpSuffix = operand === '|' || operand === '&' || operand === '@'
       if (
         !prevJsonOperator &&
         hasValueBefore &&
-        (next === '|' || next === '&' || next === '@' || hasOperand)
+        (next === '|' || next === '&' || next === '@' || hasOpSuffix || hasOperand)
       ) {
         out += ch
         i += 1
@@ -269,7 +270,9 @@ export function toPostgresPlaceholders(sql: string): string {
     i += 1
     if (!/\s/.test(ch)) {
       prevValue = /[A-Za-z0-9_")\]]/.test(ch)
-      prevJsonOperator = false
+      if (!(prevJsonOperator && '|&@'.includes(ch))) {
+        prevJsonOperator = false
+      }
     }
   }
   return out
@@ -399,7 +402,7 @@ class PostgresDatabase implements AsyncDatabase {
     const translated = toPostgresPlaceholders(sql)
     const generated = countDollarParams(translated)
     const supplied = countDollarParams(sql)
-    if (generated > supplied) {
+    if (generated > 0 || supplied > 0) {
       throw new Error('exec() takes no parameters; use run()/get()/all() for ? placeholders')
     }
     await this.#client.query(translated)
@@ -479,14 +482,9 @@ class PostgresDatabase implements AsyncDatabase {
             continue
           }
           if (this.#activeFrame !== ctx) {
-            // A detached/concurrent branch is executing on this session:
-            // issuing a savepoint now would corrupt the savepoint stack.
-            throw new Error(
-              'Concurrent transaction branches on a single Postgres session are not supported; await nested transactions sequentially',
-            )
+            continue
           }
           const name = savepointName(++this.#savepointSeq)
-          await this.#client.query(`SAVEPOINT ${name}`)
           const frame: TxFrame = {
             depth: ctx.depth + 1,
             active: true,
@@ -495,6 +493,12 @@ class PostgresDatabase implements AsyncDatabase {
           }
           const prevActive = this.#activeFrame
           this.#activeFrame = frame
+          try {
+            await this.#client.query(`SAVEPOINT ${name}`)
+          } catch (error) {
+            this.#activeFrame = prevActive
+            throw error
+          }
           let result: T | undefined
           let primary: unknown
           let hasPrimary = false
@@ -636,6 +640,12 @@ export function createPostgresDatabase(
   client: PostgresClient,
   options: { onClose?: () => Promise<void> } = {},
 ): AsyncDatabase {
+  const poolLike = client as PostgresClient & { totalCount?: unknown; waitingCount?: unknown }
+  if (typeof poolLike.totalCount === 'number' || typeof poolLike.waitingCount === 'number') {
+    throw new Error(
+      'createPostgresDatabase requires a dedicated single-session client, not a Pool: BEGIN/SAVEPOINT and statements must run on one connection',
+    )
+  }
   return new PostgresDatabase(client, options.onClose)
 }
 

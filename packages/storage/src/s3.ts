@@ -81,19 +81,25 @@ function amzDateTime(date: Date): { datetime: string; datestamp: string } {
 }
 
 function xmlUnescape(value: string): string {
-  return value
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&apos;', "'")
-    .replaceAll('&amp;', '&')
+  return value.replace(/&(#x[0-9a-fA-F]+|#\d+|lt|gt|quot|apos|amp);/g, (_m, entity: string) => {
+    if (entity === 'lt') return '<'
+    if (entity === 'gt') return '>'
+    if (entity === 'quot') return '"'
+    if (entity === 'apos') return "'"
+    if (entity === 'amp') return '&'
+    if (entity.startsWith('#x')) return String.fromCodePoint(Number.parseInt(entity.slice(2), 16))
+    return String.fromCodePoint(Number(entity.slice(1)))
+  })
 }
 
 function xmlValues(xml: string, tag: string): Array<string> {
   const values: Array<string> = []
-  const pattern = new RegExp(`<${tag}(?:\\s[^>]*)?>([^<]*)</${tag}>`, 'g')
+  const pattern = new RegExp(
+    `<${tag}(?:\\s[^>]*)?>(?:<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>|([^<]*))</${tag}>`,
+    'g',
+  )
   for (const match of xml.matchAll(pattern)) {
-    values.push(xmlUnescape(match[1] ?? ''))
+    values.push(match[1] !== undefined ? match[1] : xmlUnescape(match[2] ?? ''))
   }
   return values
 }
@@ -140,12 +146,13 @@ class S3Storage implements StorageAdapter {
     const canonicalUri = `${this.#pathPrefix}${urlPath}`
     const query = options.query ?? {}
     const canonicalQuery = Object.keys(query)
-      .sort((a, b) => {
-        const ea = encodeRfc3986(a)
-        const eb = encodeRfc3986(b)
-        return ea < eb ? -1 : ea > eb ? 1 : 0
-      })
-      .map((name) => `${encodeRfc3986(name)}=${encodeRfc3986(query[name] ?? '')}`)
+      .map((name) => ({ name, encName: encodeRfc3986(name), encValue: encodeRfc3986(query[name] ?? '') }))
+      .sort((a, b) =>
+        a.encName < b.encName ? -1 : a.encName > b.encName ? 1
+        : a.encValue < b.encValue ? -1 : a.encValue > b.encValue ? 1
+        : a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+      )
+      .map((e) => `${e.encName}=${e.encValue}`)
       .join('&')
     const url = `${endpoint}${urlPath}${canonicalQuery ? `?${canonicalQuery}` : ''}`
     const host = this.#host
@@ -183,9 +190,10 @@ class S3Storage implements StorageAdapter {
     const signature = hmac(signingKey, stringToSign).toString('hex')
     const authorization = `AWS4-HMAC-SHA256 Credential=${this.#options.accessKeyId}/${scope}, SignedHeaders=${signedNames.join(';')}, Signature=${signature}`
 
+    const { host: _signedHost, ...transmittedHeaders } = headers
     return this.#fetch(url, {
       method,
-      headers: { ...headers, authorization },
+      headers: { ...transmittedHeaders, authorization },
       ...(options.body ? { body } : {}),
     })
   }
@@ -201,7 +209,8 @@ class S3Storage implements StorageAdapter {
     // (list, key undefined) must surface it as an error.
     const allow404 =
       key !== undefined && (method === 'GET' || method === 'HEAD' || method === 'DELETE')
-    if (!response.ok && !(response.status === 404 && allow404)) {
+    const okStatus = response.status >= 200 && response.status < 300
+    if (!okStatus && !(response.status === 404 && allow404)) {
       const body = await response.text().catch(() => '')
       throw new StorageError(
         's3_error',

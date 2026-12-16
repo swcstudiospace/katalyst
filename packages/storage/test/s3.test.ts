@@ -229,4 +229,28 @@ describe('s3 adapter signing', () => {
     })
     await expect(storage.get('x.txt')).rejects.toMatchObject({ code: 's3_error' })
   })
+
+  it('signs host without transmitting it, decides errors by status, and parses CDATA keys (F-21/F-23/F-24)', async () => {
+    let seenHeaders: Record<string, string> = {}
+    const capture: S3Fetch = (_url, init) => {
+      seenHeaders = init.headers
+      return Promise.resolve(response(200))
+    }
+    const s1 = createS3Storage({ bucket: 'b', region: 'us-east-1', accessKeyId: 'k', secretAccessKey: 's', fetch: capture })
+    await s1.put('x.txt', 'hi')
+    expect(seenHeaders.host).toBeUndefined()
+    expect(seenHeaders.authorization).toContain('SignedHeaders=host')
+    const lyingOk: S3Fetch = () => Promise.resolve({ ...response(500, 'boom'), ok: true })
+    const s2 = createS3Storage({ bucket: 'b', region: 'us-east-1', accessKeyId: 'k', secretAccessKey: 's', fetch: lyingOk })
+    await expect(s2.get('x.txt')).rejects.toMatchObject({ code: 's3_error' })
+    const cdata: S3Fetch = () =>
+      Promise.resolve(
+        response(
+          200,
+          '<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key><![CDATA[a<b]]></Key></Contents><Contents><Key>&amp;lt;</Key></Contents></ListBucketResult>',
+        ),
+      )
+    const s3 = createS3Storage({ bucket: 'b', region: 'us-east-1', accessKeyId: 'k', secretAccessKey: 's', fetch: cdata })
+    await expect(s3.list()).resolves.toEqual(['&lt;', 'a<b'])
+  })
 })

@@ -122,16 +122,23 @@ class MemoryCache implements Cache {
     return entry
   }
 
-  get<T>(key: string): Promise<T | undefined> {
+  /** Live entry moved to the recent end; the single LRU-touch path shared by get()/getOrSet() (F-10). */
+  #liveTouch(key: string): Entry | undefined {
     const entry = this.#live(key)
+    if (entry !== undefined) {
+      this.#entries.delete(key)
+      this.#entries.set(key, entry)
+    }
+    return entry
+  }
+
+  get<T>(key: string): Promise<T | undefined> {
+    const entry = this.#liveTouch(key)
     if (!entry) {
       this.#misses += 1
       return Promise.resolve(undefined)
     }
     this.#hits += 1
-    // LRU: a read is a use — move the entry to the recent end.
-    this.#entries.delete(key)
-    this.#entries.set(key, entry)
     return Promise.resolve(entry.value as T)
   }
 
@@ -174,11 +181,9 @@ class MemoryCache implements Cache {
   async getOrSet<T>(key: string, factory: () => Promise<T> | T, options?: SetOptions): Promise<T> {
     // Peek at the live entry (not get()'s value) so a cached
     // `undefined` is a hit, not a recompute.
-    const live = this.#live(key)
+    const live = this.#liveTouch(key)
     if (live !== undefined) {
       this.#hits += 1
-      this.#entries.delete(key)
-      this.#entries.set(key, live)
       return live.value as T
     }
     const existing = this.#inflight.get(key)

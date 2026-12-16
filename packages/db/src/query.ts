@@ -28,7 +28,7 @@ export interface Condition {
   readonly params: ReadonlyArray<SqlValue>
 }
 
-const CONDITION_BRAND = Symbol.for('katalyst.condition')
+const CONDITION_BRAND = Symbol('katalyst.condition')
 
 function makeCondition(sql: string, params: ReadonlyArray<SqlValue>): Condition {
   const condition = { sql, params }
@@ -49,6 +49,12 @@ function assertCondition(condition: unknown): asserts condition is Condition {
       'Condition must be created via the eq()/gt()/and()/onEq() helpers; raw {sql, params} objects are not trusted SQL',
     )
   }
+}
+
+/** Deep-copy a branded condition (sql + own params array) so builders never share mutable params (F-20). */
+function cloneCondition(condition: Condition): Condition {
+  assertCondition(condition)
+  return makeCondition(condition.sql, [...condition.params])
 }
 
 export interface Statement {
@@ -283,7 +289,7 @@ export function unjoinRow(
       }
     }
     const kind = kindByName.get(table.name)
-    out[table.name] = allNull && (joins.length === 0 || kind === 'left') ? null : row
+    out[table.name] = allNull && kind === 'left' ? null : row
   }
   return out
 }
@@ -335,20 +341,20 @@ export function insertStatement(
   row: Record<string, SqlValue | undefined>,
   returning = false,
 ): Statement {
-  const keys = Object.keys(row).filter(
-    (k) => row[k] !== undefined || Object.hasOwn(table.columns, k),
-  )
+  const keys = Object.keys(row)
   for (const k of keys) {
     assertKnownColumn(table, k)
   }
-  if (keys.length === 0) {
+  // Undefined means "omit the column" (F-18): DEFAULT applies instead of forcing NULL.
+  const present = keys.filter((k) => row[k] !== undefined)
+  if (present.length === 0) {
     return {
       sql: `INSERT INTO ${quoteIdentifier(table.name)} DEFAULT VALUES${returning ? ' RETURNING *' : ''}`,
       params: [],
     }
   }
-  const sql = `INSERT INTO ${quoteIdentifier(table.name)} (${keys.map((k) => quoteIdentifier(k)).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})${returning ? ' RETURNING *' : ''}`
-  return { sql, params: keys.map((k) => row[k] ?? null) }
+  const sql = `INSERT INTO ${quoteIdentifier(table.name)} (${present.map((k) => quoteIdentifier(k)).join(', ')}) VALUES (${present.map(() => '?').join(', ')})${returning ? ' RETURNING *' : ''}`
+  return { sql, params: present.map((k) => row[k] ?? null) }
 }
 
 export function updateStatement(
@@ -405,7 +411,7 @@ export function decodeCursor(cursor: string, expected?: 'string' | 'number'): Sq
     throw new Error('Invalid pagination cursor')
   }
   const v = (parsed as { v: unknown }).v
-  if (v === null || (typeof v !== 'string' && !(typeof v === 'number' && Number.isFinite(v)))) {
+  if (typeof v !== 'string' && !(typeof v === 'number' && Number.isFinite(v))) {
     throw new Error('Invalid pagination cursor')
   }
   const tagged = (parsed as { t?: unknown }).t
@@ -422,13 +428,11 @@ export function decodeCursor(cursor: string, expected?: 'string' | 'number'): Sq
 export function cursorExpectedType(
   table: TableDef,
   key: ColumnRef<unknown>,
-): 'string' | 'number' {
+): 'string' | 'number' | undefined {
   const sqlType = (table.columns as Record<string, { sqlType?: string }>)[key.name]?.sqlType
   if (sqlType === 'text') return 'string'
   if (sqlType === 'integer' || sqlType === 'real') return 'number'
-  throw new Error(
-    `Cannot paginate by column "${key.name}" of table "${table.name}": unsupported cursor sqlType ${JSON.stringify(sqlType)} (expected text/integer/real)`,
-  )
+  return undefined
 }
 
 export interface Page<T> {
@@ -518,8 +522,8 @@ export class JoinedSelectBuilder<A extends TableDef, B extends TableDef> {
     // Copy: join() pushes into this array, and the caller (e.g.
     // SelectBuilder.innerJoin/leftJoin or a direct constructor
     // caller reusing one array) must not see those mutations.
-    this.#joins = joins.map((join) => ({ ...join }))
-    this.#condition = condition
+    this.#joins = joins.map((join) => ({ table: join.table, kind: join.kind, on: cloneCondition(join.on) }))
+    this.#condition = condition === undefined ? undefined : cloneCondition(condition)
     this.#order = order === undefined ? undefined : sortOrder(order.column, order.direction)
     this.#limit = limit
     this.#offset = offset
@@ -551,7 +555,7 @@ export class JoinedSelectBuilder<A extends TableDef, B extends TableDef> {
    * in the row at runtime under their table name).
    */
   join(table: TableDef, on: Condition, kind: 'inner' | 'left' = 'inner'): this {
-    this.#joins.push({ table, kind, on })
+    this.#joins.push({ table, kind, on: cloneCondition(on) })
     return this
   }
 
