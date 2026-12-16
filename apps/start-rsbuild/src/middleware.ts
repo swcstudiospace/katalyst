@@ -41,7 +41,7 @@ export const csrfMiddleware = createMiddleware({ type: 'request' }).server(
       csrfRequestAllowed,
       readCookie,
     } = await import('./security')
-    if (!csrfRequestAllowed(request)) {
+    if (!(await csrfRequestAllowed(request))) {
       return Response.json({ error: 'csrf_failed' }, { status: 403 })
     }
     const result = await next()

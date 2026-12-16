@@ -129,4 +129,47 @@ describe('persistent queue', () => {
     )
     closed.dispose()
   })
+
+  it('leaves jobs queued when no handler is registered after reopen', async () => {
+    const path = tempDbPath()
+    const first = createSqliteJobQueue(path)
+    first.register('later', () => undefined)
+    await first.enqueue('later', { ok: true })
+    first.dispose()
+
+    const reopened = createSqliteJobQueue(path)
+    await reopened.drain()
+    expect(reopened.stats()).toMatchObject({ due: 1, deadLettered: 0 })
+    expect(reopened.deadLetters()).toHaveLength(0)
+    const seen: Array<boolean> = []
+    reopened.register<{ ok: boolean }>('later', (data) => {
+      seen.push(data.ok)
+    })
+    await reopened.drain()
+    expect(seen).toEqual([true])
+    reopened.dispose()
+  })
+
+  it('close/stats/deadLetters after dispose are lifecycle-safe', async () => {
+    const queue = createSqliteJobQueue(':memory:')
+    queue.register('tick', () => undefined)
+    queue.dispose()
+    await expect(queue.close()).resolves.toBeUndefined()
+    expect(() => queue.stats()).toThrow(expect.objectContaining({ code: 'queue_closed' }))
+    expect(() => queue.deadLetters()).toThrow(expect.objectContaining({ code: 'queue_closed' }))
+  })
+
+  it('fast-forwards cron catch-up after a long outage', async () => {
+    let now = new Date('2026-01-01T00:00:30').getTime()
+    const queue = createSqliteJobQueue(':memory:', { clock: { now: () => now } })
+    const seen: Array<string> = []
+    queue.register<{ tick: string }>('tick', (data) => {
+      seen.push(data.tick)
+    })
+    queue.schedule('tick', '* * * * *', { tick: 'tock' })
+    now = new Date('2027-06-01T00:00:00').getTime()
+    await queue.drain()
+    expect(seen).toEqual(['tock'])
+    queue.dispose()
+  })
 })

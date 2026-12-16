@@ -92,11 +92,11 @@ class MemoryStore implements RateLimitStore {
 
   #maybeSweep(nowMs: number): void {
     this.#opsSinceSweep += 1
-    if (
-      this.#entries.size > 1024 ||
-      this.#opsSinceSweep >= 256 ||
-      nowMs - this.#lastSweepAt >= 60_000
-    ) {
+    // Sweep on op count / age only. A size trigger would re-fire
+    // on every op while >1024 unexpired keys remain (the sweep
+    // removes nothing), making each op O(n). Op-count triggering
+    // bounds sweeps to one per 256 ops.
+    if (this.#opsSinceSweep >= 256 || nowMs - this.#lastSweepAt >= 60_000) {
       this.#sweep(nowMs)
     }
   }

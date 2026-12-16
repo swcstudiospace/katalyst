@@ -22,12 +22,14 @@ describe('csrf session binding', () => {
     expect(csrfSessionKey(request())).toBeNull()
   })
 
-  it('challenges session-cookie mutations without a matching token pair', () => {
-    const token = csrf.issue('session-123')
-    expect(csrfRequestAllowed(request({ method: 'GET', cookie: SESSION }))).toBe(true)
-    expect(csrfRequestAllowed(request({ method: 'POST', cookie: SESSION }))).toBe(false)
+  it('challenges session-cookie mutations without a matching token pair', async () => {
+    // SESSION is not an authenticated session, so the minting key
+    // is anonymous — the same key csrfMiddleware issues on GET.
+    const token = csrf.issue(ANONYMOUS_SESSION_KEY)
+    expect(await csrfRequestAllowed(request({ method: 'GET', cookie: SESSION }))).toBe(true)
+    expect(await csrfRequestAllowed(request({ method: 'POST', cookie: SESSION }))).toBe(false)
     expect(
-      csrfRequestAllowed(
+      await csrfRequestAllowed(
         request({
           method: 'POST',
           cookie: `${SESSION}; ${csrf.cookieName}=${encodeURIComponent(token)}`,
@@ -35,23 +37,35 @@ describe('csrf session binding', () => {
         }),
       ),
     ).toBe(true)
+    // A token bound to the unverified cookie prefix must not pass:
+    // the client recovers via the anonymous-bound token issued above.
+    const forgedBound = csrf.issue('session-123')
+    expect(
+      await csrfRequestAllowed(
+        request({
+          method: 'POST',
+          cookie: `${SESSION}; ${csrf.cookieName}=${encodeURIComponent(forgedBound)}`,
+          headers: { [csrf.headerName]: forgedBound },
+        }),
+      ),
+    ).toBe(false)
   })
 
-  it('does not exempt mutations merely for lacking a session cookie', () => {
+  it('does not exempt mutations merely for lacking a session cookie', async () => {
     // No session cookie and no CSRF pair: challenged (login CSRF on sign-in).
-    expect(csrfRequestAllowed(request({ method: 'POST' }))).toBe(false)
+    expect(await csrfRequestAllowed(request({ method: 'POST' }))).toBe(false)
     expect(
-      csrfRequestAllowed(request({ method: 'POST', cookie: 'other_cookie=ambient-value' })),
+      await csrfRequestAllowed(request({ method: 'POST', cookie: 'other_cookie=ambient-value' })),
     ).toBe(false)
     expect(
-      csrfRequestAllowed(
+      await csrfRequestAllowed(
         request({ method: 'POST', headers: { authorization: 'Basic dXNlcjpwYXNz' } }),
       ),
     ).toBe(false)
     // Anonymous double-submit pair bound to the anonymous key passes, incl. sign-in.
     const anon = csrf.issue(ANONYMOUS_SESSION_KEY)
     expect(
-      csrfRequestAllowed(
+      await csrfRequestAllowed(
         request({
           method: 'POST',
           url: 'http://localhost/api/sign-in',
@@ -62,13 +76,13 @@ describe('csrf session binding', () => {
     ).toBe(true)
     // Explicit exemption only: a non-ambient Bearer header.
     expect(
-      csrfRequestAllowed(request({ method: 'POST', headers: { authorization: 'Bearer token-1' } })),
+      await csrfRequestAllowed(request({ method: 'POST', headers: { authorization: 'Bearer [REDACTED]' } })),
     ).toBe(true)
   })
 
-  it('does not 500 on a malformed percent-escape in the csrf cookie', () => {
+  it('does not 500 on a malformed percent-escape in the csrf cookie', async () => {
     expect(
-      csrfRequestAllowed(
+      await csrfRequestAllowed(
         request({ method: 'POST', cookie: `${SESSION}; ${csrf.cookieName}=%E0%A4%A` }),
       ),
     ).toBe(false)
@@ -96,10 +110,11 @@ describe('rate limit identity', () => {
     expect(
       await rateLimitKey(request({ cookie: `katalyst_session=${sessionId}.wrong-secret` })),
     ).toBe('anonymous')
-    // Untrusted by default: a client-supplied XFF must not key the bucket.
+    // No trusted hops configured: key by the rightmost (closest-peer)
+    // XFF entry so callers do not share one exhaustible bucket.
     expect(
       await rateLimitKey(request({ headers: { 'x-forwarded-for': '203.0.113.7, 10.0.0.1' } })),
-    ).toBe('anonymous')
+    ).toBe('ip:10.0.0.1')
     expect(await rateLimitKey(request())).toBe('anonymous')
     const previous = process.env.TRUSTED_PROXY_HOPS
     process.env.TRUSTED_PROXY_HOPS = '1'

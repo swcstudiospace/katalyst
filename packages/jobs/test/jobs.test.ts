@@ -27,6 +27,20 @@ describe('cron schedules on the queue', () => {
     await queue.close()
   })
 
+  it('fast-forwards cron catch-up after a long outage', async () => {
+    const clock = createFakeClock(new Date(2026, 0, 1, 0, 0, 30).getTime())
+    const queue = createJobQueue({ clock })
+    const seen: Array<string> = []
+    queue.register('tick', () => {
+      seen.push('tick')
+    })
+    queue.schedule('tick', '* * * * *', {})
+    clock.advance(400 * 24 * 60 * 60 * 1000)
+    await queue.drain()
+    expect(seen).toEqual(['tick'])
+    await queue.close()
+  })
+
   it('refuses to schedule an unregistered job or a bad expression', () => {
     const queue = createJobQueue({ clock: createFakeClock() })
     queue.register('known', () => {})

@@ -122,6 +122,7 @@ interface ScheduleEntry {
 }
 
 const DRAIN_EXECUTION_LIMIT = 10_000
+const MAX_CRON_CATCHUP_ITERATIONS = 10_000
 
 class InProcessJobQueue implements JobQueue {
   readonly #handlers = new Map<string, JobHandler>()
@@ -276,8 +277,14 @@ class InProcessJobQueue implements JobQueue {
     const now = this.#clock.now()
     for (const entry of this.#schedules) {
       let latestFireAt: number | undefined
+      let missed = 0
       while (entry.nextAt <= now) {
         latestFireAt = entry.nextAt
+        missed += 1
+        if (missed > MAX_CRON_CATCHUP_ITERATIONS) {
+          entry.nextAt = nextCronTime(entry.schedule, new Date(now)).getTime()
+          break
+        }
         entry.nextAt = nextCronTime(entry.schedule, new Date(entry.nextAt)).getTime()
       }
       // Coalesce all missed occurrences into one job at the latest fire time.

@@ -98,6 +98,16 @@ describe('rate limiter', () => {
     }
   })
 
+  it('keeps counting correctly with more than 1024 live keys', async () => {
+    const limiter = createRateLimiter({ limit: 2, windowMs: 60_000 })
+    for (let i = 0; i < 1500; i += 1) {
+      await limiter.check(`live-${i}`)
+    }
+    expect((await limiter.check('live-0')).allowed).toBe(true)
+    expect((await limiter.check('live-0')).allowed).toBe(false)
+    expect((await limiter.check('live-1499')).allowed).toBe(true)
+  })
+
   it('assert throws with the denial result attached', async () => {
     const limiter = createRateLimiter({ limit: 1, windowMs: 1000 })
     await limiter.assert('k')

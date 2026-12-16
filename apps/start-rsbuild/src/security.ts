@@ -87,15 +87,25 @@ function isCsrfExempt(request: Request): boolean {
   return CSRF_EXEMPT_PATHS.has(pathname)
 }
 
-export function csrfRequestAllowed(request: Request): boolean {
+export async function csrfRequestAllowed(request: Request): Promise<boolean> {
   if (isCsrfExempt(request)) {
     return true
   }
+  const method = request.method.toUpperCase()
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    return true
+  }
+  // Bind verification to the same key the middleware mints for:
+  // the authenticated session id, else the anonymous key. The
+  // unverified cookie prefix (csrfSessionKey) must never be used
+  // here — for an expired/forged cookie it diverges from the
+  // issued key and the client could never recover.
+  const sessionKey = (await authenticatedSessionKey(request)) ?? ANONYMOUS_SESSION_KEY
   return csrf.check({
     method: request.method,
     cookieToken: readCookie(request.headers.get('cookie'), csrf.cookieName),
     headerToken: request.headers.get(csrf.headerName) ?? undefined,
-    sessionKey: csrfSessionKey(request) ?? ANONYMOUS_SESSION_KEY,
+    sessionKey,
   })
 }
 
@@ -139,9 +149,6 @@ export async function rateLimitKey(request: Request): Promise<string> {
     return `session:${session}`
   }
   const hops = trustedProxyHops()
-  if (hops === 0) {
-    return 'anonymous'
-  }
   const forwarded = request.headers.get('x-forwarded-for')
   const parts = forwarded?.split(',').map((part) => part.trim()).filter(Boolean) ?? []
   const client = parts[parts.length - 1 - hops]
