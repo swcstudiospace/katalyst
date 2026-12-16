@@ -239,10 +239,15 @@ export function toPostgresPlaceholders(sql: string): string {
         out += '?'
         i += 2
       } else if (isJsonbOperatorPosition(out)) {
-        // F-17: a single `?` after an operand is Postgres' JSONB
-        // existence operator (`data ? 'k'`, `data ?| ?`), not a bind.
-        out += '?'
-        i += 1
+        // F-19: a bare `?` after an operand is ambiguous — it may be
+        // the JSONB existence operator or a bind after an unlisted
+        // keyword/operator; no keyword heuristic can distinguish the
+        // two in general. Fail closed here instead of emitting an
+        // unbound `?` to the server; the JSONB operator is written
+        // with the unambiguous `??` escape.
+        throw new Error(
+          "Ambiguous '?' after a value: use '??' for the JSONB existence operator; a bare '?' there cannot be told apart from a bind placeholder",
+        )
       } else {
         out += `$${++index}`
         i += 1
@@ -589,9 +594,9 @@ class PostgresDatabase implements AsyncDatabase {
           try {
             await this.#client.query(`SAVEPOINT ${name}`)
           } catch (error) {
-            // Never-created savepoint: hand its id back (guarded so a
-            // concurrent allocation is never rewound) and finish the frame.
-            if (this.#savepointSeq === savepointId) this.#savepointSeq -= 1
+            // Never-created savepoint. F-22: ids are monotonic and never
+            // reused — rewinding #savepointSeq could hand a live frame's
+            // captured id to a later savepoint; a gap is harmless.
             frame.active = false
             frame.finish()
             throw error

@@ -444,20 +444,36 @@ describe('review regressions (Round 1)', () => {
     ).rejects.toThrow('Invalid pagination cursor')
   })
 
-  it('reserves bare ? after a value for JSONB and supports ?? escape (F-9); numeric-string cursors decode for number columns (F-14)', () => {
-    // F-8: bare ? after a value is the JSONB existence operator;
-    // ?? remains an always-literal escape.
+  it('rejects ambiguous bare ? after a value (F-19); untagged numeric-string cursors no longer coerce (F-21)', () => {
+    // F-19: a bare `?` after an operand cannot be told apart from a
+    // bind after an unlisted keyword — fail closed; `??` is the
+    // unambiguous JSONB existence operator.
+    expect(() => toPostgresPlaceholders("SELECT * FROM t WHERE data ? 'k'")).toThrow(/Ambiguous/)
+    expect(() => toPostgresPlaceholders('SELECT * FROM t WHERE data ? ?')).toThrow(/Ambiguous/)
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ?? 'k'")).toBe(
+      "SELECT * FROM t WHERE data ? 'k'",
+    )
     const numeric = Buffer.from(JSON.stringify({ v: '42', t: 'string' }), 'utf8').toString(
       'base64url',
     )
-    // Tagged string cursor must not replay against a number column (F-20);
-    // only untagged numeric strings (int8 drivers) coerce.
+    // Tagged string cursor must not replay against a number column (F-20).
     expect(() => decodeCursor(numeric, 'number')).toThrow('Invalid pagination cursor')
+    // F-21: untagged numeric strings ('42', '0042') are forged/legacy
+    // input on an unsigned cursor — no coercion for number columns.
     const untagged = Buffer.from(JSON.stringify({ v: '42' }), 'utf8').toString('base64url')
-    // Legacy untagged numeric strings are unambiguous for number columns.
-    expect(decodeCursor(untagged, 'number')).toBe(42)
+    expect(() => decodeCursor(untagged, 'number')).toThrow('Invalid pagination cursor')
     const paddedNum = Buffer.from(JSON.stringify({ v: '0042' }), 'utf8').toString('base64url')
-    expect(decodeCursor(paddedNum, 'number')).toBe(42)
+    expect(() => decodeCursor(paddedNum, 'number')).toThrow('Invalid pagination cursor')
+  })
+
+  it('paginate() requires a PRIMARY KEY or UNIQUE key (F-20)', async () => {
+    const typed = createAsyncDb(createPostgresDatabase(scriptedClient([]).client))
+    await expect(typed.select(users).paginate(users.c.name, { limit: 1 })).rejects.toThrow(
+      /PRIMARY KEY or UNIQUE/,
+    )
+    await expect(typed.select(users).paginate(users.c.createdAt, { limit: 1 })).rejects.toThrow(
+      /PRIMARY KEY or UNIQUE/,
+    )
   })
 
   it('does not mistake $ inside an identifier for a dollar quote (F-9)', () => {

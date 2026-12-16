@@ -265,13 +265,11 @@ class MemoryCache implements Cache {
           // Concurrent delete: return the leader's produced value
           // rather than recomputing (factory must run once).
           if (liveNow === undefined) return waited
-          // Concurrent set(key, undefined) replaced the leader's
-          // store: the factory already ran once for this cohort
-          // (F-2), so restore and return its value instead of
-          // recomputing. A leader-produced undefined is the result.
-          if (waited === undefined) return waited
-          await this.set(key, waited, existing.options)
-          return waited
+          // Live entry here is a concurrent explicit set(key, undefined)
+          // that landed after the leader's store: last-write-wins, so
+          // return the currently cached value (undefined) and never
+          // overwrite it by restoring the leader's value (F-16).
+          return liveNow.value as T
         } catch (error) {
           // Share the leader's rejection (F-15): concurrent callers
           // in this cohort must not become a new leader and run the
@@ -302,12 +300,10 @@ class MemoryCache implements Cache {
         // Concurrent delete during the store: return the produced
         // value instead of running factory a second time.
         if (liveNow === undefined) return produced
-        if (produced === undefined) return produced
-        // A concurrent set(key, undefined) replaced our store:
-        // restore the produced value (factory ran once, F-2)
-        // instead of recomputing.
-        await this.set(key, produced, options)
-        return produced
+        // Live entry here is a concurrent explicit set(key, undefined)
+        // that replaced our store after it landed: last-write-wins —
+        // return the cached value and never restore over it (F-16).
+        return liveNow.value as T
       } finally {
         if (this.#inflight.get(key)?.promise === pending) {
           this.#inflight.delete(key)

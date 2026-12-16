@@ -289,17 +289,21 @@ export function quoteIdentifier(name: string): string {
 }
 
 /**
- * Paginate gate: the key column must exist in the schema. Uniqueness
- * declared here (PK/UNIQUE) is preferred — a non-unique key can skip
- * rows sharing the boundary value — but not required: uniqueness may
- * live only in migration DDL, and schema metadata alone must not make
- * an otherwise valid table unpaginatable. Callers choosing a
- * non-unique key accept that boundary behaviour.
+ * Paginate gate: the key column must exist in the schema and be
+ * declared PRIMARY KEY or UNIQUE. Keyset pagination compares with
+ * strict `>`/`<`, so a non-unique key silently skips/duplicates rows
+ * sharing the boundary value; that is enforced here at runtime
+ * instead of being left as caller-discretion data loss (F-20).
  */
 export function assertPaginableKey(table: TableDef, key: ColumnRef<unknown>): void {
-  const col = (table.columns as Record<string, unknown>)[key.name]
+  const col = (table.columns as Record<string, { isUniqueKey?: unknown }>)[key.name]
   if (col === undefined) {
     throw new Error(`paginate() key "${key.name}" on "${table.name}" is not a known column`)
+  }
+  if (col.isUniqueKey !== true) {
+    throw new Error(
+      `paginate() key "${key.name}" on "${table.name}" must be a PRIMARY KEY or UNIQUE column: keyset pagination requires a unique key`,
+    )
   }
 }
 
@@ -551,13 +555,13 @@ export function decodeCursor(cursor: string, expected?: 'string' | 'number'): Sq
     throw new Error('Invalid pagination cursor')
   }
   if (expected !== undefined && typeof v !== expected) {
-    // Legacy untagged numeric-string cursors ('42', incl. driver forms
-    // '0042'/'42.0') are unambiguous for a number column: coerce them.
-    // Tagged cursors stay bound above (tagged 'string' vs number rejects).
-    if (tagged === undefined && expected === 'number' && typeof v === 'string') {
-      const coerced = coerceNumericString(v)
-      if (coerced !== undefined) return coerced
-    }
+    // F-21: no untagged numeric-string coercion. Cursors minted by
+    // encodeCursor are tagged, and driver numeric strings are coerced
+    // at encode time (cursorValueForEncode, over server row values).
+    // An untagged '42' here is hand-forged or pre-tagging legacy input:
+    // accepting it would let a string-column cursor ('42', possibly
+    // minted for text) drive a number column on an unauthenticated,
+    // unsigned cursor. Reject on any type mismatch.
     throw new Error('Invalid pagination cursor')
   }
   return v as SqlValue

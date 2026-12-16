@@ -546,6 +546,24 @@ class S3Storage implements StorageAdapter {
     if (putBody !== undefined && isS3ErrorDocument(putBody)) {
       throw new StorageError('s3_error', `S3 PUT ${key} failed`)
     }
+    // F-24: a probe truncated at the bound that could still be the
+    // start of an error document (whitespace/BOM padding, an xml decl,
+    // or an `<Error>` open whose `<Code>` lies past the bound) is
+    // inconclusive — fail closed instead of passing it as success.
+    if (putBody !== undefined && putBody.length >= probeLimit) {
+      const trimmed = putBody.replace(/^﻿/, '').trimStart()
+      const inconclusive =
+        trimmed === '' ||
+        /^<\?xml[^>]*$/.test(trimmed) ||
+        /^<\?xml[^>]*\?>\s*(<[^>]*)?$/.test(trimmed) ||
+        new RegExp(String.raw`^<\?xml[^>]*\?>\s*<${NS_PREFIX}Error(?:\s[^>]*)?>\s*(<[^>]*)?$`).test(
+          trimmed,
+        ) ||
+        new RegExp(String.raw`^<${NS_PREFIX}Error(?:\s[^>]*)?$`).test(trimmed)
+      if (inconclusive) {
+        throw new StorageError('s3_error', `S3 PUT ${key} failed`)
+      }
+    }
     // Prefer server timestamps when the store sends them (F-19);
     // otherwise fall back to the client clock.
     const serverDate = response.headers.get('last-modified') ?? response.headers.get('date')
@@ -594,7 +612,14 @@ class S3Storage implements StorageAdapter {
           ...(continuation ? { 'continuation-token': continuation } : {}),
         },
       })
-      const xml = await response.text()
+      // F-25: bounded read — an unbounded ListObjectsV2 body from a
+      // compromised/buggy endpoint must never be buffered whole. A
+      // body reaching the cap is truncated/error, surfaced as such.
+      const maxListBytes = 16 * 1024 * 1024
+      const xml = await response.textUpTo(maxListBytes)
+      if (xml === undefined || xml.length >= maxListBytes) {
+        throw new StorageError('s3_error', 'S3 list failed: response too large')
+      }
       if (isS3ErrorDocument(xml)) {
         throw new StorageError('s3_error', 'S3 list failed')
       }

@@ -512,7 +512,16 @@ class RedisCacheImpl implements RedisCache {
     // F-2: a store that replaces an expired envelope is the next real set
     // that encounters the dead entry; #peek is side-effect-free, so this
     // is where that expiration is counted (exactly once).
-    if (old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
+    // F-17: only count it when the envelope being replaced is still the
+    // one read above — re-read immediately before the SET so a
+    // cross-instance re-set/replace landing in between (which this SET
+    // now overwrites as last-write) is not charged this instance an
+    // expiration belonging to a since-replaced envelope.
+    const current = await this.#readRawTolerant(key)
+    const stillOld =
+      (old === undefined && current === undefined) ||
+      (old !== undefined && current !== undefined && envelopeEquals(current, old))
+    if (stillOld && old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
       this.#expirations += 1
     }
     const setArgs = ['SET', this.#entryKey(key), JSON.stringify(envelope)]
@@ -730,8 +739,23 @@ class RedisCacheImpl implements RedisCache {
             // stored (especially a stored undefined, which #peek reports as a miss)
             // and released after the post-sleep peek: re-read before declaring failure.
             const stored = await this.#readRawTolerant(key)
-            if (stored !== undefined && (stored.e === null || stored.e > this.#clock.now())) {
-              if (stored.u === 1) return hit(undefined as T)
+            // F-15: only serve a stored value the observed leader actually
+            // committed — its envelope carries its lock token (`o`); a
+            // mismatched token is another leader's value. A stored
+            // `undefined` is never served as this caller's hit: it is
+            // indistinguishable from a leader that stored then lost its
+            // lock and undoes the store, which would split the cohort
+            // (leader rejects lock-lost, waiter succeeds with undefined).
+            // Cached-undefined is a miss (legacy semantics): fail closed
+            // for a retry instead.
+            const tokenMatches =
+              stored?.o === undefined || seenLockToken === null || stored.o === seenLockToken
+            if (
+              stored !== undefined &&
+              tokenMatches &&
+              stored.u !== 1 &&
+              (stored.e === null || stored.e > this.#clock.now())
+            ) {
               try {
                 return hit(JSON.parse(stored.v as string) as T)
               } catch {
@@ -1002,7 +1026,7 @@ function encodeCommand(args: ReadonlyArray<string>): Buffer {
 const MAX_RESP_BULK_BYTES = 64 * 1024 * 1024
 const MAX_RESP_ARRAY_ITEMS = 1_000_000
 const MAX_RESP_DEPTH = 32
-const MAX_BUFFERED_BYTES = 64 * 1024 * 1024
+const MAX_BUFFERED_BYTES = MAX_RESP_BULK_BYTES + 1024 * 1024
 
 /** Line end accepting CRLF or bare LF; a trailing '\r' with no '\n' yet is incomplete (split CRLF across chunks just waits). */
 function respLineEnd(
@@ -1461,22 +1485,25 @@ class TcpRedisExecutor implements RedisExecutor {
     }
     state.chunks.push(chunk)
     state.length += chunk.length
-    if (state.length > MAX_BUFFERED_BYTES) {
+    // F-26: overflow is judged on the leftover after complete replies
+    // are parsed out, never on the raw chunk window — one chunk (or a
+    // pipelined run) holding many valid replies totalling over the cap
+    // must parse, not overflow. Only an incomplete reply still buffered
+    // past the cap is an overflow.
+    const failOverflow = (): void => {
       this.#buffers.delete(socket)
       const overflow = new Error('Redis protocol error: buffered reply exceeds maximum size')
-      // Clear generation pointers synchronously (as #onSocketDown does):
-      // a concurrent execute() before 'close' must not obtain this socket.
       const established = this.#socket === socket
       if (this.#socket === socket) this.#socket = undefined
       if (this.#connectingSocket === socket) this.#connectingSocket = undefined
       if (established) this.#connecting = undefined
       this.#rejectSocketWaiters(socket, overflow)
       socket.destroy(overflow)
-      return
     }
     // Known-incomplete reply: wait for the rest without any
     // concat/reparse of the already-buffered prefix (F-4).
     if (state.expected !== null && state.length < state.expected) {
+      if (state.length > MAX_BUFFERED_BYTES) failOverflow()
       return
     }
     const buffer = Buffer.concat(state.chunks, state.length)
@@ -1487,6 +1514,10 @@ class TcpRedisExecutor implements RedisExecutor {
     for (;;) {
       const parsed = parseResp(buffer, offset)
       if (parsed === null) {
+        if (buffer.length - offset > MAX_BUFFERED_BYTES) {
+          failOverflow()
+          return
+        }
         state.chunks = [buffer.subarray(offset)]
         state.length = buffer.length - offset
         state.expected = expectedReplyBytes(buffer, offset)
@@ -1651,7 +1682,12 @@ class TcpRedisExecutor implements RedisExecutor {
           // attempt executed but its reply was lost, the retry sees the
           // caller's own lock and returns nil instead of becoming leader.
           const command = (args[0] ?? '').toUpperCase()
-          const conditionalSet = command === 'SET' && args.some((arg) => arg.toUpperCase() === 'NX')
+          // F-18: SET flags start at index 3 (command, key, value); only
+          // those positions are NX/XX modifiers. Scanning every argument
+          // misclassifies an unconditional `SET k NX` (value literally
+          // "NX") as conditional and wrongly skips its retry.
+          const conditionalSet =
+            command === 'SET' && args.slice(3).some((arg) => arg.toUpperCase() === 'NX')
           const idempotent =
             !conditionalSet &&
             new Set([
