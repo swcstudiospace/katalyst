@@ -113,3 +113,20 @@ describeCacheContract('redis adapter (command double)', (options) => {
   })
   return { cache, clock }
 })
+
+describe('redis per-instance eviction (review F-9)', () => {
+  it('does not evict another instance sharing the executor/prefix', async () => {
+    const executor = createFakeRedis()
+    const a = createRedisCache({ executor, maxEntries: 2 })
+    const b = createRedisCache({ executor, maxEntries: 2 })
+    await a.set('a1', 1)
+    await a.set('a2', 2)
+    await b.set('b1', 3)
+    await b.set('b2', 4)
+    await b.set('b3', 5)
+    expect(await a.get('a1')).toBe(1)
+    expect(await a.get('a2')).toBe(2)
+    expect(await b.get('b1')).toBeUndefined()
+    expect(await b.get('b3')).toBe(5)
+  })
+})

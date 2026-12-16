@@ -81,6 +81,11 @@ class RedisCacheImpl implements RedisCache {
   readonly #maxEntries: number
   readonly #inflight = new Map<string, Promise<unknown>>()
   readonly #keys = new Set<string>()
+  // maxEntries is a per-instance bound: the LRU sorted set is scoped
+  // to this instance so eviction never removes another instance's
+  // entries that happen to share the same key prefix/server.
+  readonly #instanceId: string
+  #setTail: Promise<void> = Promise.resolve()
   #hits = 0
   #misses = 0
   #evictions = 0
@@ -92,6 +97,11 @@ class RedisCacheImpl implements RedisCache {
     this.#clock = options.clock ?? { now: () => Date.now() }
     this.#defaultTtlMs = options.defaultTtlMs
     this.#maxEntries = options.maxEntries ?? 1000
+    const uuid = (
+      globalThis as { crypto?: { randomUUID?: () => string } }
+    ).crypto?.randomUUID?.()
+    this.#instanceId =
+      uuid ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
   }
 
   #entryKey(key: string): string {
@@ -103,7 +113,7 @@ class RedisCacheImpl implements RedisCache {
   }
 
   get #lruKey(): string {
-    return `${this.#prefix}lru`
+    return `${this.#prefix}lru:${this.#instanceId}`
   }
 
   get #expKey(): string {
@@ -256,6 +266,17 @@ class RedisCacheImpl implements RedisCache {
   }
 
   async set<T>(key: string, value: T, options?: SetOptions): Promise<void> {
+    // Serialize writes on this instance so concurrent set() calls
+    // cannot race the sweep/eviction accounting below.
+    const run = this.#setTail.then(() => this.#setImpl(key, value, options))
+    this.#setTail = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    return run
+  }
+
+  async #setImpl<T>(key: string, value: T, options?: SetOptions): Promise<void> {
     const ttlMs = options?.ttlMs ?? this.#defaultTtlMs
     const expiresAt = ttlMs === undefined ? null : this.#clock.now() + ttlMs
     const tags = [...new Set(options?.tags ?? [])]
@@ -523,6 +544,7 @@ function resolveConnection(options: RedisConnectionOptions): ResolvedConnection 
 class TcpRedisExecutor implements RedisExecutor {
   readonly #connection: ResolvedConnection
   #socket: Socket | undefined
+  #connectingSocket: Socket | undefined
   #connecting: Promise<Socket> | undefined
   #buffer: Buffer = Buffer.alloc(0)
   readonly #waiters: Array<Waiter> = []
@@ -545,6 +567,7 @@ class TcpRedisExecutor implements RedisExecutor {
         ? (await import('node:tls')).connect({ host, port, servername: host })
         : (await import('node:net')).connect({ host, port })
       socket.unref()
+      this.#connectingSocket = socket
       socket.on('data', (chunk: Buffer) => this.#onData(chunk))
       socket.on('error', (error: Error) => this.#onSocketDown(socket, error))
       socket.on('close', () => this.#onSocketDown(socket, new Error('Redis connection closed')))
@@ -572,6 +595,7 @@ class TcpRedisExecutor implements RedisExecutor {
         socket.destroy()
         throw error
       }
+      this.#connectingSocket = undefined
       this.#socket = socket
       return socket
     })()
@@ -584,11 +608,20 @@ class TcpRedisExecutor implements RedisExecutor {
   }
 
   #onSocketDown(socket: Socket, error: Error): void {
-    if (this.#socket !== socket) {
+    // Also handle a socket still handshaking (AUTH/SELECT pending,
+    // not yet published as #socket): rejecting its waiters is what
+    // settles the #connecting promise instead of hanging it.
+    if (this.#socket !== socket && this.#connectingSocket !== socket) {
       return
     }
+    const established = this.#socket === socket
     this.#socket = undefined
-    this.#connecting = undefined
+    if (this.#connectingSocket === socket) {
+      this.#connectingSocket = undefined
+    }
+    if (established) {
+      this.#connecting = undefined
+    }
     this.#buffer = Buffer.alloc(0)
     for (const waiter of this.#waiters.splice(0)) {
       waiter.reject(error)
@@ -637,7 +670,9 @@ class TcpRedisExecutor implements RedisExecutor {
   async close(): Promise<void> {
     this.#closed = true
     this.#socket?.destroy()
+    this.#connectingSocket?.destroy()
     this.#socket = undefined
+    this.#connectingSocket = undefined
     this.#connecting = undefined
     for (const waiter of this.#waiters.splice(0)) {
       waiter.reject(new Error('Redis executor is closed'))

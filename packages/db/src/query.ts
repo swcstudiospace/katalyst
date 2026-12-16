@@ -128,11 +128,22 @@ const JOIN_ALIAS_SEPARATOR = '__'
  * `"table"."col" AS "table__col"`, so `unjoinRow` can split a
  * flat result row back into per-table rows unambiguously.
  */
+export function quoteIdentifier(name: string): string {
+  return `"${name.replaceAll('"', '""')}"`
+}
+
+function assertKnownColumn(table: TableDef, key: string): void {
+  if (!Object.prototype.hasOwnProperty.call(table.columns, key)) {
+    throw new Error(`Unknown column "${key}" for table "${table.name}"`)
+  }
+}
+
 export function joinedColumns(tables: ReadonlyArray<TableDef>): string {
   return tables
     .flatMap((table) =>
       Object.keys(table.columns).map(
-        (col) => `"${table.name}"."${col}" AS "${table.name}${JOIN_ALIAS_SEPARATOR}${col}"`,
+        (col) =>
+          `${quoteIdentifier(table.name)}.${quoteIdentifier(col)} AS ${quoteIdentifier(`${table.name}${JOIN_ALIAS_SEPARATOR}${col}`)}`,
       ),
     )
     .join(', ')
@@ -173,10 +184,10 @@ export function selectStatement(table: TableDef, spec: SelectSpec = {}): Stateme
   const joins = spec.joins ?? []
   const where = whereClause(spec.condition)
   const projection = joins.length === 0 ? '*' : joinedColumns([table, ...joins.map((j) => j.table)])
-  let sql = `SELECT ${projection} FROM "${table.name}"`
+  let sql = `SELECT ${projection} FROM ${quoteIdentifier(table.name)}`
   const params: Array<SqlValue> = []
   for (const join of joins) {
-    sql += ` ${join.kind === 'left' ? 'LEFT JOIN' : 'INNER JOIN'} "${join.table.name}" ON ${join.on.sql}`
+    sql += ` ${join.kind === 'left' ? 'LEFT JOIN' : 'INNER JOIN'} ${quoteIdentifier(join.table.name)} ON ${join.on.sql}`
     params.push(...join.on.params)
   }
   sql += where.sql
@@ -196,10 +207,10 @@ export function selectStatement(table: TableDef, spec: SelectSpec = {}): Stateme
 export function countStatement(table: TableDef, spec: SelectSpec = {}): Statement {
   const joins = spec.joins ?? []
   const where = whereClause(spec.condition)
-  let sql = `SELECT COUNT(*) AS "n" FROM "${table.name}"`
+  let sql = `SELECT COUNT(*) AS "n" FROM ${quoteIdentifier(table.name)}`
   const params: Array<SqlValue> = []
   for (const join of joins) {
-    sql += ` ${join.kind === 'left' ? 'LEFT JOIN' : 'INNER JOIN'} "${join.table.name}" ON ${join.on.sql}`
+    sql += ` ${join.kind === 'left' ? 'LEFT JOIN' : 'INNER JOIN'} ${quoteIdentifier(join.table.name)} ON ${join.on.sql}`
     params.push(...join.on.params)
   }
   sql += where.sql
@@ -213,10 +224,16 @@ export function insertStatement(
   returning = false,
 ): Statement {
   const keys = Object.keys(row)
-  if (keys.length === 0) {
-    return { sql: `INSERT INTO "${table.name}" DEFAULT VALUES`, params: [] }
+  for (const k of keys) {
+    assertKnownColumn(table, k)
   }
-  const sql = `INSERT INTO "${table.name}" (${keys.map((k) => `"${k}"`).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})${returning ? ' RETURNING *' : ''}`
+  if (keys.length === 0) {
+    return {
+      sql: `INSERT INTO ${quoteIdentifier(table.name)} DEFAULT VALUES${returning ? ' RETURNING *' : ''}`,
+      params: [],
+    }
+  }
+  const sql = `INSERT INTO ${quoteIdentifier(table.name)} (${keys.map((k) => quoteIdentifier(k)).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})${returning ? ' RETURNING *' : ''}`
   return { sql, params: keys.map((k) => row[k] ?? null) }
 }
 
@@ -229,17 +246,20 @@ export function updateStatement(
   if (keys.length === 0) {
     throw new Error('UpdateBuilder.set() needs at least one column')
   }
+  for (const k of keys) {
+    assertKnownColumn(table, k)
+  }
   const where = whereClause(condition)
-  const sql = `UPDATE "${table.name}" SET ${keys.map((k) => `"${k}" = ?`).join(', ')}${where.sql}`
+  const sql = `UPDATE ${quoteIdentifier(table.name)} SET ${keys.map((k) => `${quoteIdentifier(k)} = ?`).join(', ')}${where.sql}`
   return { sql, params: [...keys.map((k) => patch[k] ?? null), ...where.params] }
 }
 
 export function deleteStatement(table: TableDef, condition?: Condition): Statement {
   const where = whereClause(condition)
-  return { sql: `DELETE FROM "${table.name}"${where.sql}`, params: where.params }
+  return { sql: `DELETE FROM ${quoteIdentifier(table.name)}${where.sql}`, params: where.params }
 }
 
-function assertCount(value: number, what: string): number {
+export function assertCount(value: number, what: string): number {
   if (!Number.isInteger(value) || value < 0) {
     throw new Error(`${what} must be a non-negative integer, got ${value}`)
   }
@@ -258,10 +278,18 @@ export function decodeCursor(cursor: string): SqlValue {
   } catch {
     throw new Error('Invalid pagination cursor')
   }
-  if (typeof parsed !== 'object' || parsed === null || !('v' in parsed)) {
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed) || !('v' in parsed)) {
     throw new Error('Invalid pagination cursor')
   }
-  return (parsed as { v: SqlValue }).v
+  const v = (parsed as { v: unknown }).v
+  if (
+    v !== null &&
+    typeof v !== 'string' &&
+    !(typeof v === 'number' && Number.isFinite(v))
+  ) {
+    throw new Error('Invalid pagination cursor')
+  }
+  return v as SqlValue
 }
 
 export interface Page<T> {
@@ -387,7 +415,7 @@ export class JoinedSelectBuilder<A extends TableDef, B extends TableDef> {
     const tables = this.#tables()
     return this.#db
       .all(statement.sql, [...statement.params])
-      .map((flat) => unjoinRow(tables, flat) as JoinedRow<A, B>)
+      .map((flat) => unjoinRow(tables, flat, this.#joins) as JoinedRow<A, B>)
   }
 
   get(): JoinedRow<A, B> | undefined {

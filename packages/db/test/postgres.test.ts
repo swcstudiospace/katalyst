@@ -2,11 +2,16 @@ import { describe, expect, it } from '@rstest/core'
 import {
   createAsyncDb,
   createPostgresDatabase,
+  decodeCursor,
   eq,
+  insertStatement,
+  onEq,
   type PostgresClient,
   toPostgresPlaceholders,
+  updateStatement,
 } from '../src/index'
-import { users } from './fixtures'
+import { unjoinRow } from '../src/query'
+import { notes, users } from './fixtures'
 
 /**
  * Postgres adapter proof against a scripted `pg`-shaped double:
@@ -100,5 +105,101 @@ describe('postgres adapter', () => {
     expect(stored?.id).toBe(7)
     expect(calls[0]?.text).toContain('RETURNING *')
     expect(calls[0]?.params).toEqual(['x@y.z', 'X'])
+  })
+})
+
+describe('review regressions (Round 1)', () => {
+  it('placeholder translation skips literals, comments and jsonb/containment operators', () => {
+    expect(toPostgresPlaceholders("SELECT '?', ?")).toBe("SELECT '?', $1")
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ?| ?')).toBe(
+      'SELECT * FROM t WHERE data ?| $1',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ?& ?')).toBe(
+      'SELECT * FROM t WHERE data ?& $1',
+    )
+    expect(toPostgresPlaceholders('-- ?\nSELECT ?')).toBe('-- ?\nSELECT $1')
+    expect(toPostgresPlaceholders('/* ? */ SELECT ?')).toBe('/* ? */ SELECT $1')
+    expect(toPostgresPlaceholders("SELECT '@x', a @> ?")).toBe("SELECT '@x', a @> $1")
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a <@ ?')).toBe(
+      'SELECT * FROM t WHERE a <@ $1',
+    )
+  })
+
+  it('serializes concurrent top-level transactions on one client', async () => {
+    const { client, calls } = scriptedClient(
+      Array.from({ length: 8 }, () => ({ rows: [], rowCount: 0 })),
+    )
+    const db = createPostgresDatabase(client)
+    await Promise.all([
+      db.transaction(async () => {
+        await db.run('INSERT INTO t VALUES (?)', [1])
+      }),
+      db.transaction(async () => {
+        await db.run('INSERT INTO t VALUES (?)', [2])
+      }),
+    ])
+    expect(calls.map((c) => c.text)).toEqual([
+      'BEGIN',
+      'INSERT INTO t VALUES ($1)',
+      'COMMIT',
+      'BEGIN',
+      'INSERT INTO t VALUES ($1)',
+      'COMMIT',
+    ])
+  })
+
+  it('validates async paginate limits before fetching', async () => {
+    const { client } = scriptedClient([])
+    const typed = createAsyncDb(createPostgresDatabase(client))
+    await expect(typed.select(users).paginate(users.c.id, { limit: -1 })).rejects.toThrow(
+      'limit must be a non-negative integer',
+    )
+    await expect(typed.select(users).paginate(users.c.id, { limit: 1.5 })).rejects.toThrow(
+      'limit must be a non-negative integer',
+    )
+    await expect(typed.select(users).paginate(users.c.id, { limit: Number.NaN })).rejects.toThrow(
+      'limit must be a non-negative integer',
+    )
+  })
+
+  it('rejects forged cursors with non-scalar values', () => {
+    for (const v of [{ x: 1 }, [1], true, null] as Array<unknown>) {
+      const forged = Buffer.from(JSON.stringify({ v }), 'utf8').toString('base64url')
+      if (v === null) {
+        expect(decodeCursor(forged)).toBeNull()
+      } else {
+        expect(() => decodeCursor(forged)).toThrow('Invalid pagination cursor')
+      }
+    }
+  })
+
+  it('insertStatement returns DEFAULT VALUES rows and validates columns', () => {
+    expect(insertStatement(users, {}, true).sql).toContain('DEFAULT VALUES RETURNING *')
+    expect(() => insertStatement(users, { 'x"y': 1 })).toThrow('Unknown column')
+    expect(() => updateStatement(users, { nope: 1 })).toThrow('Unknown column')
+  })
+
+  it('unjoinRow with join specs keeps all-NULL inner/base rows', async () => {
+    const flat = {
+      'users__id': 1,
+      'users__email': 'a@b.c',
+      'users__name': 'A',
+      'users__age': null,
+      'users__createdAt': 0,
+      'notes__id': null,
+      'notes__userId': null,
+      'notes__body': null,
+    }
+    const joined = unjoinRow([users, notes], flat, [
+      { table: notes, kind: 'inner', on: onEq(notes.c.userId, users.c.id) },
+    ])
+    expect(joined['notes']).toEqual({ id: null, userId: null, body: null })
+
+    const { client } = scriptedClient([{ rows: [flat], rowCount: 1 }])
+    const typed = createAsyncDb(createPostgresDatabase(client))
+    const [row] = await typed
+      .select(users)
+      .joinAll(notes, onEq(notes.c.userId, users.c.id), 'inner')
+    expect(row?.notes).toEqual({ id: null, userId: null, body: null })
   })
 })

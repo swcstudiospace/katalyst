@@ -1,6 +1,8 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type { RunResult, SqlValue } from './index'
 import {
   and,
+  assertCount,
   type Condition,
   countStatement,
   decodeCursor,
@@ -61,19 +63,124 @@ export interface AsyncDatabase {
  * statement shape serves both adapters.
  */
 export function toPostgresPlaceholders(sql: string): string {
-  if (/@[A-Za-z_]/.test(sql)) {
-    throw new Error(
-      'Postgres adapter takes positional (?) parameters only; named @param placeholders are a SQLite idiom',
-    )
-  }
   let index = 0
-  return sql.replaceAll('?', () => `$${++index}`)
+  let out = ''
+  let i = 0
+  while (i < sql.length) {
+    const ch = sql[i] as string
+    const next = sql[i + 1] ?? ''
+    if (ch === '-' && next === '-') {
+      const end = sql.indexOf('\n', i)
+      const stop = end === -1 ? sql.length : end
+      out += sql.slice(i, stop)
+      i = stop
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      let depth = 0
+      let j = i
+      while (j < sql.length) {
+        if (sql[j] === '/' && sql[j + 1] === '*') {
+          depth += 1
+          j += 2
+        } else if (sql[j] === '*' && sql[j + 1] === '/') {
+          depth -= 1
+          j += 2
+          if (depth === 0) break
+        } else {
+          j += 1
+        }
+      }
+      out += sql.slice(i, j)
+      i = j
+      continue
+    }
+    if (ch === "'") {
+      const eString =
+        i > 0 &&
+        (sql[i - 1] === 'E' || sql[i - 1] === 'e') &&
+        !/[A-Za-z0-9_]/.test(sql[i - 2] ?? ' ')
+      let j = i + 1
+      while (j < sql.length) {
+        if (eString && sql[j] === '\\') {
+          j += 2
+          continue
+        }
+        if (sql[j] === "'") {
+          if (sql[j + 1] === "'") {
+            j += 2
+            continue
+          }
+          j += 1
+          break
+        }
+        j += 1
+      }
+      out += sql.slice(i, j)
+      i = j
+      continue
+    }
+    if (ch === '"') {
+      let j = i + 1
+      while (j < sql.length) {
+        if (sql[j] === '"') {
+          if (sql[j + 1] === '"') {
+            j += 2
+            continue
+          }
+          j += 1
+          break
+        }
+        j += 1
+      }
+      out += sql.slice(i, j)
+      i = j
+      continue
+    }
+    if (ch === '$') {
+      const m = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i))
+      if (m) {
+        const tag = m[0] as string
+        const end = sql.indexOf(tag, i + tag.length)
+        const stop = end === -1 ? sql.length : end + tag.length
+        out += sql.slice(i, stop)
+        i = stop
+        continue
+      }
+    }
+    if (ch === '?') {
+      if (next === '|' || next === '&') {
+        out += ch
+        i += 1
+        continue
+      }
+      out += `$${++index}`
+      i += 1
+      continue
+    }
+    if (ch === '@') {
+      const prev = out[out.length - 1] ?? ''
+      const isOperator = '><|&?@'.includes(next) || '<@|&'.includes(prev)
+      if (!isOperator && /[A-Za-z_]/.test(next)) {
+        throw new Error(
+          'Postgres adapter takes positional (?) parameters only; named @param placeholders are a SQLite idiom',
+        )
+      }
+      out += ch
+      i += 1
+      continue
+    }
+    out += ch
+    i += 1
+  }
+  return out
 }
 
 class PostgresDatabase implements AsyncDatabase {
   readonly #client: PostgresClient
   readonly #onClose: (() => Promise<void>) | undefined
-  #txDepth = 0
+  readonly #als = new AsyncLocalStorage<number>()
+  #txTail: Promise<void> = Promise.resolve()
 
   constructor(client: PostgresClient, onClose?: () => Promise<void>) {
     this.#client = client
@@ -110,23 +217,39 @@ class PostgresDatabase implements AsyncDatabase {
   }
 
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
-    const depth = this.#txDepth
-    await this.#client.query(depth === 0 ? 'BEGIN' : `SAVEPOINT katalyst_tx_${depth}`)
-    this.#txDepth = depth + 1
-    try {
-      const result = await fn()
-      this.#txDepth = depth
-      await this.#client.query(depth === 0 ? 'COMMIT' : `RELEASE katalyst_tx_${depth}`)
-      return result
-    } catch (error) {
-      this.#txDepth = depth
-      if (depth === 0) {
-        await this.#client.query('ROLLBACK')
-      } else {
+    const depth = this.#als.getStore() ?? 0
+    if (depth > 0) {
+      await this.#client.query(`SAVEPOINT katalyst_tx_${depth}`)
+      try {
+        const result = await this.#als.run(depth + 1, fn)
+        await this.#client.query(`RELEASE katalyst_tx_${depth}`)
+        return result
+      } catch (error) {
         await this.#client.query(`ROLLBACK TO katalyst_tx_${depth}`)
         await this.#client.query(`RELEASE katalyst_tx_${depth}`)
+        throw error
       }
-      throw error
+    }
+    // Serialize top-level transactions on this single session client;
+    // AsyncLocalStorage scopes nesting depth per call chain.
+    const prior = this.#txTail
+    let release: () => void = () => undefined
+    this.#txTail = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await prior
+    try {
+      await this.#client.query('BEGIN')
+      try {
+        const result = await this.#als.run(1, fn)
+        await this.#client.query('COMMIT')
+        return result
+      } catch (error) {
+        await this.#client.query('ROLLBACK')
+        throw error
+      }
+    } finally {
+      release()
     }
   }
 
@@ -260,13 +383,16 @@ export class AsyncSelectBuilder<T extends TableDef> {
       joins: [{ table, kind, on }],
     })
     const flat = await this.#db.all(statement.sql, statement.params)
-    return flat.map((row) => unjoinRow([this.#table, table], row) as Tables<T, B>)
+    return flat.map(
+      (row) => unjoinRow([this.#table, table], row, [{ table, kind, on }]) as Tables<T, B>,
+    )
   }
 
   async paginate<K extends string | number>(
     key: ColumnRef<K>,
     options: { limit: number; after?: string; direction?: 'asc' | 'desc' },
   ): Promise<Page<RowOf<T>>> {
+    const limit = assertCount(options.limit, 'limit')
     const direction = options.direction ?? 'asc'
     let condition: Condition = isNotNull(key)
     if (options.after !== undefined) {
@@ -279,17 +405,15 @@ export class AsyncSelectBuilder<T extends TableDef> {
     const statement = selectStatement(this.#table, {
       condition,
       order: `${key.qualified} ${direction.toUpperCase()}`,
-      limit: options.limit + 1,
+      limit: limit + 1,
     })
     const fetched = await this.#db.all<RowOf<T>>(statement.sql, statement.params)
-    const rows = fetched.slice(0, options.limit)
+    const rows = fetched.slice(0, limit)
     const lastRow = rows[rows.length - 1] as Record<string, unknown> | undefined
     return {
       rows,
       nextCursor:
-        fetched.length > options.limit && lastRow
-          ? encodeCursor(lastRow[key.name] as SqlValue)
-          : null,
+        fetched.length > limit && lastRow ? encodeCursor(lastRow[key.name] as SqlValue) : null,
     }
   }
 }
