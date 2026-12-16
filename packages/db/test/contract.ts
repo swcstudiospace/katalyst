@@ -1,5 +1,15 @@
 import { describe, expect, it } from '@rstest/core'
-import { createDb, type Database, eq, gt, migrate, migrationStatus, rollback } from '../src/index'
+import {
+  createDb,
+  type Database,
+  eq,
+  gt,
+  inList,
+  migrate,
+  migrationStatus,
+  onEq,
+  rollback,
+} from '../src/index'
 import { fixtureMigrations, notes, users } from './fixtures'
 
 /**
@@ -90,6 +100,101 @@ export function describeDatabaseContract(name: string, makeDb: () => Database): 
       expect(typed.select(notes).where(eq(notes.c.userId, 1)).all()).toHaveLength(1)
       expect(typed.delete(notes).where(eq(notes.c.userId, 1)).run().changes).toBe(1)
       expect(typed.select(notes).all()).toHaveLength(0)
+      db.close()
+    })
+
+    it('counts, tests existence, and filters by list membership', () => {
+      const db = makeDb()
+      const typed = createDb(db)
+      db.exec(users.createSql())
+      typed
+        .insert(users)
+        .valuesMany([
+          { email: 'a@example.com', name: 'A' },
+          { email: 'b@example.com', name: 'B' },
+          { email: 'c@example.com', name: 'C' },
+        ])
+        .run()
+      expect(typed.select(users).count()).toBe(3)
+      expect(typed.select(users).where(eq(users.c.name, 'B')).exists()).toBe(true)
+      expect(typed.select(users).where(eq(users.c.name, 'ZZZ')).exists()).toBe(false)
+      expect(
+        typed
+          .select(users)
+          .where(inList(users.c.name, ['A', 'C']))
+          .orderBy(users.c.name)
+          .all()
+          .map((row) => row.name),
+      ).toEqual(['A', 'C'])
+      expect(typed.select(users).where(inList(users.c.name, [])).all()).toEqual([])
+      db.close()
+    })
+
+    it('joins tables and maps left-join misses to null', () => {
+      const db = makeDb()
+      const typed = createDb(db)
+      db.exec(users.createSql())
+      db.exec(notes.createSql())
+      typed
+        .insert(users)
+        .valuesMany([
+          { email: 'a@example.com', name: 'A' },
+          { email: 'b@example.com', name: 'B' },
+        ])
+        .run()
+      typed.insert(notes).values({ userId: 1, body: 'hello' }).run()
+
+      const inner = typed
+        .select(users)
+        .innerJoin(notes, onEq(notes.c.userId, users.c.id))
+        .orderBy(users.c.id)
+        .all()
+      expect(inner).toHaveLength(1)
+      expect(inner[0]?.users.name).toBe('A')
+      expect(inner[0]?.notes?.body).toBe('hello')
+
+      const left = typed
+        .select(users)
+        .leftJoin(notes, onEq(notes.c.userId, users.c.id))
+        .orderBy(users.c.id)
+        .all()
+      expect(left).toHaveLength(2)
+      expect(left[0]?.notes?.body).toBe('hello')
+      expect(left[1]?.users.name).toBe('B')
+      expect(left[1]?.notes).toBeNull()
+      expect(typed.select(users).leftJoin(notes, onEq(notes.c.userId, users.c.id)).count()).toBe(2)
+      db.close()
+    })
+
+    it('paginates by keyset cursor without drift or repeats', () => {
+      const db = makeDb()
+      const typed = createDb(db)
+      db.exec(users.createSql())
+      for (let n = 1; n <= 7; n += 1) {
+        typed
+          .insert(users)
+          .values({ email: `u${n}@example.com`, name: `U${n}` })
+          .run()
+      }
+      const seen: Array<number> = []
+      let cursor: string | undefined
+      for (let page = 0; page < 10; page += 1) {
+        const result = typed
+          .select(users)
+          .paginate(users.c.id, { limit: 3, ...(cursor ? { after: cursor } : {}) })
+        seen.push(...result.rows.map((row) => row.id))
+        if (result.nextCursor === null) {
+          break
+        }
+        cursor = result.nextCursor
+      }
+      expect(seen).toEqual([1, 2, 3, 4, 5, 6, 7])
+      const desc = typed.select(users).paginate(users.c.id, { limit: 2, direction: 'desc' })
+      expect(desc.rows.map((row) => row.id)).toEqual([7, 6])
+      expect(desc.nextCursor).not.toBeNull()
+      expect(() =>
+        typed.select(users).paginate(users.c.id, { limit: 2, after: 'not-a-cursor' }),
+      ).toThrow('Invalid pagination cursor')
       db.close()
     })
 

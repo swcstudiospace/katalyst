@@ -2,13 +2,25 @@ import type { Database, RunResult, SqlValue } from './index'
 import type { ColumnRef, InsertOf, RowOf, TableDef } from './schema'
 
 /**
- * The typed query layer (SPE-47626): conditions and builders over
- * a `defineTable` schema. Values are always bound parameters —
+ * The typed query layer: conditions and builders over a
+ * `defineTable` schema. Values are always bound parameters —
  * never interpolated — so the builder cannot be used to smuggle
  * SQL. Column references render as quoted, qualified identifiers
  * from the schema declaration.
+ *
+ * Statement generation is factored into the exported
+ * `*Statement` functions so the synchronous builders here and
+ * the asynchronous Postgres adapter (`./postgres`) emit byte-
+ * identical SQL from the same schema declarations — one SQL
+ * dialect surface (`?` placeholders, quoted identifiers) with
+ * the adapter responsible only for placeholder translation.
  */
 export interface Condition {
+  readonly sql: string
+  readonly params: ReadonlyArray<SqlValue>
+}
+
+export interface Statement {
   readonly sql: string
   readonly params: ReadonlyArray<SqlValue>
 }
@@ -53,6 +65,22 @@ export function isNotNull<T>(ref: ColumnRef<T>): Condition {
   return { sql: `${ref.qualified} IS NOT NULL`, params: [] }
 }
 
+/** Membership test. An empty value list matches nothing (`1 = 0`). */
+export function inList<T>(ref: ColumnRef<T>, values: ReadonlyArray<T>): Condition {
+  if (values.length === 0) {
+    return { sql: '1 = 0', params: [] }
+  }
+  return {
+    sql: `${ref.qualified} IN (${values.map(() => '?').join(', ')})`,
+    params: values.map((value) => value as SqlValue),
+  }
+}
+
+/** Column-to-column equality, the usual join predicate: `"a"."x" = "b"."y"`. */
+export function onEq<T>(left: ColumnRef<T>, right: ColumnRef<T>): Condition {
+  return { sql: `${left.qualified} = ${right.qualified}`, params: [] }
+}
+
 export function and(...conditions: Array<Condition>): Condition {
   return joinConditions(conditions, 'AND')
 }
@@ -76,6 +104,164 @@ function whereClause(condition: Condition | undefined): { sql: string; params: A
     return { sql: '', params: [] }
   }
   return { sql: ` WHERE ${condition.sql}`, params: [...condition.params] }
+}
+
+export interface JoinSpec {
+  readonly table: TableDef
+  readonly kind: 'inner' | 'left'
+  readonly on: Condition
+}
+
+export interface SelectSpec {
+  readonly condition?: Condition
+  readonly order?: string
+  readonly limit?: number
+  readonly offset?: number
+  readonly joins?: ReadonlyArray<JoinSpec>
+}
+
+const JOIN_ALIAS_SEPARATOR = '__'
+
+/**
+ * The explicit, alias-qualified column list a joined select
+ * projects: every column of every involved table as
+ * `"table"."col" AS "table__col"`, so `unjoinRow` can split a
+ * flat result row back into per-table rows unambiguously.
+ */
+export function joinedColumns(tables: ReadonlyArray<TableDef>): string {
+  return tables
+    .flatMap((table) =>
+      Object.keys(table.columns).map(
+        (col) => `"${table.name}"."${col}" AS "${table.name}${JOIN_ALIAS_SEPARATOR}${col}"`,
+      ),
+    )
+    .join(', ')
+}
+
+/**
+ * Split one flat joined result row into `{ <table>: row | null }`.
+ * A joined table whose columns are all NULL is a left-join miss
+ * and maps to `null`.
+ */
+export function unjoinRow(
+  tables: ReadonlyArray<TableDef>,
+  flat: Record<string, unknown>,
+): Record<string, Record<string, unknown> | null> {
+  const out: Record<string, Record<string, unknown> | null> = {}
+  for (const table of tables) {
+    const row: Record<string, unknown> = {}
+    let allNull = true
+    for (const col of Object.keys(table.columns)) {
+      const value = flat[`${table.name}${JOIN_ALIAS_SEPARATOR}${col}`] ?? null
+      row[col] = value
+      if (value !== null) {
+        allNull = false
+      }
+    }
+    out[table.name] = allNull ? null : row
+  }
+  return out
+}
+
+export function selectStatement(table: TableDef, spec: SelectSpec = {}): Statement {
+  const joins = spec.joins ?? []
+  const where = whereClause(spec.condition)
+  const projection = joins.length === 0 ? '*' : joinedColumns([table, ...joins.map((j) => j.table)])
+  let sql = `SELECT ${projection} FROM "${table.name}"`
+  const params: Array<SqlValue> = []
+  for (const join of joins) {
+    sql += ` ${join.kind === 'left' ? 'LEFT JOIN' : 'INNER JOIN'} "${join.table.name}" ON ${join.on.sql}`
+    params.push(...join.on.params)
+  }
+  sql += where.sql
+  params.push(...where.params)
+  if (spec.order !== undefined) {
+    sql += ` ORDER BY ${spec.order}`
+  }
+  if (spec.limit !== undefined) {
+    sql += ` LIMIT ${assertCount(spec.limit, 'limit')}`
+  }
+  if (spec.offset !== undefined) {
+    sql += ` OFFSET ${assertCount(spec.offset, 'offset')}`
+  }
+  return { sql, params }
+}
+
+export function countStatement(table: TableDef, spec: SelectSpec = {}): Statement {
+  const joins = spec.joins ?? []
+  const where = whereClause(spec.condition)
+  let sql = `SELECT COUNT(*) AS "n" FROM "${table.name}"`
+  const params: Array<SqlValue> = []
+  for (const join of joins) {
+    sql += ` ${join.kind === 'left' ? 'LEFT JOIN' : 'INNER JOIN'} "${join.table.name}" ON ${join.on.sql}`
+    params.push(...join.on.params)
+  }
+  sql += where.sql
+  params.push(...where.params)
+  return { sql, params }
+}
+
+export function insertStatement(
+  table: TableDef,
+  row: Record<string, SqlValue | undefined>,
+  returning = false,
+): Statement {
+  const keys = Object.keys(row)
+  if (keys.length === 0) {
+    return { sql: `INSERT INTO "${table.name}" DEFAULT VALUES`, params: [] }
+  }
+  const sql = `INSERT INTO "${table.name}" (${keys.map((k) => `"${k}"`).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})${returning ? ' RETURNING *' : ''}`
+  return { sql, params: keys.map((k) => row[k] ?? null) }
+}
+
+export function updateStatement(
+  table: TableDef,
+  patch: Record<string, SqlValue | undefined>,
+  condition?: Condition,
+): Statement {
+  const keys = Object.keys(patch)
+  if (keys.length === 0) {
+    throw new Error('UpdateBuilder.set() needs at least one column')
+  }
+  const where = whereClause(condition)
+  const sql = `UPDATE "${table.name}" SET ${keys.map((k) => `"${k}" = ?`).join(', ')}${where.sql}`
+  return { sql, params: [...keys.map((k) => patch[k] ?? null), ...where.params] }
+}
+
+export function deleteStatement(table: TableDef, condition?: Condition): Statement {
+  const where = whereClause(condition)
+  return { sql: `DELETE FROM "${table.name}"${where.sql}`, params: where.params }
+}
+
+function assertCount(value: number, what: string): number {
+  if (!Number.isInteger(value) || value < 0) {
+    throw new Error(`${what} must be a non-negative integer, got ${value}`)
+  }
+  return value
+}
+
+/** Opaque keyset cursor: base64url of `{"v":<last key value>}`. */
+export function encodeCursor(value: SqlValue): string {
+  return Buffer.from(JSON.stringify({ v: value }), 'utf8').toString('base64url')
+}
+
+export function decodeCursor(cursor: string): SqlValue {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'))
+  } catch {
+    throw new Error('Invalid pagination cursor')
+  }
+  if (typeof parsed !== 'object' || parsed === null || !('v' in parsed)) {
+    throw new Error('Invalid pagination cursor')
+  }
+  return (parsed as { v: SqlValue }).v
+}
+
+export interface Page<T> {
+  rows: Array<T>
+  /** Pass back as `after` for the next page; null when exhausted. */
+  nextCursor: string | null
 }
 
 export class InsertBuilder<T extends TableDef> {
@@ -106,15 +292,13 @@ export class InsertBuilder<T extends TableDef> {
     return result
   }
 
-  /** Insert and return the stored rows (SQLite RETURNING). */
+  /** Insert and return the stored rows (RETURNING). */
   returning(): Array<RowOf<T>> {
     const inserted: Array<RowOf<T>> = []
     for (const row of this.#rows) {
-      const keys = Object.keys(row)
-      const sql = `INSERT INTO "${this.#table.name}" (${keys.map((k) => `"${k}"`).join(', ')}) VALUES (${keys.map(() => '?').join(', ')}) RETURNING *`
-      const params = keys.map((k) => (row as Record<string, SqlValue>)[k] ?? null)
-      const stored = this.#db.get<RowOf<T>>(sql, params)
-      if (stored !== undefined) {
+      const statement = insertStatement(this.#table, row as Record<string, SqlValue>, true)
+      const stored = this.#db.get<RowOf<T>>(statement.sql, [...statement.params])
+      if (stored) {
         inserted.push(stored)
       }
     }
@@ -122,13 +306,91 @@ export class InsertBuilder<T extends TableDef> {
   }
 
   #insertOne(row: InsertOf<T>): RunResult {
-    const keys = Object.keys(row)
-    if (keys.length === 0) {
-      return this.#db.run(`INSERT INTO "${this.#table.name}" DEFAULT VALUES`)
+    const statement = insertStatement(this.#table, row as Record<string, SqlValue>)
+    return this.#db.run(statement.sql, [...statement.params])
+  }
+}
+
+/** One joined result row: base table row + joined table row (null on a left-join miss). */
+export type JoinedRow<A extends TableDef, B extends TableDef> = { [K in A['name']]: RowOf<A> } & {
+  [K in B['name']]: RowOf<B> | null
+}
+
+export class JoinedSelectBuilder<A extends TableDef, B extends TableDef> {
+  readonly #db: Database
+  readonly #base: A
+  readonly #joins: Array<JoinSpec>
+  #condition: Condition | undefined
+  #order: string | undefined
+  #limit: number | undefined
+  #offset: number | undefined
+
+  constructor(db: Database, base: A, joins: Array<JoinSpec>, condition?: Condition) {
+    this.#db = db
+    this.#base = base
+    this.#joins = joins
+    this.#condition = condition
+  }
+
+  where(condition: Condition): this {
+    this.#condition = this.#condition === undefined ? condition : and(this.#condition, condition)
+    return this
+  }
+
+  orderBy<V>(ref: ColumnRef<V>, direction: 'asc' | 'desc' = 'asc'): this {
+    this.#order = `${ref.qualified} ${direction.toUpperCase()}`
+    return this
+  }
+
+  limit(count: number): this {
+    this.#limit = count
+    return this
+  }
+
+  offset(count: number): this {
+    this.#offset = count
+    return this
+  }
+
+  /**
+   * Add a further join. Runtime supports any number; the static
+   * row type keeps the first join's shape (extra tables appear
+   * in the row at runtime under their table name).
+   */
+  join(table: TableDef, on: Condition, kind: 'inner' | 'left' = 'inner'): this {
+    this.#joins.push({ table, kind, on })
+    return this
+  }
+
+  #tables(): Array<TableDef> {
+    return [this.#base, ...this.#joins.map((j) => j.table)]
+  }
+
+  #spec(): SelectSpec {
+    return {
+      condition: this.#condition,
+      order: this.#order,
+      limit: this.#limit,
+      offset: this.#offset,
+      joins: this.#joins,
     }
-    const sql = `INSERT INTO "${this.#table.name}" (${keys.map((k) => `"${k}"`).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`
-    const params = keys.map((k) => (row as Record<string, SqlValue>)[k] ?? null)
-    return this.#db.run(sql, params)
+  }
+
+  all(): Array<JoinedRow<A, B>> {
+    const statement = selectStatement(this.#base, this.#spec())
+    const tables = this.#tables()
+    return this.#db
+      .all(statement.sql, [...statement.params])
+      .map((flat) => unjoinRow(tables, flat) as JoinedRow<A, B>)
+  }
+
+  get(): JoinedRow<A, B> | undefined {
+    return this.limit(1).all()[0]
+  }
+
+  count(): number {
+    const statement = countStatement(this.#base, this.#spec())
+    return Number(this.#db.get<{ n: number }>(statement.sql, [...statement.params])?.n ?? 0)
   }
 }
 
@@ -165,23 +427,84 @@ export class SelectBuilder<T extends TableDef> {
     return this
   }
 
+  innerJoin<B extends TableDef>(table: B, on: Condition): JoinedSelectBuilder<T, B> {
+    return new JoinedSelectBuilder(
+      this.#db,
+      this.#table,
+      [{ table, kind: 'inner', on }],
+      this.#condition,
+    )
+  }
+
+  leftJoin<B extends TableDef>(table: B, on: Condition): JoinedSelectBuilder<T, B> {
+    return new JoinedSelectBuilder(
+      this.#db,
+      this.#table,
+      [{ table, kind: 'left', on }],
+      this.#condition,
+    )
+  }
+
+  #spec(): SelectSpec {
+    return {
+      condition: this.#condition,
+      order: this.#order,
+      limit: this.#limit,
+      offset: this.#offset,
+    }
+  }
+
   all(): Array<RowOf<T>> {
-    const where = whereClause(this.#condition)
-    let sql = `SELECT * FROM "${this.#table.name}"${where.sql}`
-    if (this.#order !== undefined) {
-      sql += ` ORDER BY ${this.#order}`
-    }
-    if (this.#limit !== undefined) {
-      sql += ` LIMIT ${this.#limit}`
-    }
-    if (this.#offset !== undefined) {
-      sql += ` OFFSET ${this.#offset}`
-    }
-    return this.#db.all<RowOf<T>>(sql, where.params)
+    const statement = selectStatement(this.#table, this.#spec())
+    return this.#db.all<RowOf<T>>(statement.sql, [...statement.params])
   }
 
   get(): RowOf<T> | undefined {
     return this.limit(1).all()[0]
+  }
+
+  count(): number {
+    const statement = countStatement(this.#table, this.#spec())
+    return Number(this.#db.get<{ n: number }>(statement.sql, [...statement.params])?.n ?? 0)
+  }
+
+  exists(): boolean {
+    return this.count() > 0
+  }
+
+  /**
+   * Keyset (cursor) pagination over a unique, monotonically
+   * comparable column — stable under concurrent inserts where
+   * OFFSET drifts. Fetches `limit + 1` rows to know whether a
+   * next page exists. The key column should be unique (a
+   * primary key or unique column); rows with NULL keys are not
+   * paginable and are excluded.
+   */
+  paginate<K extends string | number>(
+    key: ColumnRef<K>,
+    options: { limit: number; after?: string; direction?: 'asc' | 'desc' },
+  ): Page<RowOf<T>> {
+    const limit = assertCount(options.limit, 'limit')
+    const direction = options.direction ?? 'asc'
+    let condition = isNotNull(key)
+    if (options.after !== undefined) {
+      const last = decodeCursor(options.after) as K
+      condition = and(condition, direction === 'asc' ? gt(key, last) : lt(key, last))
+    }
+    if (this.#condition !== undefined) {
+      condition = and(this.#condition, condition)
+    }
+    const statement = selectStatement(this.#table, {
+      condition,
+      order: `${key.qualified} ${direction.toUpperCase()}`,
+      limit: limit + 1,
+    })
+    const fetched = this.#db.all<RowOf<T>>(statement.sql, [...statement.params])
+    const rows = fetched.slice(0, limit)
+    const lastRow = rows[rows.length - 1] as Record<string, unknown> | undefined
+    const nextCursor =
+      fetched.length > limit && lastRow ? encodeCursor(lastRow[key.name] as SqlValue) : null
+    return { rows, nextCursor }
   }
 }
 
@@ -207,17 +530,12 @@ export class UpdateBuilder<T extends TableDef> {
   }
 
   run(): RunResult {
-    const keys = Object.keys(this.#patch)
-    if (keys.length === 0) {
-      throw new Error('UpdateBuilder.set() needs at least one column')
-    }
-    const where = whereClause(this.#condition)
-    const sql = `UPDATE "${this.#table.name}" SET ${keys.map((k) => `"${k}" = ?`).join(', ')}${where.sql}`
-    const params = [
-      ...keys.map((k) => (this.#patch as Record<string, SqlValue>)[k] ?? null),
-      ...where.params,
-    ]
-    return this.#db.run(sql, params)
+    const statement = updateStatement(
+      this.#table,
+      this.#patch as Record<string, SqlValue>,
+      this.#condition,
+    )
+    return this.#db.run(statement.sql, [...statement.params])
   }
 }
 
@@ -237,8 +555,8 @@ export class DeleteBuilder<T extends TableDef> {
   }
 
   run(): RunResult {
-    const where = whereClause(this.#condition)
-    return this.#db.run(`DELETE FROM "${this.#table.name}"${where.sql}`, where.params)
+    const statement = deleteStatement(this.#table, this.#condition)
+    return this.#db.run(statement.sql, [...statement.params])
   }
 }
 

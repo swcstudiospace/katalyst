@@ -7,9 +7,19 @@
  * touched, and is swept then — so behaviour is fully determined
  * by the injectable clock and no timers run.
  *
- * External adapters (Redis-class) implement the same surface and
- * run the shared contract in `test/contract.ts`.
+ * The Redis adapter (`./redis`, v0.5.0) implements the same
+ * surface against a shared server and runs the shared contract
+ * in `test/contract.ts`.
  */
+export {
+  createRedisCache,
+  createRedisExecutor,
+  type RedisCache,
+  type RedisCacheOptions,
+  type RedisConnectionOptions,
+  type RedisExecutor,
+} from './redis'
+
 export interface CacheClock {
   now(): number
 }
