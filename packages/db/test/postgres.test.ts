@@ -180,8 +180,8 @@ describe('postgres adapter', () => {
 
 describe('review regressions (Round 1)', () => {
   it('placeholder translation skips literals, comments and jsonb/containment operators', () => {
-    expect(toPostgresPlaceholders("SELECT '?', ?, \"a?b\" -- ?\n, ? /* ? */")).toBe(
-      "SELECT '?', $1, \"a?b\" -- ?\n, $2 /* ? */",
+    expect(toPostgresPlaceholders('SELECT \'?\', ?, "a?b" -- ?\n, ? /* ? */')).toBe(
+      'SELECT \'?\', $1, "a?b" -- ?\n, $2 /* ? */',
     )
     expect(toPostgresPlaceholders('SELECT $q$?$q$, ?')).toBe('SELECT $q$?$q$, $1')
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE a @> ? AND b <@ ?')).toBe(

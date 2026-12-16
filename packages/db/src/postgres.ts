@@ -258,9 +258,7 @@ function isOperandPosition(emitted: string): boolean {
   // caller as operator position).
   const trimmed = emitted.slice(0, pw + 1)
   if (trimmed.endsWith('@@') || trimmed.endsWith('<@')) return true
-  return (
-    CLAUSE_KEYWORDS.has(word) || '(,=<>!+-*/%|&[:~^?'.includes(emitted[pw] as string)
-  )
+  return CLAUSE_KEYWORDS.has(word) || '(,=<>!+-*/%|&[:~^?'.includes(emitted[pw] as string)
 }
 
 /**

@@ -276,9 +276,7 @@ class RedisCacheImpl implements RedisCache {
     let deleted = false
     try {
       deleted =
-        asNumber(
-          await this.#cmd('EVAL', CAS_DEL_SCRIPT, '1', this.#entryKey(key), expectedRaw),
-        ) > 0
+        asNumber(await this.#cmd('EVAL', CAS_DEL_SCRIPT, '1', this.#entryKey(key), expectedRaw)) > 0
     } catch {
       // Executor without Lua CAS: fall back to re-check + DEL.
       const current = asString(await this.#cmd('GET', this.#entryKey(key)))
@@ -674,10 +672,7 @@ class RedisCacheImpl implements RedisCache {
               // released the lock after the post-sleep peek above:
               // re-read the raw envelope before declaring failure.
               const stored = await this.#readRawTolerant(key)
-              if (
-                stored !== undefined &&
-                (stored.e === null || stored.e > this.#clock.now())
-              ) {
+              if (stored !== undefined && (stored.e === null || stored.e > this.#clock.now())) {
                 if (stored.u === 1) return hit(undefined as T)
                 try {
                   return hit(JSON.parse(stored.v as string) as T)
