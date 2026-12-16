@@ -1,10 +1,10 @@
 {
-  "briefHash": "f7329f3d15c5f1356c31f49d671345365887d3c9b18323b03c3ee60c303dc551",
+  "briefHash": "16cff68e8e0b8d00b800dd38f4f10ed416cad5dc63b7601fa0f5494292381d23",
   "verdict": {
-    "briefHash": "f7329f3d15c5f1356c31f49d671345365887d3c9b18323b03c3ee60c303dc551",
+    "briefHash": "16cff68e8e0b8d00b800dd38f4f10ed416cad5dc63b7601fa0f5494292381d23",
     "repo": "swcstudiospace/katalyst",
     "pr": 35,
-    "headSha": "2dcfc0af63b7d6924e50272d3139da777b07d4f5",
+    "headSha": "b13b40df03ed8ec0db58713950976c8cf8c56ee7",
     "round": 1,
     "score": {
       "score": 4,
@@ -25,13 +25,13 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "2dcfc0af63b7d6924e50272d3139da777b07d4f5",
+        "headSha": "b13b40df03ed8ec0db58713950976c8cf8c56ee7",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "packages/db/src/postgres.ts",
-          "lineStart": 555,
+          "lineStart": 553,
           "side": "RIGHT"
         },
         "title": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become",
@@ -183,8 +183,8 @@
         }
       ]
     },
-    "synthesisAt": 1797426302945,
-    "signature": "14fe27c2d2fdd6af23e8e3b80548318b5ee9acc76c373347c660540ee74d6c4a"
+    "synthesisAt": 1797426927671,
+    "signature": "e5ee2d7cfa8843d29919c9a27994394e0cc13be98f96091c4ba45ff3baa93394"
   },
   "panelScore": {
     "score": 4,
@@ -201,13 +201,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 2,
+    "openMajors": 5,
+    "openMinors": 5,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -239,10 +239,15 @@
     ],
     "panelOnly": [],
     "incumbentOnly": [
-      "packages/cache/src/redis.ts|correctness|In the cross-instance getOrSet lock poll, when the lock disappears and seenLockToken is set, the code throws 'leader fai",
-      "packages/cache/src/redis.ts|correctness|Redis delete() increments expirations unconditionally after awaiting #remove() for an expired envelope, ignoring whether",
-      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders mistranslates the JSONB reverse-containment operand in a '<@ ?' predicate: isOperandPosition sees",
-      "packages/db/test/postgres.test.ts|test-quality|Several postgres.test.ts cases are empty or assertion-free despite titles claiming placeholder and dollar-quote coverage"
+      "packages/cache/src/index.ts|correctness|MemoryCache getOrSet waiter path: after leader rejection it deletes inflight and throws, but leader path's finally only ",
+      "packages/cache/src/redis.ts|correctness|Redis delete() counts an expiration whenever #remove returns true for an expired envelope, but #remove's CAS fallback/pu",
+      "packages/cache/src/redis.ts|correctness|Redis getOrSet cross-instance waiter throws 'leader failed' whenever it observes its seen lock vanish without a parseabl",
+      "packages/cache/src/redis.ts|runtime|Redis TcpRedisExecutor #onData: when expectedReplyBytes returns null for array replies '*', every chunk triggers Buffer.",
+      "packages/db/src/postgres.ts|correctness|Postgres exec() guard counts $n in original SQL via countDollarParams(sql) but toPostgresPlaceholders has already transl",
+      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders mistranslates '<@ ?' reverse-containment: isOperandPosition treats '<@' as operand position expec",
+      "packages/db/test/postgres.test.ts|test-quality|Several postgres.test.ts cases claim placeholder/dollar-quote/JSONB coverage but contain no assertions for the named beh",
+      "packages/storage/src/s3.ts|correctness|S3 put() probes XML error documents only when declared content-length is finite and <=64KiB; a server returning 200 with",
+      "packages/storage/src/s3.ts|security|S3 list() calls response.text() unconditionally with no size bound; a compromised or buggy endpoint can return unbounded"
     ]
   },
   "perLens": [
@@ -272,7 +277,7 @@
       "raised": 1,
       "matched": 1,
       "precision": 1,
-      "recall": 0.2
+      "recall": 0.1
     },
     {
       "lens": "adversary",
@@ -283,7 +288,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-35-2dcfc0af63b7",
+    "runId": "ci-swcstudiospace/katalyst-35-b13b40df03ed",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

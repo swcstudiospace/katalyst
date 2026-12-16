@@ -117,6 +117,9 @@ function assertValidPrefix(prefix: string): void {
 
 const NS_PREFIX = String.raw`(?:[A-Za-z_][\w.-]*:)?`
 
+/** Upper bound for one ListObjectsV2 XML page (F-21): 1000 keys/page keeps legitimate pages far below this. */
+const MAX_LIST_RESPONSE_BYTES = 16 * 1024 * 1024
+
 /**
  * True only for an S3 error *document* (F-3/F-13): an XML
  * declaration followed by `<Error>`, or `<Error><Code>` at the
@@ -501,16 +504,17 @@ class S3Storage implements StorageAdapter {
     const lengthHeader = response.headers.get('content-length')
     const declaredLength =
       lengthHeader === null || lengthHeader.trim() === '' ? Number.NaN : Number(lengthHeader)
-    // F-10: probe only under a finite declared bound (chunked/
-    // absent length reads nothing), and discard an over-bound
-    // actual body even if the declared length lied small.
-    const bodyTooLargeToProbe =
-      !Number.isFinite(declaredLength) || declaredLength < 0 || declaredLength > 64 * 1024
+    // F-20: an honestly declared oversize body skips the probe
+    // (an error document is small), but chunked/absent/invalid
+    // length must still probe — otherwise a 200 Error document
+    // with no content-length reports success for a failed PUT.
+    // Only the anchored prefix matters, so probe at most 64KiB.
+    const bodyTooLargeToProbe = Number.isFinite(declaredLength) && declaredLength > 64 * 1024
     if (looksXml && !bodyTooLargeToProbe) {
       let putBody: string | undefined
       try {
         const read = await response.text()
-        putBody = read.length > 64 * 1024 ? undefined : read
+        putBody = read.slice(0, 64 * 1024)
       } catch {
         putBody = undefined
       }
@@ -565,7 +569,27 @@ class S3Storage implements StorageAdapter {
           ...(continuation ? { 'continuation-token': continuation } : {}),
         },
       })
+      // Bound the page before reading/parsing (F-21): an invalid
+      // or oversize declared length fails closed without a read,
+      // and an over-bound actual body is rejected before any
+      // XML scanner runs over it.
+      const listLengthHeader = response.headers.get('content-length')
+      const declaredListLength =
+        listLengthHeader === null || listLengthHeader.trim() === ''
+          ? Number.NaN
+          : Number(listLengthHeader)
+      if (
+        (listLengthHeader !== null &&
+          listLengthHeader.trim() !== '' &&
+          !Number.isFinite(declaredListLength)) ||
+        declaredListLength > MAX_LIST_RESPONSE_BYTES
+      ) {
+        throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
+      }
       const xml = await response.text()
+      if (xml.length > MAX_LIST_RESPONSE_BYTES) {
+        throw new StorageError('s3_error', 'S3 list failed: response exceeds maximum size')
+      }
       if (isS3ErrorDocument(xml, response.headers.get('content-type'))) {
         throw new StorageError('s3_error', 'S3 list failed')
       }

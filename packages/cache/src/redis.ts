@@ -119,6 +119,54 @@ function isCorruptEntryError(error: unknown): boolean {
   return error instanceof CorruptEntryError
 }
 
+/** Parse/validate one raw stored string (single GET, no second read). */
+function parseEnvelope(raw: string, key: string): Envelope {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new CorruptEntryError(
+      `Redis cache entry for "${key}" is corrupt (invalid JSON envelope)`,
+    )
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new CorruptEntryError(`Redis cache entry for "${key}" is corrupt (non-object envelope)`)
+  }
+  const env = parsed as Partial<Envelope>
+  const valid =
+    'v' in env &&
+    'e' in env &&
+    't' in env &&
+    ((typeof env.v === 'string' && env.u === undefined) || (env.v === null && env.u === 1)) &&
+    (env.e === null || typeof env.e === 'number') &&
+    Array.isArray(env.t) &&
+    env.t.every((tag) => typeof tag === 'string') &&
+    (env.o === undefined || typeof env.o === 'string')
+  if (!valid) {
+    throw new CorruptEntryError(
+      `Redis cache entry for "${key}" is corrupt (invalid envelope shape)`,
+    )
+  }
+  return {
+    v: env.v as string | null,
+    ...(env.u === 1 ? { u: 1 as const } : {}),
+    e: env.e as number | null,
+    t: [...(env.t as Array<string>)],
+    ...(typeof env.o === 'string' ? { o: env.o } : {}),
+  }
+}
+
+function envelopesEqual(a: Envelope, b: Envelope): boolean {
+  return (
+    a.v === b.v &&
+    a.u === b.u &&
+    a.e === b.e &&
+    a.o === b.o &&
+    a.t.length === b.t.length &&
+    a.t.every((tag, i) => tag === b.t[i])
+  )
+}
+
 class RedisCacheImpl implements RedisCache {
   readonly #executor: RedisExecutor
   readonly #prefix: string
@@ -177,44 +225,7 @@ class RedisCacheImpl implements RedisCache {
     if (raw === null) {
       return undefined
     }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(raw)
-    } catch {
-      // Corruption/foreign data under our key: surface it, never
-      // silently delete-and-miss (which also destroys evidence).
-      throw new CorruptEntryError(
-        `Redis cache entry for "${key}" is corrupt (invalid JSON envelope)`,
-      )
-    }
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      throw new CorruptEntryError(`Redis cache entry for "${key}" is corrupt (non-object envelope)`)
-    }
-    const env = parsed as Partial<Envelope>
-    // Strict envelope shape (F-9): missing/wrong-type v/e/t, or a
-    // v/u combination our writers never produce, is corruption —
-    // delete the foreign value instead of defaulting to a miss-hit.
-    const valid =
-      'v' in env &&
-      'e' in env &&
-      't' in env &&
-      ((typeof env.v === 'string' && env.u === undefined) || (env.v === null && env.u === 1)) &&
-      (env.e === null || typeof env.e === 'number') &&
-      Array.isArray(env.t) &&
-      env.t.every((tag) => typeof tag === 'string') &&
-      (env.o === undefined || typeof env.o === 'string')
-    if (!valid) {
-      throw new CorruptEntryError(
-        `Redis cache entry for "${key}" is corrupt (invalid envelope shape)`,
-      )
-    }
-    return {
-      v: env.v as string | null,
-      ...(env.u === 1 ? { u: 1 as const } : {}),
-      e: env.e as number | null,
-      t: [...(env.t as Array<string>)],
-      ...(typeof env.o === 'string' ? { o: env.o } : {}),
-    }
+    return parseEnvelope(raw, key)
   }
 
   /** #readRaw with the one corrupt-tolerant policy shared by every store path: corrupt reads as absent, transport errors propagate. */
@@ -250,44 +261,48 @@ class RedisCacheImpl implements RedisCache {
   }
 
   async #remove(key: string, envelope?: Envelope): Promise<boolean> {
-    // Corrupt-tolerant (F-7): a corrupt envelope must still be
-    // DEL-able. Compare-and-delete (F-16): DEL only when the
-    // current raw value is still the envelope the caller read, so
-    // a concurrent cross-instance re-set landing after that read
-    // is never deleted (or counted as expired/evicted by callers
-    // checking this return). Tag/index cleanup runs only after a
-    // successful CAS (or when the entry is now gone), never
-    // against a replacement envelope.
-    let env = envelope
-    let expectedRaw: string | undefined
-    if (env !== undefined) {
-      expectedRaw = JSON.stringify(env)
-    } else {
-      const raw = asString(await this.#cmd('GET', this.#entryKey(key)))
-      if (raw === null) {
-        await this.#cmd('ZREM', this.#lruKey, key)
-        await this.#cmd('ZREM', this.#expKey, key)
-        this.#keys.delete(key)
-        return false
-      }
-      expectedRaw = raw
-      env = await this.#readRawTolerant(key)
+    // Single-GET CAS (F-16): parse the envelope from the exact raw
+    // string the CAS compares against, and only delete when it is
+    // still the envelope the caller read. `true` therefore means
+    // this call deleted that exact envelope — never a concurrent
+    // replacement, and never via purge when the entry merely
+    // vanished (concurrent delete/PX expiry) — so callers may
+    // count an expiration/eviction only on `true`.
+    const entryKey = this.#entryKey(key)
+    const raw = asString(await this.#cmd('GET', entryKey))
+    if (raw === null) {
+      await this.#purgeStaleMembership(key)
+      return false
+    }
+    let env: Envelope | undefined
+    try {
+      env = parseEnvelope(raw, key)
+    } catch (error) {
+      if (!isCorruptEntryError(error)) throw error
+      env = undefined
+    }
+    if (envelope !== undefined && (env === undefined || !envelopesEqual(env, envelope))) {
+      return false
     }
     let deleted = false
     try {
-      deleted =
-        asNumber(await this.#cmd('EVAL', CAS_DEL_SCRIPT, '1', this.#entryKey(key), expectedRaw)) > 0
+      deleted = asNumber(await this.#cmd('EVAL', CAS_DEL_SCRIPT, '1', entryKey, raw)) > 0
     } catch {
-      // Executor without Lua CAS: fall back to re-check + DEL.
-      const current = asString(await this.#cmd('GET', this.#entryKey(key)))
-      if (current !== expectedRaw) return current === null ? this.#purgeRemoved(key, env) : false
-      deleted = asNumber(await this.#cmd('DEL', this.#entryKey(key))) > 0
+      // No Lua CAS: re-check then DEL, claiming success only when
+      // the re-check still saw the exact raw we read.
+      const current = asString(await this.#cmd('GET', entryKey))
+      if (current !== raw) return false
+      deleted = asNumber(await this.#cmd('DEL', entryKey)) > 0
     }
     if (!deleted) {
-      const current = asString(await this.#cmd('GET', this.#entryKey(key)))
+      const current = asString(await this.#cmd('GET', entryKey))
       if (current !== null) return false
+      // Vanished without us deleting it: purge stale membership
+      // for the envelope we read, but return false so no caller
+      // counts an expiration/eviction for another deleter's work.
+      return this.#purgeRemoved(key, env, false)
     }
-    return this.#purgeRemoved(key, env, deleted)
+    return this.#purgeRemoved(key, env, true)
   }
 
   async #purgeRemoved(key: string, env: Envelope | undefined, deleted = false): Promise<boolean> {
@@ -680,9 +695,13 @@ class RedisCacheImpl implements RedisCache {
                   // Unparseable value: fall through to leader failure.
                 }
               }
-              throw new Error(
-                `Cache leader for "${key}" failed without storing a value; retry the call`,
-              )
+              // No live parseable value (expired by the injected
+              // clock/PX race, cached-undefined since expired, or
+              // unparseable): not proof the leader failed — it may
+              // have stored then released after the peek above.
+              // Fall through to the clean lock-timeout path below
+              // instead of a spurious leader-failure error (F-15).
+              break
             }
             continue
           }
@@ -1095,6 +1114,47 @@ function expectedReplyBytes(buffer: Buffer, start: number): number | null {
     // on the lone '\r' and the next chunk completes it.
     return afterLine + length + 1
   }
+  if (type === '*') {
+    // Array reply (F-22): walk element headers arithmetically (no
+    // bulk copies) to the first incomplete element. If that
+    // element is a bulk string with a declared length, its total
+    // size is known, so #onData can wait without concat/reparse
+    // per chunk; otherwise null forces a reparse.
+    const line = buffer.toString('utf8', start + 1, le.lineEnd)
+    if (!/^-?\d+$/.test(line)) return null
+    const count = Number(line)
+    if (count === -1) return afterLine
+    if (count < -1 || count > MAX_RESP_ARRAY_ITEMS) return null
+    let cursor = start + afterLine
+    for (let i = 0; i < count; i += 1) {
+      if (cursor >= buffer.length) return null
+      const ele = respLineEnd(buffer, cursor)
+      if (ele === null) return null
+      const etype = String.fromCharCode(buffer[cursor] ?? 0)
+      const eAfter = ele.afterLine - cursor
+      if (etype === '+' || etype === '-' || etype === ':') {
+        cursor = ele.afterLine
+        continue
+      }
+      if (etype !== '$') return null
+      const eline = buffer.toString('utf8', cursor + 1, ele.lineEnd)
+      if (!/^-?\d+$/.test(eline)) return null
+      const elen = Number(eline)
+      if (elen === -1) {
+        cursor = ele.afterLine
+        continue
+      }
+      if (elen < -1 || elen > MAX_RESP_BULK_BYTES) return null
+      const payloadEnd = ele.afterLine + elen
+      if (buffer.length < payloadEnd + 1) return payloadEnd + 1 - start
+      const termByte = buffer[payloadEnd] as number
+      const termLen = termByte === 0x0d ? 2 : termByte === 0x0a ? 1 : 0
+      if (termLen === 0) return null
+      if (buffer.length < payloadEnd + termLen) return payloadEnd + termLen - start
+      cursor = payloadEnd + termLen
+    }
+    return cursor - start
+  }
   return null
 }
 
@@ -1417,7 +1477,15 @@ class TcpRedisExecutor implements RedisExecutor {
       // Bind replies to their socket generation (F-5): only the first waiter queued on this socket may consume this reply.
       const waiterIndex = this.#waiters.findIndex((w) => w.socket === socket)
       if (waiterIndex === -1) {
-        continue
+        // Extra reply with no pending command (F-22): the server
+        // is desynced; silently dropping it would shift FIFO
+        // alignment for every later command. Destroy the socket
+        // and reject this generation's waiters instead.
+        const desync = new Error('Redis protocol error: reply with no pending command')
+        this.#buffers.delete(socket)
+        this.#rejectSocketWaiters(socket, desync)
+        socket.destroy(desync)
+        return
       }
       const waiter = this.#waiters[waiterIndex] as Waiter
       this.#waiters.splice(waiterIndex, 1)

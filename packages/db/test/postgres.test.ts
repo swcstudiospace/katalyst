@@ -105,6 +105,18 @@ describe('postgres placeholders', () => {
 
   it('rejects named @param placeholders', () => {
     expect(() => toPostgresPlaceholders('SELECT * FROM t WHERE a = @a')).toThrow('positional')
+    // F-17: `@name` after a JSONB `@`-operator is operator syntax,
+    // not a named bind, and must not throw; the `<@ ?` operand
+    // still binds.
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a <@ ?')).toBe(
+      'SELECT * FROM t WHERE a <@ $1',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a <@ @foo')).toBe(
+      'SELECT * FROM t WHERE a <@ @foo',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a @> @foo')).toBe(
+      'SELECT * FROM t WHERE a @> @foo',
+    )
   })
 })
 
@@ -344,6 +356,15 @@ describe('review regressions (Round 1)', () => {
       'exec() takes no parameters',
     )
     await expect(db.exec("SELECT data ?? 'k'")).resolves.toBeUndefined()
+    // F-19: `??` in operand position is an unbound literal-?
+    // placeholder, not a JSONB operator — exec must reject it
+    // (and send nothing) instead of translating it to bare `?`.
+    const beforeOperandEscape = calls.length
+    await expect(db.exec('SELECT ??')).rejects.toThrow('exec() takes no parameters')
+    await expect(db.exec('SELECT * FROM t WHERE a = ??')).rejects.toThrow(
+      'exec() takes no parameters',
+    )
+    expect(calls).toHaveLength(beforeOperandEscape)
     // Nested comment + E-string: $1 inside them is not a parameter (F-6).
     await expect(db.exec('/* outer /* inner $1 */ still $1 */ SELECT 1')).resolves.toBeUndefined()
     await expect(db.exec('/* outer /* inner */ still */ SELECT $1')).rejects.toThrow(
@@ -408,6 +429,17 @@ describe('review regressions (Round 1)', () => {
   it('reserves bare ? after a value for JSONB and supports ?? escape (F-9); numeric-string cursors decode for number columns (F-14)', () => {
     // F-8: bare ? after a value is the JSONB existence operator;
     // ?? remains an always-literal escape.
+    // The named ??-escape behavior itself (F-9): literal ? only
+    // after a value; a following ? binds its operand.
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ?? 'k'")).toBe(
+      "SELECT * FROM t WHERE data ? 'k'",
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ?? ?')).toBe(
+      'SELECT * FROM t WHERE data ? $1',
+    )
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ? 'k'")).toBe(
+      "SELECT * FROM t WHERE data ? 'k'",
+    )
     const numeric = Buffer.from(JSON.stringify({ v: '42', t: 'string' }), 'utf8').toString(
       'base64url',
     )
@@ -479,6 +511,14 @@ describe('review regressions (Round 1)', () => {
       },
     }
     const db = createPostgresDatabase(client)
+    // The named bare-? behavior itself (F-8): after a value it is
+    // the JSONB operator; in operand position it binds.
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ? 'k'")).toBe(
+      "SELECT * FROM t WHERE data ? 'k'",
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ?| ?')).toBe(
+      'SELECT * FROM t WHERE data ?| $1',
+    )
     // Inner cleanup fails (broken) but outer fn swallows it and
     // returns normally: nested boundary must throw broken, not
     // return success to the outer transaction.

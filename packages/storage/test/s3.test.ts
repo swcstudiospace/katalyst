@@ -230,6 +230,38 @@ describe('s3 adapter signing', () => {
       fetch: errDoc,
     })
     await expect(s2.put('x.txt', 'hi')).rejects.toMatchObject({ code: 's3_error' })
+    // F-20: chunked/absent content-length must still probe — a
+    // 200 Error document with no declared length is a failed PUT.
+    const chunkedErr: S3Fetch = () =>
+      Promise.resolve(
+        response(200, '<?xml version="1.0"?><Error><Code>AccessDenied</Code></Error>', {
+          'content-type': 'application/xml',
+        }),
+      )
+    const sChunked = createS3Storage({
+      bucket: 'b',
+      region: 'us-east-1',
+      accessKeyId: 'k',
+      secretAccessKey: 's',
+      fetch: chunkedErr,
+    })
+    await expect(sChunked.put('x.txt', 'hi')).rejects.toMatchObject({ code: 's3_error' })
+    // F-21: an oversize declared list page fails closed.
+    const oversizeList: S3Fetch = () =>
+      Promise.resolve(
+        response(200, '<ListBucketResult/>', {
+          'content-type': 'application/xml',
+          'content-length': String(32 * 1024 * 1024),
+        }),
+      )
+    const sList = createS3Storage({
+      bucket: 'b',
+      region: 'us-east-1',
+      accessKeyId: 'k',
+      secretAccessKey: 's',
+      fetch: oversizeList,
+    })
+    await expect(sList.list()).rejects.toMatchObject({ code: 's3_error' })
     // F-7: a large XML 200 body is not read, and a failed body read
     // does not fail a server-committed PUT.
     const largeBody: S3Fetch = () =>

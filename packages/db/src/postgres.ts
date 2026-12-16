@@ -234,7 +234,7 @@ export function toPostgresPlaceholders(sql: string): string {
       }
       continue
     }
-    if (ch === '@' && /[A-Za-z_]/.test(next) && isOperandPosition(out)) {
+    if (ch === '@' && /[A-Za-z_]/.test(next) && isNamedParamPosition(out)) {
       throw new Error(
         'Postgres adapter takes positional (?) parameters only; named @param placeholders are a SQLite idiom',
       )
@@ -258,7 +258,59 @@ function isOperandPosition(emitted: string): boolean {
   // caller as operator position).
   const trimmed = emitted.slice(0, pw + 1)
   if (trimmed.endsWith('@@') || trimmed.endsWith('<@')) return true
-  return CLAUSE_KEYWORDS.has(word) || '(,=<>!+-*/%|&[:~^?'.includes(emitted[pw] as string)
+  // '@' is an operator char expecting an operand (`@>`, `<@`,
+  // `@?`, `@@`): the following `?` binds. Named-param rejection
+  // uses isNamedParamPosition below, which excludes these
+  // operator positions so `@name` after `<@` is not conflated
+  // with a SQLite named parameter (F-17).
+  return CLAUSE_KEYWORDS.has(word) || '(,=<>!+-*/%|&[:~^?@'.includes(emitted[pw] as string)
+}
+
+/** Named `@param` sits only in value position after a non-@ operator/clause; after a JSONB `@`-operator (`<@`, `@>`, `@@`, `@?`) an `@name` token is operator syntax, not a named bind (F-17). */
+function isNamedParamPosition(emitted: string): boolean {
+  if (!isOperandPosition(emitted)) return false
+  let pw = emitted.length - 1
+  while (pw >= 0 && /\s/.test(emitted[pw] as string)) pw -= 1
+  const trimmed = emitted.slice(0, pw + 1)
+  if (
+    trimmed.endsWith('<@') ||
+    trimmed.endsWith('@>') ||
+    trimmed.endsWith('@@') ||
+    trimmed.endsWith('@?')
+  ) {
+    return false
+  }
+  return true
+}
+
+/** True when a `??` escape sits in operand position (`SELECT ??`, `a = ??`): there it is an unbound literal-`?` placeholder, not a JSONB operator after a value, so exec() must reject it instead of sending a bare `?` to the server (F-19). `data ?? 'k'` (operator position) is allowed. */
+function hasOperandQuestionEscape(sql: string): boolean {
+  let i = 0
+  while (i < sql.length) {
+    const ch = sql[i] as string
+    const next = sql[i + 1] ?? ''
+    let stop = -1
+    if (ch === '-' && next === '-') {
+      stop = skipLineCommentEnd(sql, i)
+    } else if (ch === '/' && next === '*') {
+      stop = skipBlockCommentEnd(sql, i)
+    } else if (ch === "'" || ch === '"') {
+      stop = skipQuotedEnd(sql, i)
+    } else if (ch === '$') {
+      stop = skipDollarQuotedEnd(sql, i)
+    }
+    if (stop !== -1) {
+      i = stop
+      continue
+    }
+    if (ch === '?' && next === '?') {
+      if (isOperandPosition(sql.slice(0, i))) return true
+      i += 2
+      continue
+    }
+    i += 1
+  }
+  return false
 }
 
 /**
@@ -465,7 +517,7 @@ class PostgresDatabase implements AsyncDatabase {
     const translated = toPostgresPlaceholders(sql)
     const generated = countDollarParams(translated)
     const supplied = countDollarParams(sql)
-    if (generated > 0 || supplied > 0) {
+    if (generated > 0 || supplied > 0 || hasOperandQuestionEscape(sql)) {
       throw new Error('exec() takes no parameters; use run()/get()/all() for ? placeholders')
     }
     if (hasMultipleStatements(translated)) {

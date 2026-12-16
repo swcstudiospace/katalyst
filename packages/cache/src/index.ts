@@ -254,7 +254,7 @@ class MemoryCache implements Cache {
           // store: the factory already ran once for this cohort
           // (F-2), so restore and return its value instead of
           // recomputing. A leader-produced undefined is the result.
-          if (waited === undefined) return waited
+          if (waited === undefined) return liveNow.value as T
           await this.set(key, waited, existing.options)
           return waited
         } catch (error) {
@@ -287,7 +287,7 @@ class MemoryCache implements Cache {
         // Concurrent delete during the store: return the produced
         // value instead of running factory a second time.
         if (liveNow === undefined) return produced
-        if (produced === undefined) return produced
+        if (produced === undefined) return liveNow.value as T
         // A concurrent set(key, undefined) replaced our store:
         // restore the produced value (factory ran once, F-2)
         // instead of recomputing.
