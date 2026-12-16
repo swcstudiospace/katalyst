@@ -151,9 +151,18 @@ describe('rate limit identity', () => {
     const previous = process.env.TRUSTED_PROXY_HOPS
     process.env.TRUSTED_PROXY_HOPS = '1'
     try {
+      // One appending trusted proxy: the rightmost entry is the real
+      // client it recorded; anything left of it is client-supplied
+      // and rotating it must not mint a fresh bucket.
       expect(
         await rateLimitKey(request({ headers: { 'x-forwarded-for': '192.0.2.1, 10.0.0.1' } })),
-      ).toBe('ip:192.0.2.1')
+      ).toBe('ip:10.0.0.1')
+      expect(
+        await rateLimitKey(request({ headers: { 'x-forwarded-for': '203.0.113.9, 10.0.0.1' } })),
+      ).toBe('ip:10.0.0.1')
+      expect(
+        await rateLimitKey(request({ headers: { 'x-forwarded-for': '10.0.0.1' } })),
+      ).toBe('ip:10.0.0.1')
     } finally {
       if (previous === undefined) delete process.env.TRUSTED_PROXY_HOPS
       else process.env.TRUSTED_PROXY_HOPS = previous

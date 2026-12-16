@@ -111,7 +111,16 @@ class Verifier implements OidcVerifier {
     this.#audience = options.audience
     this.#jwksUri = options.jwksUri
     this.#fetch =
-      options.fetch ?? (async (url: string) => (globalThis as { fetch: OidcFetch }).fetch(url))
+      options.fetch ??
+      ((async (url: string, init?: { signal?: AbortSignal }) =>
+        (
+          globalThis as unknown as {
+            fetch: (
+              u: string,
+              i?: { signal?: AbortSignal },
+            ) => ReturnType<OidcFetch>
+          }
+        ).fetch(url, init)) as OidcFetch)
     this.#fetchTimeoutMs =
       options.fetchTimeoutMs !== undefined && options.fetchTimeoutMs > 0
         ? options.fetchTimeoutMs
@@ -131,37 +140,68 @@ class Verifier implements OidcVerifier {
         reject(new Error('fetch timed out'))
       }, this.#fetchTimeoutMs)
     })
-    let response: { ok: boolean; status: number; json(): Promise<unknown>; text?: () => Promise<string> }
-    try {
+    const MAX_BODY_BYTES = 1_000_000
+    type ResponseLike = {
+      ok: boolean
+      status: number
+      json(): Promise<unknown>
+      text?: () => Promise<string>
+      body?: { getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(): Promise<void> } } | null
+    }
+    const operation = async (): Promise<unknown> => {
       const fetchWithSignal = this.#fetch as (
         u: string,
         init?: { signal: AbortSignal },
-      ) => Promise<typeof response>
-      response = await Promise.race([fetchWithSignal(url, { signal: controller.signal }), timeout])
-    } catch {
+      ) => Promise<ResponseLike>
+      const response = await fetchWithSignal(url, { signal: controller.signal })
+      if (!response.ok) {
+        throw new OidcError(errorCode, `OIDC fetch failed with HTTP ${response.status}`)
+      }
+      try {
+        if (response.body && typeof response.body.getReader === 'function') {
+          const reader = response.body.getReader()
+          const chunks: Array<Uint8Array> = []
+          let total = 0
+          for (;;) {
+            const { done, value } = await reader.read()
+            if (done) break
+            if (value) {
+              total += value.byteLength
+              if (total > MAX_BODY_BYTES) {
+                controller.abort()
+                await reader.cancel().catch(() => undefined)
+                throw new OidcError(errorCode, 'OIDC document exceeds the size bound')
+              }
+              chunks.push(value)
+            }
+          }
+          const text = new TextDecoder().decode(Buffer.concat(chunks))
+          return JSON.parse(text) as unknown
+        }
+        if (typeof response.text === 'function') {
+          const text = await response.text()
+          if (text.length > MAX_BODY_BYTES) {
+            throw new OidcError(errorCode, 'OIDC document exceeds the size bound')
+          }
+          return JSON.parse(text) as unknown
+        }
+        const parsed: unknown = await response.json()
+        if (JSON.stringify(parsed).length > MAX_BODY_BYTES) {
+          throw new OidcError(errorCode, 'OIDC document exceeds the size bound')
+        }
+        return parsed
+      } catch (error) {
+        if (error instanceof OidcError) throw error
+        throw new OidcError(errorCode, 'OIDC document is not valid JSON')
+      }
+    }
+    try {
+      return await Promise.race([operation(), timeout])
+    } catch (error) {
+      if (error instanceof OidcError) throw error
       throw new OidcError(errorCode, 'OIDC fetch failed or timed out')
     } finally {
       if (timer !== undefined) clearTimeout(timer)
-    }
-    if (!response.ok) {
-      throw new OidcError(errorCode, `OIDC fetch failed with HTTP ${response.status}`)
-    }
-    try {
-      if (typeof response.text === 'function') {
-        const text = await response.text()
-        if (text.length > 1_000_000) {
-          throw new OidcError(errorCode, 'OIDC document exceeds the size bound')
-        }
-        return JSON.parse(text) as unknown
-      }
-      const parsed: unknown = await response.json()
-      if (JSON.stringify(parsed).length > 1_000_000) {
-        throw new OidcError(errorCode, 'OIDC document exceeds the size bound')
-      }
-      return parsed
-    } catch (error) {
-      if (error instanceof OidcError) throw error
-      throw new OidcError(errorCode, 'OIDC document is not valid JSON')
     }
   }
 

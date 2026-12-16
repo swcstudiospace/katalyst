@@ -29,7 +29,7 @@ const { logger } = createObservability()
 /* Rate limiting applies to `/api/*` only, keyed by the session id   */
 /* only after the token authenticates against the session store     */
 /* (a forged or spoofed cookie prefix never earns its own bucket),   */
-/* else the client hop left of the trusted proxies when              */
+/* else the leftmost entry recorded by the trusted proxies when      */
 /* TRUSTED_PROXY_HOPS >= 1 (the header is ignored entirely at 0),    */
 /* else the per-visitor anonymous key, else the shared anonymous     */
 /* bucket — which is additionally capped by a global anonymous       */
@@ -197,10 +197,12 @@ function trustedProxyHops(): number {
 }
 
 /**
- * Rate-limit identity: session first, else the client hop left of
- * the trusted proxies. X-Forwarded-For is client-controlled unless a
- * trusted proxy overwrites/appends it, so it is ignored unless
- * TRUSTED_PROXY_HOPS is set; the leftmost entry is never trusted.
+ * Rate-limit identity: session first, else the leftmost entry the
+ * trusted proxies recorded. Each appending trusted proxy adds one
+ * trustworthy entry (the peer it saw) at the right, so with `hops`
+ * trusted proxies the client is at `parts.length - hops` — entries
+ * left of it are client-supplied spoofing. X-Forwarded-For is ignored
+ * entirely unless TRUSTED_PROXY_HOPS is set.
  */
 export async function rateLimitKey(request: Request): Promise<string> {
   const session = await authenticatedSessionKey(request)
@@ -211,7 +213,7 @@ export async function rateLimitKey(request: Request): Promise<string> {
   if (hops > 0) {
     const forwarded = request.headers.get('x-forwarded-for')
     const parts = forwarded?.split(',').map((part) => part.trim()).filter(Boolean) ?? []
-    const client = parts[parts.length - 1 - hops]
+    const client = parts[parts.length - hops]
     if (client) {
       return `ip:${client}`
     }
@@ -225,14 +227,16 @@ export async function rateLimitKey(request: Request): Promise<string> {
 }
 
 /**
- * Layered `/api/*` check: the per-key limiter, plus for callers
- * with no session/trusted-IP identity a global anonymous ceiling
- * so rotating visitor cookies cannot reset the budget.
+ * Layered `/api/*` check: the per-key limiter, plus for every
+ * non-session caller a global anonymous ceiling so rotating
+ * visitor cookies — or rotating IPs behind a proxy chain — cannot
+ * reset the aggregate budget. Authenticated sessions are exempt
+ * from the shared ceiling (they already passed authentication).
  */
 export async function checkApiRateLimit(request: Request) {
   const key = await rateLimitKey(request)
   const result = await apiRateLimiter.check(key)
-  if (!result.allowed || key.startsWith('session:') || key.startsWith('ip:')) {
+  if (!result.allowed || key.startsWith('session:')) {
     return result
   }
   const global = await anonymousGlobalRateLimiter.check('anonymous-global')

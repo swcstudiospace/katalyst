@@ -314,11 +314,34 @@ class SqliteJobQueue implements PersistentJobQueue {
     const timeoutMs = options?.timeoutMs ?? 5000
     const deadline = Date.now() + timeoutMs
     for (;;) {
-      await this.drain()
-      const due = this.#db
-        .prepare('SELECT COUNT(*) AS n FROM katalyst_jobs WHERE run_at <= ?')
-        .get(this.#clock.now()) as { n: number }
-      if (this.#active === 0 && Number(due.n) === 0) {
+      if (this.#disposed) {
+        return
+      }
+      try {
+        await this.drain()
+      } catch (error) {
+        if (this.#disposed) {
+          return
+        }
+        throw error
+      }
+      if (this.#disposed) {
+        return
+      }
+      // Only due rows this process can run count towards draining;
+      // orphan rows for unregistered handlers stay for a future process.
+      const names = [...this.#handlers.keys()]
+      let dueCount = 0
+      if (names.length > 0) {
+        const placeholders = names.map(() => '?').join(', ')
+        const due = this.#db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM katalyst_jobs WHERE run_at <= ? AND name IN (${placeholders})`,
+          )
+          .get(this.#clock.now(), ...names) as { n: number }
+        dueCount = Number(due.n)
+      }
+      if (this.#active === 0 && dueCount === 0) {
         return
       }
       if (Date.now() >= deadline) {
@@ -402,6 +425,11 @@ class SqliteJobQueue implements PersistentJobQueue {
       )
       .all(now) as unknown as Array<ScheduleRow>
     for (const row of rows) {
+      // No handler in this process: leave next_at untouched so no
+      // orphan jobs accumulate; a later registration coalesces misses.
+      if (!this.#handlers.has(row.name)) {
+        continue
+      }
       const schedule = parseCron(row.expression)
       const options = row.options === null ? undefined : (JSON.parse(row.options) as EnqueueOptions)
       let nextAt = row.next_at

@@ -214,6 +214,17 @@ describe('oidc verifier', () => {
       json: () => Promise.resolve({}),
       text: () => Promise.resolve('x'.repeat(1_000_001)),
     } as unknown as ReturnType<OidcFetch> extends Promise<infer T> ? T : never
+    // A body that stalls after headers must also time out.
+    const hangingBody = (() =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => new Promise(() => undefined),
+        text: () => new Promise(() => undefined),
+      })) as unknown as OidcFetch
+    await expect(
+      createOidcVerifier({ issuer: ISSUER, audience: AUDIENCE, fetch: hangingBody, fetchTimeoutMs: 10, now: () => NOW }).verifyIdToken(makeToken(validClaims())),
+    ).rejects.toMatchObject({ code: 'oidc_discovery_failed' })
     const oversizeFetch: OidcFetch = () => Promise.resolve(oversize)
     await expect(
       createOidcVerifier({ issuer: ISSUER, audience: AUDIENCE, fetch: oversizeFetch, now: () => NOW }).verifyIdToken(
