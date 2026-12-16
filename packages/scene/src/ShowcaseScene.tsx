@@ -187,6 +187,11 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
     let visible = true
     let hudTimer = 0
     let idleTimer = 0
+    // rAF handles owned by run() below; hoisted so cleanup can
+    // cancel them on unmount instead of letting them fire (and,
+    // for restoreRaf, reschedule a second frame before bailing).
+    let restoreRaf = 0
+    let reticleRaf = 0
 
     const lowPower = cubeCountProp === undefined && lowPowerDevice()
     // The one shared clamp, resolved once: the field, the scene
@@ -301,7 +306,6 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       // the repaint that redraws it; a loss landing first flips
       // `contextLost` and the attempt re-defers instead of leaving
       // a cleared canvas under a ready status.
-      let restoreRaf = 0
       const scheduleRestoredRepaint = (): void => {
         cancelAnimationFrame(restoreRaf)
         restoreRaf = requestAnimationFrame(() => {
@@ -324,6 +328,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       try {
         next = await createShowcaseScene(canvas, {
           cubeCount,
+          reducedMotion,
           onContextLost: () => {
             contextLost = true
             setPartial({ status: 'no-webgl', asleep: false })
@@ -526,7 +531,6 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         refreshCanvasRect()
         resolveReticle()
       }
-      let reticleRaf = 0
       let pendingReticle: {
         nx: number
         ny: number
@@ -577,6 +581,11 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
               !visible ||
               document.hidden
             ) {
+              // As onCanvasLeave: never leave a stale frozen
+              // reticle over a sleeping/paused/hidden stage.
+              if (reticleEl) {
+                reticleEl.style.visibility = 'hidden'
+              }
               return
             }
             if (!resolveReticle() || !reticleEl || !reticleCoordsEl) {
@@ -788,6 +797,8 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
     return () => {
       cancelled = true
       cancelAnimationFrame(raf)
+      cancelAnimationFrame(restoreRaf)
+      cancelAnimationFrame(reticleRaf)
       window.clearInterval(hudTimer)
       window.clearInterval(idleTimer)
       observer?.disconnect()

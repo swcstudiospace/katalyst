@@ -1,19 +1,19 @@
 {
-  "briefHash": "05fc828f85a9305e1ab7fe43b4ac95d6ffa93b346f5e14742cbfbde8816efa52",
+  "briefHash": "0759e1d7e3b9c081220c991e411f9ba931bd0ce4f63dd0599e77cb9cf6075dae",
   "verdict": {
-    "briefHash": "05fc828f85a9305e1ab7fe43b4ac95d6ffa93b346f5e14742cbfbde8816efa52",
+    "briefHash": "0759e1d7e3b9c081220c991e411f9ba931bd0ce4f63dd0599e77cb9cf6075dae",
     "repo": "swcstudiospace/katalyst",
     "pr": 37,
-    "headSha": "efb43868ca0f7011b1d04d588cfba202e8bfc0fd",
+    "headSha": "66a048eedaf43d30437c4f4582226ad1da86b7f3",
     "round": 1,
     "score": {
       "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 0,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 0,
+      "minorDeduction": 0.5,
       "caps": [
         "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
       ],
@@ -22,7 +22,31 @@
       ],
       "stagesComplete": false
     },
-    "findings": [],
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/katalyst",
+        "pr": 37,
+        "headSha": "66a048eedaf43d30437c4f4582226ad1da86b7f3",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": ".muse-review-artifacts/shadow-1.json",
+          "lineStart": 1,
+          "side": "RIGHT"
+        },
+        "title": "The diff adds .muse-review-artifacts/ to .gitignore to prevent stale verdict replay, but in the same change adds a complete tracked verdict envelope at .muse-review-artifacts/shadow-1.json. Gitignore ",
+        "body": "The diff adds .muse-review-artifacts/ to .gitignore to prevent stale verdict replay, but in the same change adds a complete tracked verdict envelope at .muse-review-artifacts/shadow-1.json. Gitignore does not untrack or exclude an explicitly tracked file, so this establishes a replayable review artifact in the PR-controlled tree.\n\nChain: 1) Attacker-controlled PR head contains a predictable .muse-review-artifacts/shadow-*.json file because the directory is now tracked in the repo. 2) The file contains plain-JSON verdict fields including briefHash, headSha, score, stageRuns, gateEligible and signature. 3) In a later round, the attacker edits or replays that envelope with a passing score/gate fields, or replays the stale PR 37 envelope for a different head. 4) If review tooling scanning the workspace ingests or falls back to the in-tree artifact when fresh panel stages fail or are missing, it accepts the stale/forged verdict instead of freshly generated CI findings, bypassing the review gate.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Same-diff .gitignore entry declares '.muse-review-artifacts/' must never be tracked due to 'stale verdict replay risk', independently confirming tracked files in this directory are replay-sensitive while shadow-1.json is added tracked there.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
     "stageRuns": [
       {
         "stage": "kb-context",
@@ -42,7 +66,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "0 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -57,12 +81,12 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "0 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
-        "status": "ran",
-        "detail": "0 refutation runs"
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/katalyst/katalyst (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nrun ended with Failed: model did not reach a terminal state within 1 step(s))"
       }
     ],
     "panelComplete": false,
@@ -161,17 +185,17 @@
         }
       ]
     },
-    "synthesisAt": 1797403728936,
-    "signature": "e793267658dc3665d4386ec1c70a8c8361c893b55f4b0b1a7a6b7b2f749a1797"
+    "synthesisAt": 1797404212374,
+    "signature": "3c5c367d23c0da2655970e3d3cfc54eed32bef1bff9560e30108dfe6904fa006"
   },
   "panelScore": {
     "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 0,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 0.5,
     "caps": [
       "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
     ],
@@ -181,10 +205,10 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
+    "openMajors": 1,
     "openMinors": 5,
     "openNits": 0,
     "minorDeduction": 2,
@@ -205,7 +229,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (3 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (4 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -215,16 +239,16 @@
   ],
   "diff": {
     "agreed": [],
-    "panelOnly": [],
+    "panelOnly": [
+      ".muse-review-artifacts/shadow-1.json|security|The diff adds .muse-review-artifacts/ to .gitignore to prevent stale verdict replay, but in the same change adds a compl"
+    ],
     "incumbentOnly": [
-      ".muse-review-artifacts/shadow-1.json|pattern-consistency|This adds shadow-1.json as an empty (invalid JSON) tracked file inside .muse-review-artifacts/ in the same change that a",
-      ".muse-review-artifacts/shadow-1.json|security|A generated review artifact is tracked inside the directory the same diff declares must never be tracked, creating a sta",
-      "packages/scene/src/ShowcaseScene.tsx|correctness|If the context is lost while createShowcaseScene() is still awaiting (e.g. during compileAsync), onContextLost sets stat",
-      "packages/scene/src/ShowcaseScene.tsx|correctness|Reduced-motion labels are never positioned after mount: paintStill() and its projectLabels() call run synchronously in t",
-      "packages/scene/src/ShowcaseScene.tsx|correctness|The idle timer is armed regardless of reducedMotion and only exempts paused/hidden tabs, so after 6s without input it fl",
-      "packages/scene/src/ShowcaseScene.tsx|correctness|pointerleave does not cancel a pending reticle rAF: if the pointer leaves the canvas after a pointermove scheduled the p",
-      "packages/scene/src/scene.ts|correctness|Reduced-motion stills never settle the intro dolly: paintStill() always calls update(0.5, 0), so ambient stays 0 and dol",
-      "packages/scene/src/scene.ts|runtime|dispose() calls renderer.forceContextLoss() on the component's canvas. On a remount that reuses the same canvas DOM node"
+      ".muse-review-artifacts/shadow-1.json|pattern-consistency|.muse-review-artifacts/shadow-1.json is introduced as a tracked file in the same diff that adds .muse-review-artifacts/ ",
+      ".muse-review-artifacts/shadow-1.json|security|Tracked review artifact in a directory the same diff declares must never be tracked creates a stale/forged verdict repla",
+      "packages/scene/src/ShowcaseScene.tsx|correctness|The reticle rAF callback returns early when asleep/paused/hidden/contextLost without hiding reticleEl. Going idle (6s wi",
+      "packages/scene/src/ShowcaseScene.tsx|runtime|cleanup() never cancels restoreRaf (the double-rAF scheduled by scheduleRestoredRepaint) or reticleRaf. The callbacks ch",
+      "packages/scene/src/scene.ts|correctness|scene.ts registers onCanvasPointer (burst=1 + ping drop) unconditionally, with no reduced-motion gate. Under reduced mot",
+      "packages/scene/src/scene.ts|runtime|The webglcontextlost/webglcontextrestored listeners are added before `await renderer.compileAsync(...)`. If compileAsync"
     ]
   },
   "perLens": [
@@ -251,9 +275,9 @@
     },
     {
       "lens": "security",
-      "raised": 0,
+      "raised": 1,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -265,7 +289,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-37-efb43868ca0f",
+    "runId": "ci-swcstudiospace/katalyst-37-66a048eedaf4",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

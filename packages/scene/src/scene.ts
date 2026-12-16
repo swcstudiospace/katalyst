@@ -447,6 +447,13 @@ export interface ShowcaseSceneOptions {
   /** Physics cubes in the field — the package's headline parameter. */
   cubeCount: number
   /**
+   * Reduced-motion gate for the pointer-down burst/ping. When true
+   * (or when the media query matches and no flag is passed) a
+   * pointer-down sets no burst and drops no ping ring, so a
+   * reduced-motion still repaint can never render either frozen.
+   */
+  reducedMotion?: boolean
+  /**
    * Fired when the GPU context is lost (GPU reset, driver update).
    * The default restore is cancelled internally so the context CAN
    * restore; the mount should fall back visually until
@@ -476,6 +483,9 @@ export async function createShowcaseScene(
   options: ShowcaseSceneOptions,
 ): Promise<ShowcaseScene> {
   const cubeCount = clampCubeCount(options.cubeCount)
+  const prefersReducedMotion =
+    options.reducedMotion ??
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
   // No WebGL probe canvas (motion-playbook 06): construct the real
   // renderer and let a throw be the signal — the mount maps it to
   // the static-hero fallback. Shader-error polling is off in
@@ -644,11 +654,23 @@ export async function createShowcaseScene(
 
   // compileAsync + prewarm: no half-built first frame.
   try {
-    await renderer.compileAsync(scene, camera)
-  } catch {
-    renderer.compile(scene, camera)
+    try {
+      await renderer.compileAsync(scene, camera)
+    } catch {
+      renderer.compile(scene, camera)
+    }
+    renderer.render(scene, camera)
+  } catch (error) {
+    // Creation failed after the listeners below were armed
+    // (context + density): remove them and dispose the renderer
+    // so no live listener bound to the mount leaks on remount.
+    canvas.removeEventListener('webglcontextlost', onContextLost)
+    canvas.removeEventListener('webglcontextrestored', onContextRestored)
+    window.removeEventListener('resize', onDensityChange)
+    densityQuery?.removeEventListener('change', onDensityChange)
+    renderer.dispose()
+    throw error
   }
-  renderer.render(scene, camera)
   ping.visible = false
 
   const pointer = { x: 0, y: 0, tx: 0, ty: 0 }
@@ -708,6 +730,9 @@ export async function createShowcaseScene(
     return hit === null ? null : hit.clone()
   }
   const onCanvasPointer = (event: PointerEvent): void => {
+    if (prefersReducedMotion) {
+      return
+    }
     burst = 1
     const rect = canvas.getBoundingClientRect()
     if (rect.width === 0 || rect.height === 0) {
