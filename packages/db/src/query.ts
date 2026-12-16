@@ -53,7 +53,9 @@ export function condition(sql: string, params: ReadonlyArray<SqlValue> = []): Co
   }
   for (const p of params) {
     const t = typeof p
-    if (!(p === null || t === 'string' || t === 'number' || t === 'bigint' || p instanceof Uint8Array)) {
+    if (
+      !(p === null || t === 'string' || t === 'number' || t === 'bigint' || p instanceof Uint8Array)
+    ) {
       throw new Error('condition() params must be SqlValue values')
     }
   }
@@ -374,7 +376,7 @@ export function unjoinRow(
   )
   if (!hasAliasedKey) {
     throw new Error(
-      `unjoinRow expected aliased keys ("${(tables[0]?.name ?? '?')}${JOIN_ALIAS_SEPARATOR}<col>"); got keys: ${Object.keys(flat).join(', ') || '(none)'}`,
+      `unjoinRow expected aliased keys ("${tables[0]?.name ?? '?'}${JOIN_ALIAS_SEPARATOR}<col>"); got keys: ${Object.keys(flat).join(', ') || '(none)'}`,
     )
   }
   const kindByName = new Map(joins.map((join) => [join.table.name, join.kind] as const))
@@ -655,7 +657,11 @@ export class JoinedSelectBuilder<A extends TableDef, B extends TableDef> {
     // Copy: join() pushes into this array, and the caller (e.g.
     // SelectBuilder.innerJoin/leftJoin or a direct constructor
     // caller reusing one array) must not see those mutations.
-    this.#joins = joins.map((join) => ({ table: join.table, kind: join.kind, on: cloneCondition(join.on) }))
+    this.#joins = joins.map((join) => ({
+      table: join.table,
+      kind: join.kind,
+      on: cloneCondition(join.on),
+    }))
     // Fail at construction, not when all()/count() first runs the
     // assembled query (F-8): rows are keyed by table name, so a
     // self-join can never be unjoined.
@@ -857,7 +863,9 @@ export class SelectBuilder<T extends TableDef> {
     const lastRow = rows[rows.length - 1] as Record<string, unknown> | undefined
     const nextCursor =
       fetched.length > limit && lastRow
-        ? encodeCursor(cursorValueForEncode(lastRow[key.name], cursorExpectedType(this.#table, key)))
+        ? encodeCursor(
+            cursorValueForEncode(lastRow[key.name], cursorExpectedType(this.#table, key)),
+          )
         : null
     return { rows, nextCursor }
   }

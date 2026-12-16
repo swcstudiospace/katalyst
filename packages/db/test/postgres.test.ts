@@ -10,7 +10,7 @@ import {
   toPostgresPlaceholders,
   updateStatement,
 } from '../src/index'
-import { unjoinRow } from '../src/query'
+import { encodeCursor, unjoinRow } from '../src/query'
 import { notes, users } from './fixtures'
 
 /**
@@ -359,9 +359,9 @@ describe('review regressions (Round 1)', () => {
     expect(() =>
       selectStatement(users, { condition: { sql: '1=1', params: [] } as never }),
     ).toThrow('not trusted')
-    expect(() =>
-      selectStatement(users, { condition: { sql: 1, params: [] } as never }),
-    ).toThrow('not trusted')
+    expect(() => selectStatement(users, { condition: { sql: 1, params: [] } as never })).toThrow(
+      'not trusted',
+    )
     const wrongType = Buffer.from(JSON.stringify({ v: 'abc' }), 'utf8').toString('base64url')
     const typed = createAsyncDb(createPostgresDatabase(scriptedClient([]).client))
     return expect(
@@ -433,9 +433,15 @@ describe('review regressions (Round 1)', () => {
   })
 
   it('nested success aborts at boundary when session broke inside (F-4); bare ? ambiguity documented (F-8)', async () => {
-    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ? 'key' AND a = ?")).toBe("SELECT * FROM t WHERE data ? 'key' AND a = $1")
-    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ? ?')).toBe('SELECT * FROM t WHERE data ? $1')
-    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a ? b AND c = ?')).toBe('SELECT * FROM t WHERE a $1 b AND c = $2')
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ? 'key' AND a = ?")).toBe(
+      "SELECT * FROM t WHERE data ? 'key' AND a = $1",
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ? ?')).toBe(
+      'SELECT * FROM t WHERE data ? $1',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a ? b AND c = ?')).toBe(
+      'SELECT * FROM t WHERE a $1 b AND c = $2',
+    )
     const calls: Array<string> = []
     const client: PostgresClient = {
       query: (text) => {
@@ -448,10 +454,16 @@ describe('review regressions (Round 1)', () => {
     // Inner cleanup fails (broken) but outer fn swallows it and
     // returns normally: nested boundary must throw broken, not
     // return success to the outer transaction.
-    await expect(db.transaction(async () => {
-      await db.transaction(async () => { throw new Error('inner primary') }).catch(() => undefined)
-      return 'outer-ok'
-    })).rejects.toThrow('broken')
+    await expect(
+      db.transaction(async () => {
+        await db
+          .transaction(async () => {
+            throw new Error('inner primary')
+          })
+          .catch(() => undefined)
+        return 'outer-ok'
+      }),
+    ).rejects.toThrow('broken')
   })
 
   it('insertStatement returns DEFAULT VALUES rows and validates columns', () => {
@@ -463,11 +475,21 @@ describe('review regressions (Round 1)', () => {
     expect(insertStatement(users, { email: 'a@b.c', name: 'A', age: undefined }).sql).toContain(
       '"age"',
     )
-    expect(insertStatement(users, { email: 'a@b.c', name: 'A', age: undefined }).params).toContain(null)
+    expect(insertStatement(users, { email: 'a@b.c', name: 'A', age: undefined }).params).toContain(
+      null,
+    )
     expect(updateStatement(users, { age: undefined, name: 'B' }).params).toEqual([null, 'B'])
     expect(() => encodeCursor(10n as never)).toThrow('Invalid pagination cursor')
     expect(() => encodeCursor(new Uint8Array(1) as never)).toThrow('Invalid pagination cursor')
-    expect(unjoinRow([users], { users__id: null, users__email: null, users__name: null, users__age: null, users__createdAt: null })).toEqual({ users: null })
+    expect(
+      unjoinRow([users], {
+        users__id: null,
+        users__email: null,
+        users__name: null,
+        users__age: null,
+        users__createdAt: null,
+      }),
+    ).toEqual({ users: null })
     // Bare-key rows are caller bugs, not all-NULL rows (F-13).
     expect(() => unjoinRow([users], { id: 1, email: 'a@b.c' })).toThrow('aliased keys')
     expect(() => updateStatement(users, { nope: 1 })).toThrow('Unknown column')

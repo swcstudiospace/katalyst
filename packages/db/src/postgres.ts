@@ -269,7 +269,8 @@ export function toPostgresPlaceholders(sql: string): string {
       const operand = sql[operandAt] ?? ''
       // A following clause keyword (LIMIT ? OFFSET ?, ? LIMIT ?)
       // is not a JSONB operand (F-5).
-      const operandWord = /^[A-Za-z_][A-Za-z0-9_]*/.exec(sql.slice(operandAt))?.[0]?.toUpperCase() ?? ''
+      const operandWord =
+        /^[A-Za-z_][A-Za-z0-9_]*/.exec(sql.slice(operandAt))?.[0]?.toUpperCase() ?? ''
       const operandIsKeyword = CLAUSE_KEYWORDS.has(operandWord)
       // Only a quoted literal, a following placeholder/'(', or an
       // operator suffix proves the JSONB operator (F-5). An
@@ -338,11 +339,8 @@ export function toPostgresPlaceholders(sql: string): string {
       while (ws >= 0 && /[A-Za-z0-9_]/.test(out[ws] as string)) ws -= 1
       const prevWordAt = out.slice(ws + 1, pw + 1).toUpperCase()
       const inOperandPosition =
-        pw < 0 ||
-        CLAUSE_KEYWORDS.has(prevWordAt) ||
-        '(,=<>!+-*/%'.includes(out[pw] as string)
-      const isOperator =
-        !inOperandPosition || '><|&?@#'.includes(next) || '<@|&'.includes(prev)
+        pw < 0 || CLAUSE_KEYWORDS.has(prevWordAt) || '(,=<>!+-*/%'.includes(out[pw] as string)
+      const isOperator = !inOperandPosition || '><|&?@#'.includes(next) || '<@|&'.includes(prev)
       if (!isOperator && /[A-Za-z_]/.test(next)) {
         throw new Error(
           'Postgres adapter takes positional (?) parameters only; named @param placeholders are a SQLite idiom',
@@ -946,7 +944,9 @@ export class AsyncSelectBuilder<T extends TableDef> {
       rows,
       nextCursor:
         fetched.length > limit && lastRow
-          ? encodeCursor(cursorValueForEncode(lastRow[key.name], cursorExpectedType(this.#table, key)))
+          ? encodeCursor(
+              cursorValueForEncode(lastRow[key.name], cursorExpectedType(this.#table, key)),
+            )
           : null,
     }
   }

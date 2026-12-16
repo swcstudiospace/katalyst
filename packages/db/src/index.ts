@@ -65,8 +65,8 @@ export {
 export {
   and,
   assertSortDirection,
-  condition,
   type Condition,
+  condition,
   countStatement,
   createDb,
   decodeCursor,

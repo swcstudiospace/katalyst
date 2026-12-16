@@ -1,5 +1,5 @@
-import { describe, expect, it } from '@rstest/core'
 import { createServer } from 'node:net'
+import { describe, expect, it } from '@rstest/core'
 import { createRedisCache, createRedisExecutor, type RedisExecutor } from '../src/index'
 import { createFakeClock, describeCacheContract } from './contract'
 
@@ -57,7 +57,8 @@ function createFakeRedis(): RedisExecutor {
         case 'GET':
           return Promise.resolve(isExpired(key) ? null : (strings.get(key) ?? null))
         case 'SET': {
-          if (rest.includes('NX') && !isExpired(key) && strings.has(key)) return Promise.resolve(null)
+          if (rest.includes('NX') && !isExpired(key) && strings.has(key))
+            return Promise.resolve(null)
           strings.set(key, rest[0] ?? '')
           const pxAt = rest.indexOf('PX')
           if (pxAt >= 0) {
@@ -299,7 +300,8 @@ describe('tcp redis executor close during connect', () => {
 })
 
 describe('redis corrupt entries (F-7)', () => {
-  const entryKey = (key: string) => `katalyst:cache:v:${Buffer.from(key, 'utf8').toString('base64url')}`
+  const entryKey = (key: string) =>
+    `katalyst:cache:v:${Buffer.from(key, 'utf8').toString('base64url')}`
   it('clear() DELs a corrupt entry without aborting; delete() DELs one directly', async () => {
     const executor = createFakeRedis()
     const cache = createRedisCache({ executor })
@@ -334,7 +336,11 @@ describe('tcp redis executor bare-LF bulk replies (F-4)', () => {
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const address = server.address()
     if (address === null || typeof address === 'string') throw new Error('no test server address')
-    const executor = createRedisExecutor({ host: '127.0.0.1', port: address.port, commandTimeoutMs: 2000 })
+    const executor = createRedisExecutor({
+      host: '127.0.0.1',
+      port: address.port,
+      commandTimeoutMs: 2000,
+    })
     try {
       const value = await executor.execute(['PING'])
       expect(Buffer.from(value as Uint8Array).toString('utf8')).toBe('hello')

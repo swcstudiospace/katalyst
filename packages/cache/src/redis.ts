@@ -493,169 +493,182 @@ class RedisCacheImpl implements RedisCache {
     // re-peek/re-check instead of falling through past an await,
     // which let several waiters each create a competing pending.
     for (;;) {
-    const cached = await this.#peek<T>(key, { touch: false })
-    if (cached.found) return hit(cached.value)
-    const existing = this.#inflight.get(key)
-    if (existing) {
-      try {
-        // Waiter on a same-instance leader: no hit counted (F-5),
-        // matching MemoryCache — the leader already counted the
-        // single miss for this factory run; counting a hit per
-        // waiter inflated hits for a concurrent-miss cohort.
-        // A later sequential call peeks the cached value and hits.
-        return (await existing) as T
-      } catch {
-        if (this.#inflight.get(key) === existing) this.#inflight.delete(key)
-        continue
-      }
-    }
-    const pending = (async (): Promise<T> => {
-      // Cross-instance leader election: SET NX PX lock in Redis,
-      // renewed while the leader works and released with an atomic
-      // Lua compare-and-delete. Non-leaders poll the entry (and the
-      // lock, so a failed leader is retried promptly on release)
-      // instead of running factory.
-      const lockKey = `${this.#prefix}lock:${encSegment(key)}`
-      const token =
-        (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.() ??
-        `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
-      const lockMs = 10_000
-      // Inactivity deadline (F-1): renewed only when the lock
-      // token *changes* (a new leader took over — progress), not
-      // on every sighting of the same leader renewing its lock.
-      // A stuck leader renewing forever therefore hits the 30s
-      // deadline instead of extending it indefinitely.
-      let deadline = Date.now() + 30_000
-      let seenLockToken: string | null = null
-      // Absolute cap independent of lock liveness, checked before
-      // sleeping: token churn must not keep waiters polling forever.
-      const absoluteDeadline = Date.now() + 300_000
-      let acquired = false
-      for (;;) {
-        const peeked = await this.#peek<T>(key, { touch: false })
-        if (peeked.found) return hit(peeked.value)
+      const cached = await this.#peek<T>(key, { touch: false })
+      if (cached.found) return hit(cached.value)
+      const existing = this.#inflight.get(key)
+      if (existing) {
         try {
-          const r = await this.#cmd('SET', lockKey, token, 'NX', 'PX', String(lockMs))
-          if (asString(r) === 'OK') {
-            acquired = true
-            break
-          }
-        } catch (error) {
-          // A Redis error is not "no lock" (F-4): fail closed
-          // instead of running factory unlocked alongside a leader.
-          throw error
-        }
-        if (Date.now() > deadline || Date.now() > absoluteDeadline) break
-        await new Promise((resolve) => setTimeout(resolve, 5))
-        const after = await this.#peek<T>(key, { touch: false })
-        if (after.found) return hit(after.value)
-        const lockAlive = asString(await this.#cmd('GET', lockKey).catch(() => null))
-        if (lockAlive === null) {
-          seenLockToken = null
+          // Waiter on a same-instance leader: no hit counted (F-5),
+          // matching MemoryCache — the leader already counted the
+          // single miss for this factory run; counting a hit per
+          // waiter inflated hits for a concurrent-miss cohort.
+          // A later sequential call peeks the cached value and hits.
+          return (await existing) as T
+        } catch {
+          if (this.#inflight.get(key) === existing) this.#inflight.delete(key)
           continue
         }
-        // Only a token *change* (a new leader took over) renews
-        // the inactivity deadline; the same leader renewing its
-        // own lock forever must hit the deadline, not extend it.
-        if (lockAlive !== seenLockToken) {
-          seenLockToken = lockAlive
-          deadline = Date.now() + 30_000
+      }
+      const pending = (async (): Promise<T> => {
+        // Cross-instance leader election: SET NX PX lock in Redis,
+        // renewed while the leader works and released with an atomic
+        // Lua compare-and-delete. Non-leaders poll the entry (and the
+        // lock, so a failed leader is retried promptly on release)
+        // instead of running factory.
+        const lockKey = `${this.#prefix}lock:${encSegment(key)}`
+        const token =
+          (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.() ??
+          `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+        const lockMs = 10_000
+        // Inactivity deadline (F-1): renewed only when the lock
+        // token *changes* (a new leader took over — progress), not
+        // on every sighting of the same leader renewing its lock.
+        // A stuck leader renewing forever therefore hits the 30s
+        // deadline instead of extending it indefinitely.
+        let deadline = Date.now() + 30_000
+        let seenLockToken: string | null = null
+        // Absolute cap independent of lock liveness, checked before
+        // sleeping: token churn must not keep waiters polling forever.
+        const absoluteDeadline = Date.now() + 300_000
+        let acquired = false
+        for (;;) {
+          const peeked = await this.#peek<T>(key, { touch: false })
+          if (peeked.found) return hit(peeked.value)
+          try {
+            const r = await this.#cmd('SET', lockKey, token, 'NX', 'PX', String(lockMs))
+            if (asString(r) === 'OK') {
+              acquired = true
+              break
+            }
+          } catch (error) {
+            // A Redis error is not "no lock" (F-4): fail closed
+            // instead of running factory unlocked alongside a leader.
+            throw error
+          }
+          if (Date.now() > deadline || Date.now() > absoluteDeadline) break
+          await new Promise((resolve) => setTimeout(resolve, 5))
+          const after = await this.#peek<T>(key, { touch: false })
+          if (after.found) return hit(after.value)
+          const lockAlive = asString(await this.#cmd('GET', lockKey).catch(() => null))
+          if (lockAlive === null) {
+            seenLockToken = null
+            continue
+          }
+          // Only a token *change* (a new leader took over) renews
+          // the inactivity deadline; the same leader renewing its
+          // own lock forever must hit the deadline, not extend it.
+          if (lockAlive !== seenLockToken) {
+            seenLockToken = lockAlive
+            deadline = Date.now() + 30_000
+          }
+          if (Date.now() > deadline || Date.now() > absoluteDeadline) break
         }
-        if (Date.now() > deadline || Date.now() > absoluteDeadline) break
-      }
-      if (!acquired) {
-        const peeked = await this.#peek<T>(key, { touch: false })
-        if (peeked.found) return hit(peeked.value)
-        throw new Error(`Timed out waiting for cache lock for "${key}"; retry the call`)
-      }
-      try {
-        const peeked = await this.#peek<T>(key, { touch: false })
-        if (peeked.found) return hit(peeked.value)
-        this.#misses += 1
-        let renewTimer: ReturnType<typeof setInterval> | undefined
-        let lockLost = false
-        if (acquired) {
-          renewTimer = setInterval(() => {
-            void (async () => {
-              try {
-                const r = await this.#cmd('EVAL', LOCK_RENEW_SCRIPT, '1', lockKey, token, String(lockMs))
-                if (asNumber(r) === 0) {
-                  lockLost = true
-                }
-              } catch {
-                lockLost = true
-              }
-            })()
-          }, lockMs / 3)
-          renewTimer.unref?.()
+        if (!acquired) {
+          const peeked = await this.#peek<T>(key, { touch: false })
+          if (peeked.found) return hit(peeked.value)
+          throw new Error(`Timed out waiting for cache lock for "${key}"; retry the call`)
         }
         try {
-          const value = await factory()
-          // Fencing (F-3/F-6): keep renewing through the token
-          // check AND the store below — stopping renewal first
-          // let a slow set() (sweep/eviction) outlive the PX and
-          // let a stale leader overwrite a re-acquired lock's
-          // value. The finally clears the timer after the store.
-          if (lockLost) {
-            throw new Error(`Cache lock for "${key}" was lost while factory ran; refusing to store`)
+          const peeked = await this.#peek<T>(key, { touch: false })
+          if (peeked.found) return hit(peeked.value)
+          this.#misses += 1
+          let renewTimer: ReturnType<typeof setInterval> | undefined
+          let lockLost = false
+          if (acquired) {
+            renewTimer = setInterval(() => {
+              void (async () => {
+                try {
+                  const r = await this.#cmd(
+                    'EVAL',
+                    LOCK_RENEW_SCRIPT,
+                    '1',
+                    lockKey,
+                    token,
+                    String(lockMs),
+                  )
+                  if (asNumber(r) === 0) {
+                    lockLost = true
+                  }
+                } catch {
+                  lockLost = true
+                }
+              })()
+            }, lockMs / 3)
+            renewTimer.unref?.()
           }
-          const currentLock = asString(await this.#cmd('GET', lockKey).catch(() => null))
-          if (currentLock !== token) {
-            throw new Error(`Cache lock for "${key}" was lost while factory ran; refusing to store`)
+          try {
+            const value = await factory()
+            // Fencing (F-3/F-6): keep renewing through the token
+            // check AND the store below — stopping renewal first
+            // let a slow set() (sweep/eviction) outlive the PX and
+            // let a stale leader overwrite a re-acquired lock's
+            // value. The finally clears the timer after the store.
+            if (lockLost) {
+              throw new Error(
+                `Cache lock for "${key}" was lost while factory ran; refusing to store`,
+              )
+            }
+            const currentLock = asString(await this.#cmd('GET', lockKey).catch(() => null))
+            if (currentLock !== token) {
+              throw new Error(
+                `Cache lock for "${key}" was lost while factory ran; refusing to store`,
+              )
+            }
+            await this.#setQueued(key, value, options, token)
+            // Re-verify after the store: if the lock was lost while
+            // set() ran, undo only our own value (never a new
+            // leader's different value) and fail instead of
+            // returning a stale store as success.
+            let lostAfterStore = lockLost
+            if (!lostAfterStore) {
+              try {
+                lostAfterStore = asString(await this.#cmd('GET', lockKey)) !== token
+              } catch {
+                // Fail closed, exactly like the pre-store check: an
+                // unverifiable lock after the store is treated as
+                // lost, so a stale leader cannot keep a store made
+                // while its lock state was unknown.
+                lostAfterStore = true
+              }
+            }
+            if (lostAfterStore) {
+              const stored = await this.#readRaw(key).catch(() => undefined)
+              // Per-store token, not value equality: a concurrent new
+              // leader may have stored an identical value under its
+              // own token, and that entry is not ours to delete.
+              const ours = stored !== undefined && stored.o === token
+              if (ours) await this.#remove(key, stored)
+              throw new Error(
+                `Cache lock for "${key}" was lost while factory ran; refusing to store`,
+              )
+            }
+            return value
+          } finally {
+            if (renewTimer !== undefined) clearInterval(renewTimer)
           }
-          await this.#setQueued(key, value, options, token)
-          // Re-verify after the store: if the lock was lost while
-          // set() ran, undo only our own value (never a new
-          // leader's different value) and fail instead of
-          // returning a stale store as success.
-          let lostAfterStore = lockLost
-          if (!lostAfterStore) {
+        } finally {
+          if (acquired) {
             try {
-              lostAfterStore = asString(await this.#cmd('GET', lockKey)) !== token
+              await this.#cmd('EVAL', LOCK_RELEASE_SCRIPT, '1', lockKey, token)
             } catch {
-              // Fail closed, exactly like the pre-store check: an
-              // unverifiable lock after the store is treated as
-              // lost, so a stale leader cannot keep a store made
-              // while its lock state was unknown.
-              lostAfterStore = true
+              // best-effort lock release; PX expiry is the backstop
             }
           }
-          if (lostAfterStore) {
-            const stored = await this.#readRaw(key).catch(() => undefined)
-            // Per-store token, not value equality: a concurrent new
-            // leader may have stored an identical value under its
-            // own token, and that entry is not ours to delete.
-            const ours = stored !== undefined && stored.o === token
-            if (ours) await this.#remove(key, stored)
-            throw new Error(`Cache lock for "${key}" was lost while factory ran; refusing to store`)
-          }
-          return value
-        } finally {
-          if (renewTimer !== undefined) clearInterval(renewTimer)
         }
+      })()
+      this.#inflight.set(key, pending)
+      try {
+        return await pending
+      } catch (error) {
+        // A lock-timeout failure ran no factory and served no hit:
+        // count it once as a miss for this caller (F-22).
+        if (error instanceof Error && error.message.includes('Timed out waiting for cache lock')) {
+          this.#misses += 1
+        }
+        throw error
       } finally {
-        if (acquired) {
-          try {
-            await this.#cmd('EVAL', LOCK_RELEASE_SCRIPT, '1', lockKey, token)
-          } catch {
-            // best-effort lock release; PX expiry is the backstop
-          }
-        }
+        if (this.#inflight.get(key) === pending) this.#inflight.delete(key)
       }
-    })()
-    this.#inflight.set(key, pending)
-    try {
-      return await pending
-    } catch (error) {
-      // A lock-timeout failure ran no factory and served no hit:
-      // count it once as a miss for this caller (F-22).
-      if (error instanceof Error && error.message.includes('Timed out waiting for cache lock')) {
-        this.#misses += 1
-      }
-      throw error
-    } finally {
-      if (this.#inflight.get(key) === pending) this.#inflight.delete(key)
-    }
     }
   }
 
@@ -811,7 +824,10 @@ function parseResp(
   }
   if (type === ':') {
     if (!/^-?\d+$/.test(line)) {
-      return { value: new Error(`Redis protocol error: invalid integer: ${line}`), next: buffer.length }
+      return {
+        value: new Error(`Redis protocol error: invalid integer: ${line}`),
+        next: buffer.length,
+      }
     }
     return { value: Number(line), next: afterLine }
   }
@@ -820,14 +836,20 @@ function parseResp(
     // valid; anything else is a protocol error on this reply,
     // not a (misaligned) value.
     if (!/^-?\d+$/.test(line)) {
-      return { value: new Error(`Redis protocol error: invalid bulk length: ${line}`), next: buffer.length }
+      return {
+        value: new Error(`Redis protocol error: invalid bulk length: ${line}`),
+        next: buffer.length,
+      }
     }
     const length = Number(line)
     if (length === -1) {
       return { value: null, next: afterLine }
     }
     if (length < -1 || length > MAX_RESP_BULK_BYTES) {
-      return { value: new Error(`Redis protocol error: invalid bulk length: ${line}`), next: buffer.length }
+      return {
+        value: new Error(`Redis protocol error: invalid bulk length: ${line}`),
+        next: buffer.length,
+      }
     }
     const payloadEnd = afterLine + length
     if (buffer.length <= payloadEnd) {
@@ -838,7 +860,10 @@ function parseResp(
     const termByte = buffer[payloadEnd] as number
     const termLen = termByte === 0x0d ? 2 : termByte === 0x0a ? 1 : 0
     if (termLen === 0) {
-      return { value: new Error('Redis protocol error: invalid bulk terminator'), next: buffer.length }
+      return {
+        value: new Error('Redis protocol error: invalid bulk terminator'),
+        next: buffer.length,
+      }
     }
     if (buffer.length < payloadEnd + termLen) {
       return null
@@ -853,14 +878,20 @@ function parseResp(
   }
   if (type === '*') {
     if (!/^-?\d+$/.test(line) || Number(line) < -1) {
-      return { value: new Error(`Redis protocol error: invalid array length: ${line}`), next: buffer.length }
+      return {
+        value: new Error(`Redis protocol error: invalid array length: ${line}`),
+        next: buffer.length,
+      }
     }
     const count = Number(line)
     if (count === -1) {
       return { value: null, next: afterLine }
     }
     if (count > MAX_RESP_ARRAY_ITEMS) {
-      return { value: new Error(`Redis protocol error: invalid array length: ${line}`), next: buffer.length }
+      return {
+        value: new Error(`Redis protocol error: invalid array length: ${line}`),
+        next: buffer.length,
+      }
     }
     const items: Array<RespValue> = []
     let cursor = afterLine
@@ -1003,7 +1034,10 @@ class TcpRedisExecutor implements RedisExecutor {
   // on every arrival; `expected` is the byte length of the first
   // incomplete reply when it is cheaply known (bulk/simple), so a
   // large incomplete reply is only materialised once complete.
-  readonly #buffers = new Map<Socket, { chunks: Array<Buffer>; length: number; expected: number | null }>()
+  readonly #buffers = new Map<
+    Socket,
+    { chunks: Array<Buffer>; length: number; expected: number | null }
+  >()
   readonly #waiters: Array<Waiter> = []
   #pending = 0
   #closed = false

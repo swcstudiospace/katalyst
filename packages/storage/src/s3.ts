@@ -81,23 +81,26 @@ function amzDateTime(date: Date): { datetime: string; datestamp: string } {
 }
 
 function xmlUnescape(value: string): string {
-  return value.replace(/&(#(?:[xX][0-9a-fA-F]+|\d+)|lt|gt|quot|apos|amp);/g, (_m, entity: string) => {
-    if (entity === 'lt') return '<'
-    if (entity === 'gt') return '>'
-    if (entity === 'quot') return '"'
-    if (entity === 'apos') return "'"
-    if (entity === 'amp') return '&'
-    // F-8: out-of-range code points are a malformed-response
-    // StorageError, never an uncaught RangeError from fromCodePoint.
-    const codePoint =
-      entity[1] === 'x' || entity[1] === 'X'
-        ? Number.parseInt(entity.slice(2), 16)
-        : Number(entity.slice(1))
-    if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff) {
-      throw new StorageError('s3_error', `S3 list returned an invalid XML entity: &${entity};`)
-    }
-    return String.fromCodePoint(codePoint)
-  })
+  return value.replace(
+    /&(#(?:[xX][0-9a-fA-F]+|\d+)|lt|gt|quot|apos|amp);/g,
+    (_m, entity: string) => {
+      if (entity === 'lt') return '<'
+      if (entity === 'gt') return '>'
+      if (entity === 'quot') return '"'
+      if (entity === 'apos') return "'"
+      if (entity === 'amp') return '&'
+      // F-8: out-of-range code points are a malformed-response
+      // StorageError, never an uncaught RangeError from fromCodePoint.
+      const codePoint =
+        entity[1] === 'x' || entity[1] === 'X'
+          ? Number.parseInt(entity.slice(2), 16)
+          : Number(entity.slice(1))
+      if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff) {
+        throw new StorageError('s3_error', `S3 list returned an invalid XML entity: &${entity};`)
+      }
+      return String.fromCodePoint(codePoint)
+    },
+  )
 }
 
 /** Reject dot-segments/backslash/NUL/slashes in a list prefix (F-16); a trailing slash (partial segment) is allowed. */
@@ -124,7 +127,11 @@ const NS_PREFIX = String.raw`(?:[A-Za-z_][\w.-]*:)?`
  * skip reading those bodies entirely).
  */
 function isS3ErrorDocument(body: string, contentType: string | null): boolean {
-  if (contentType !== null && contentType.trim() !== '' && !contentType.toLowerCase().includes('xml')) {
+  if (
+    contentType !== null &&
+    contentType.trim() !== '' &&
+    !contentType.toLowerCase().includes('xml')
+  ) {
     return false
   }
   const trimmed = body.replace(/^﻿/, '').trimStart()
@@ -147,8 +154,7 @@ function xmlValues(xmlIn: string, tag: string): Array<string> {
     'g',
   )
   const closeRe = new RegExp(`</${ns}${tag}>`)
-  let match: RegExpExecArray | null
-  while ((match = openRe.exec(xmlIn)) !== null) {
+  for (let match = openRe.exec(xmlIn); match !== null; match = openRe.exec(xmlIn)) {
     if (match[1] === '/') {
       values.push('')
       continue
@@ -185,8 +191,7 @@ function xmlContentsKeys(xmlIn: string): Array<string> {
   )
   const closeAtRe = new RegExp(`^</${ns}Contents\\s*>`)
   const keys: Array<string> = []
-  let match: RegExpExecArray | null
-  while ((match = openRe.exec(xmlIn)) !== null) {
+  for (let match = openRe.exec(xmlIn); match !== null; match = openRe.exec(xmlIn)) {
     if (match[1] === '/') continue
     const innerStart = openRe.lastIndex
     let j = innerStart
@@ -233,7 +238,10 @@ class S3Storage implements StorageAdapter {
       options.bucket.includes('\\') ||
       options.bucket.includes('\0')
     ) {
-      throw new StorageError('invalid_bucket', `Invalid S3 bucket: ${JSON.stringify(options.bucket)}`)
+      throw new StorageError(
+        'invalid_bucket',
+        `Invalid S3 bucket: ${JSON.stringify(options.bucket)}`,
+      )
     }
     // Derive the endpoint base and canonical path prefix once, from the
     // URL-normalized (percent-encoded) pathname, so the signed canonical
@@ -272,11 +280,25 @@ class S3Storage implements StorageAdapter {
     const urlPath = `/${encodeRfc3986(bucket)}${key === undefined ? '' : `/${encodeKey(key)}`}`
     const query = options.query ?? {}
     const canonicalQuery = Object.keys(query)
-      .map((name) => ({ name, encName: encodeRfc3986(name), encValue: encodeRfc3986(query[name] ?? '') }))
+      .map((name) => ({
+        name,
+        encName: encodeRfc3986(name),
+        encValue: encodeRfc3986(query[name] ?? ''),
+      }))
       .sort((a, b) =>
-        a.encName < b.encName ? -1 : a.encName > b.encName ? 1
-        : a.encValue < b.encValue ? -1 : a.encValue > b.encValue ? 1
-        : a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+        a.encName < b.encName
+          ? -1
+          : a.encName > b.encName
+            ? 1
+            : a.encValue < b.encValue
+              ? -1
+              : a.encValue > b.encValue
+                ? 1
+                : a.name < b.name
+                  ? -1
+                  : a.name > b.name
+                    ? 1
+                    : 0,
       )
       .map((e) => `${e.encName}=${e.encValue}`)
       .join('&')
@@ -392,8 +414,7 @@ class S3Storage implements StorageAdapter {
     }
     // Prefer server timestamps when the store sends them (F-19);
     // otherwise fall back to the client clock.
-    const serverDate =
-      response.headers.get('last-modified') ?? response.headers.get('date')
+    const serverDate = response.headers.get('last-modified') ?? response.headers.get('date')
     const parsedServerDate = serverDate ? new Date(serverDate) : new Date(Number.NaN)
     return {
       key,
@@ -448,12 +469,22 @@ class S3Storage implements StorageAdapter {
       // (A CDATA key literally containing '<Error>' is fine here:
       // the anchored check above and the root check do not fire.)
       const rootTrimmed = xml.replace(/^﻿/, '').trimStart()
-      if (!new RegExp(String.raw`^(<\?xml[^>]*\?>\s*)?<${NS_PREFIX}ListBucketResult(?:\s[^>]*)?>`).test(rootTrimmed)) {
-        throw new StorageError('s3_error', `S3 list failed: malformed ListBucketResult: ${xml.slice(0, 200)}`)
+      if (
+        !new RegExp(
+          String.raw`^(<\?xml[^>]*\?>\s*)?<${NS_PREFIX}ListBucketResult(?:\s[^>]*)?>`,
+        ).test(rootTrimmed)
+      ) {
+        throw new StorageError(
+          's3_error',
+          `S3 list failed: malformed ListBucketResult: ${xml.slice(0, 200)}`,
+        )
       }
       const isTruncatedValues = xmlValues(xml, 'IsTruncated')
       if (isTruncatedValues.length === 0) {
-        throw new StorageError('s3_error', 'S3 list returned a ListBucketResult without IsTruncated')
+        throw new StorageError(
+          's3_error',
+          'S3 list returned a ListBucketResult without IsTruncated',
+        )
       }
       keys.push(...xmlContentsKeys(xml))
       const truncated = isTruncatedValues[0]?.trim() === 'true'

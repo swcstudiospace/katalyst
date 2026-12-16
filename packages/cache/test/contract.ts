@@ -132,7 +132,11 @@ export function describeCacheContract(
         await new Promise((resolve) => setTimeout(resolve, 5))
         return 'computed'
       }
-      await Promise.all([cache.getOrSet('k', factory), cache.getOrSet('k', factory), cache.getOrSet('k', factory)])
+      await Promise.all([
+        cache.getOrSet('k', factory),
+        cache.getOrSet('k', factory),
+        cache.getOrSet('k', factory),
+      ])
       expect(calls).toBe(1)
       expect(cache.stats()).toMatchObject({ misses: 1, hits: 0 })
       expect(await cache.getOrSet('k', factory)).toBe('computed')
@@ -143,8 +147,14 @@ export function describeCacheContract(
       const { cache } = make()
       let calls = 0
       let release!: () => void
-      const gate = new Promise<void>((resolve) => { release = resolve })
-      const factory = async () => { calls += 1; await gate; return 'computed' }
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const factory = async () => {
+        calls += 1
+        await gate
+        return 'computed'
+      }
       const pending = Promise.all([cache.getOrSet('k', factory), cache.getOrSet('k', factory)])
       await new Promise((r) => setTimeout(r, 5))
       expect(await cache.delete('k')).toBe(false)
