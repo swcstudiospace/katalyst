@@ -213,6 +213,10 @@ describe('s3 adapter signing', () => {
     const noTruncated: S3Fetch = () => Promise.resolve(response(200, '<ListBucketResult><Contents><Key>a</Key></Contents></ListBucketResult>', { 'content-type': 'application/xml' }))
     const s4 = createS3Storage({ bucket: 'b', region: 'us-east-1', accessKeyId: 'k', secretAccessKey: 's', fetch: noTruncated })
     await expect(s4.list()).rejects.toMatchObject({ code: 's3_error' })
+    // F-6: only <Key> under <Contents> is an object key.
+    const strayKey: S3Fetch = () => Promise.resolve(response(200, '<ListBucketResult><Key>phantom</Key><IsTruncated>false</IsTruncated><Contents><Key>real</Key></Contents><Extension><Key>also-phantom</Key></Extension></ListBucketResult>', { 'content-type': 'application/xml' }))
+    const s5 = createS3Storage({ bucket: 'b', region: 'us-east-1', accessKeyId: 'k', secretAccessKey: 's', fetch: strayKey })
+    await expect(s5.list()).resolves.toEqual(['real'])
   })
 
   it('encodes bucket and includes endpoint prefix in signed path (F-8)', async () => {

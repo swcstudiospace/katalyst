@@ -373,8 +373,10 @@ describe('review regressions (Round 1)', () => {
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE a ?? b AND c = ?')).toBe(
       'SELECT * FROM t WHERE a ? b AND c = $1',
     )
+    // F-5: an unquoted identifier operand does not prove the JSONB
+    // operator — bare ? binds ($1), and ?? is the column-operand escape.
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE a ? b AND c = ?')).toBe(
-      'SELECT * FROM t WHERE a ? b AND c = $1',
+      'SELECT * FROM t WHERE a $1 b AND c = $2',
     )
     const numeric = Buffer.from(JSON.stringify({ v: '42', t: 'string' }), 'utf8').toString(
       'base64url',
@@ -433,7 +435,7 @@ describe('review regressions (Round 1)', () => {
   it('nested success aborts at boundary when session broke inside (F-4); bare ? ambiguity documented (F-8)', async () => {
     expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ? 'key' AND a = ?")).toBe("SELECT * FROM t WHERE data ? 'key' AND a = $1")
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ? ?')).toBe('SELECT * FROM t WHERE data ? $1')
-    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a ? b AND c = ?')).toBe('SELECT * FROM t WHERE a ? b AND c = $1')
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a ? b AND c = ?')).toBe('SELECT * FROM t WHERE a $1 b AND c = $2')
     const calls: Array<string> = []
     const client: PostgresClient = {
       query: (text) => {

@@ -176,6 +176,44 @@ function xmlValues(xmlIn: string, tag: string): Array<string> {
   return values
 }
 
+/** Keys scoped to `<Contents>` elements only (F-6): stray `<Key>` elements elsewhere (error/extension payloads) are not object keys. CDATA sections are skipped while scanning for `</Contents>` so a key containing that text cannot truncate a segment. */
+function xmlContentsKeys(xmlIn: string): Array<string> {
+  const ns = `(?:[A-Za-z_][\\w.-]*:)?`
+  const openRe = new RegExp(
+    `<${ns}Contents(?:\\s+[A-Za-z_:][\\w:.-]*(?:\\s*=\\s*(?:"[^"]*"|'[^']*'))?)*\\s*(/?)>`,
+    'g',
+  )
+  const closeAtRe = new RegExp(`^</${ns}Contents\\s*>`)
+  const keys: Array<string> = []
+  let match: RegExpExecArray | null
+  while ((match = openRe.exec(xmlIn)) !== null) {
+    if (match[1] === '/') continue
+    const innerStart = openRe.lastIndex
+    let j = innerStart
+    let innerEnd = -1
+    let closeLen = 0
+    while (j < xmlIn.length) {
+      if (xmlIn.startsWith('<![CDATA[', j)) {
+        const end = xmlIn.indexOf(']]>', j + 9)
+        if (end === -1) break
+        j = end + 3
+        continue
+      }
+      const close = closeAtRe.exec(xmlIn.slice(j))
+      if (close) {
+        innerEnd = j
+        closeLen = close[0].length
+        break
+      }
+      j += 1
+    }
+    if (innerEnd === -1) break
+    keys.push(...xmlValues(xmlIn.slice(innerStart, innerEnd), 'Key'))
+    openRe.lastIndex = innerEnd + closeLen
+  }
+  return keys
+}
+
 class S3Storage implements StorageAdapter {
   readonly #options: Required<Omit<S3StorageOptions, 'sessionToken' | 'capabilitySecret'>>
   readonly #fetch: S3Fetch
@@ -266,7 +304,8 @@ class S3Storage implements StorageAdapter {
     // Case-insensitive dedupe (F-13): a caller `Host`/`HOST` must not
     // duplicate the signed `host`; the endpoint host is authoritative.
     for (const [name, value] of Object.entries(options.headers ?? {})) {
-      const lower = name.toLowerCase()
+      const lower = name.trim().toLowerCase()
+      if (lower === '') continue
       // Transmit exactly the normalized value that is signed (F-17).
       if (lower !== 'host') headers[lower] = value.trim().replace(/\s+/g, ' ')
     }
@@ -416,7 +455,7 @@ class S3Storage implements StorageAdapter {
       if (isTruncatedValues.length === 0) {
         throw new StorageError('s3_error', 'S3 list returned a ListBucketResult without IsTruncated')
       }
-      keys.push(...xmlValues(xml, 'Key'))
+      keys.push(...xmlContentsKeys(xml))
       const truncated = isTruncatedValues[0]?.trim() === 'true'
       continuation = xmlValues(xml, 'NextContinuationToken')[0]?.trim()
       if (!truncated) {

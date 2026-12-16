@@ -271,14 +271,19 @@ export function toPostgresPlaceholders(sql: string): string {
       // is not a JSONB operand (F-5).
       const operandWord = /^[A-Za-z_][A-Za-z0-9_]*/.exec(sql.slice(operandAt))?.[0]?.toUpperCase() ?? ''
       const operandIsKeyword = CLAUSE_KEYWORDS.has(operandWord)
+      // Only a quoted literal, a following placeholder/'(', or an
+      // operator suffix proves the JSONB operator (F-5). An
+      // unquoted identifier/numeric operand is a placeholder bind
+      // (`a ? b` -> `a $1 b`); write JSONB-existence against a
+      // column/key parameter with the `??` escape (`data ?? key`),
+      // so bind parameters can never be silently consumed.
       const hasOperand =
         !operandIsKeyword &&
         (operand === "'" ||
           operand === '"' ||
           operand === '?' ||
           operand === '(' ||
-          /[A-Za-z_$]/.test(operand) ||
-          /[0-9]/.test(operand))
+          (operand === '$' && skipDollarQuotedEnd(sql, operandAt) !== -1))
       const hasOpSuffix = operand === '|' || operand === '&' || operand === '@'
       if (
         !prevWasPlaceholder &&

@@ -220,9 +220,9 @@ class RedisCacheImpl implements RedisCache {
 
   async #remove(key: string, envelope?: Envelope): Promise<boolean> {
     // Corrupt-tolerant (F-7): a corrupt envelope must still be
-    // DEL-able (clear()/delete()/invalidateTag), even though reads
-    // (#live/get/has) surface the corruption. Its tags are unknown,
-    // so only the always-DEL + own-index cleanup below applies.
+    // DEL-able (clear()/delete()/invalidateTag, and delete-on-read
+    // in #live). Its tags are unknown, so only the always-DEL +
+    // own-index cleanup below applies.
     const env = envelope ?? (await this.#readRaw(key).catch(() => undefined))
     const deleted = asNumber(await this.#cmd('DEL', this.#entryKey(key))) > 0
     await this.#cmd('ZREM', this.#lruKey, key)
@@ -232,9 +232,18 @@ class RedisCacheImpl implements RedisCache {
     return deleted
   }
 
-  /** Fetch a live envelope, sweeping (and counting) it if expired. */
+  /** Fetch a live envelope, sweeping (and counting) it if expired. A corrupt envelope is a miss: delete it on read (F-1) so one bad key cannot permanently break get()/has() for that key. */
   async #live(key: string): Promise<Envelope | undefined> {
-    const env = await this.#readRaw(key)
+    let env: Envelope | undefined
+    try {
+      env = await this.#readRaw(key)
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('is corrupt')) {
+        await this.#remove(key)
+        return undefined
+      }
+      throw error
+    }
     if (env === undefined) {
       await this.#purgeStaleMembership(key)
       return undefined
@@ -338,9 +347,7 @@ class RedisCacheImpl implements RedisCache {
       // live entry via an explicit dead set is a delete, not an expiry.
       const old = await this.#readRaw(key).catch(() => undefined)
       await this.#remove(key, old)
-      if (old === undefined) {
-        await this.#purgeStaleMembership(key)
-      } else if (old.e !== null && old.e <= this.#clock.now()) {
+      if (old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
         this.#expirations += 1
       }
       return
@@ -364,10 +371,8 @@ class RedisCacheImpl implements RedisCache {
     const old = await this.#readRaw(key).catch(() => undefined)
     if (this.#maxEntries <= 0) {
       // Capacity zero stores nothing: reuse the already-read envelope (F-2).
+      // #remove already purges own-index membership (F-3).
       await this.#remove(key, old)
-      if (old === undefined) {
-        await this.#purgeStaleMembership(key)
-      }
       return
     }
     const staleTags = (old?.t ?? []).filter((tag) => !tags.includes(tag))
@@ -407,13 +412,25 @@ class RedisCacheImpl implements RedisCache {
   }
 
   async delete(key: string): Promise<boolean> {
-    // Explicit removal DELs a corrupt entry (F-7) even though
-    // reads surface its corruption.
-    const env = await this.#live(key).catch(() => null)
-    if (env === null) {
-      return this.#remove(key)
+    // Explicit removal DELs a corrupt entry (F-7) and reports it
+    // removed, even though #live now treats corruption as a
+    // delete-on-read miss for get()/has().
+    let env: Envelope | undefined
+    try {
+      env = await this.#readRaw(key)
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('is corrupt')) {
+        return this.#remove(key)
+      }
+      throw error
     }
     if (env === undefined) {
+      await this.#purgeStaleMembership(key)
+      return false
+    }
+    if (env.e !== null && env.e <= this.#clock.now()) {
+      await this.#remove(key, env)
+      this.#expirations += 1
       return false
     }
     return this.#remove(key, env)
@@ -433,7 +450,15 @@ class RedisCacheImpl implements RedisCache {
     // polls (including over an expired entry) count nothing and
     // purge nothing. Expiry is observed and counted once by the
     // next real get()/set() that encounters the dead entry.
-    const env = await this.#readRaw(key)
+    let env: Envelope | undefined
+    try {
+      env = await this.#readRaw(key)
+    } catch (error) {
+      // Corrupt entry is a miss for getOrSet (F-1): the leader's
+      // store overwrites it. Stay side-effect-free here (no DEL).
+      if (error instanceof Error && error.message.includes('is corrupt')) return { found: false }
+      throw error
+    }
     if (env === undefined) return { found: false }
     if (env.e !== null && env.e <= this.#clock.now()) return { found: false }
     // Polling callers pass touch:false (F-4): repeated polls must
@@ -885,7 +910,11 @@ function expectedReplyBytes(buffer: Buffer, start: number): number | null {
     const length = Number(line)
     if (length === -1) return afterLine
     if (length < -1 || length > MAX_RESP_BULK_BYTES) return null
-    return afterLine + length + 2
+    // Minimum terminator (F-4): bare-LF servers use 1 byte, CRLF
+    // uses 2. Returning +1 lets #onData reparse as soon as a
+    // bare-LF reply is complete; for CRLF, parseResp returns null
+    // on the lone '\r' and the next chunk completes it.
+    return afterLine + length + 1
   }
   return null
 }

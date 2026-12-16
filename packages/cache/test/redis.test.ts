@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@rstest/core'
+import { createServer } from 'node:net'
 import { createRedisCache, createRedisExecutor, type RedisExecutor } from '../src/index'
 import { createFakeClock, describeCacheContract } from './contract'
 
@@ -310,6 +311,37 @@ describe('redis corrupt entries (F-7)', () => {
     await executor.execute(['SET', entryKey('bad'), 'not-json{'])
     await expect(cache.delete('bad')).resolves.toBe(true)
     expect(await executor.execute(['GET', entryKey('bad')])).toBeNull()
+    // F-1: reads are delete-on-read misses, not permanent throws.
+    await executor.execute(['SET', entryKey('bad'), 'not-json{'])
+    expect(await cache.get('bad')).toBeUndefined()
+    expect(await executor.execute(['GET', entryKey('bad')])).toBeNull()
+    await executor.execute(['SET', entryKey('bad'), 'not-json{'])
+    expect(await cache.has('bad')).toBe(false)
+    expect(await executor.execute(['GET', entryKey('bad')])).toBeNull()
+    await executor.execute(['SET', entryKey('bad'), 'not-json{'])
+    expect(await cache.getOrSet('bad', () => 'recovered')).toBe('recovered')
+  })
+})
+
+describe('tcp redis executor bare-LF bulk replies (F-4)', () => {
+  it('parses a split bare-LF bulk reply without waiting for a phantom CRLF byte', async () => {
+    const server = createServer((socket) => {
+      socket.once('data', () => {
+        socket.write('$5\nhel')
+        setTimeout(() => socket.write('lo\n'), 10)
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('no test server address')
+    const executor = createRedisExecutor({ host: '127.0.0.1', port: address.port, commandTimeoutMs: 2000 })
+    try {
+      const value = await executor.execute(['PING'])
+      expect(Buffer.from(value as Uint8Array).toString('utf8')).toBe('hello')
+    } finally {
+      await executor.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
   })
 })
 
