@@ -503,8 +503,7 @@ class S3Storage implements StorageAdapter {
       putContentType.trim() === '' ||
       putContentType.toLowerCase().includes('xml')
     const declaredLength = Number(response.headers.get('content-length'))
-    const bodyTooLargeToProbe =
-      Number.isFinite(declaredLength) && declaredLength > 64 * 1024
+    const bodyTooLargeToProbe = Number.isFinite(declaredLength) && declaredLength > 64 * 1024
     if (looksXml && !bodyTooLargeToProbe) {
       let putBody: string | undefined
       try {
