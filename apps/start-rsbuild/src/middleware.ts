@@ -43,9 +43,11 @@ export const csrfMiddleware = createMiddleware({ type: 'request' }).server(
     if (sessionKey !== null && request.method.toUpperCase() === 'GET') {
       const existing = readCookie(request.headers.get('cookie'), csrf.cookieName)
       if (existing === undefined || !csrf.verify(existing, sessionKey)) {
+        const secure =
+          new URL(request.url).protocol === 'https:' || process.env.NODE_ENV === 'production'
         result.response.headers.append(
           'set-cookie',
-          `${csrf.cookieName}=${encodeURIComponent(csrf.issue(sessionKey))}; Path=/; SameSite=Lax`,
+          `${csrf.cookieName}=${encodeURIComponent(csrf.issue(sessionKey))}; Path=/; SameSite=Lax${secure ? '; Secure' : ''}`,
         )
       }
     }

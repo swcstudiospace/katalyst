@@ -69,18 +69,51 @@ function serialize(data: unknown, name: string): string {
       `Job "${name}" data must be JSON-serialisable for the persistent queue`,
     )
   }
-  const walk = (value: unknown): void => {
+  const seen = new Set<object>()
+  const walk = (value: unknown, root = false): void => {
     const kind = typeof value
-    if (kind === 'function' || kind === 'symbol' || kind === 'bigint') {
+    if (
+      kind === 'function' ||
+      kind === 'symbol' ||
+      kind === 'bigint' ||
+      (kind === 'undefined' && !root)
+    ) {
+      reject()
+    }
+    if (kind === 'number' && !Number.isFinite(value as number)) {
       reject()
     }
     if (value !== null && kind === 'object') {
-      for (const child of Object.values(value as Record<string, unknown>)) {
-        walk(child)
+      if (seen.has(value)) {
+        reject()
+      }
+      const isArray = Array.isArray(value)
+      const proto = Object.getPrototypeOf(value)
+      if (!isArray && proto !== Object.prototype && proto !== null) {
+        reject()
+      }
+      seen.add(value)
+      try {
+        if (isArray) {
+          for (let i = 0; i < (value as unknown[]).length; i += 1) {
+            walk((value as unknown[])[i])
+          }
+        } else {
+          for (const child of Object.values(value as Record<string, unknown>)) {
+            walk(child)
+          }
+        }
+      } finally {
+        seen.delete(value)
       }
     }
   }
-  walk(data)
+  try {
+    walk(data, true)
+  } catch (error) {
+    if (error instanceof JobError) throw error
+    reject()
+  }
   let text: string | undefined
   try {
     text = JSON.stringify(data)
@@ -334,6 +367,7 @@ class SqliteJobQueue implements PersistentJobQueue {
   }
 
   dispose(): void {
+    this.#closed = true
     if (this.#timer !== undefined) {
       clearInterval(this.#timer)
       this.#timer = undefined
@@ -358,17 +392,21 @@ class SqliteJobQueue implements PersistentJobQueue {
       const schedule = parseCron(row.expression)
       const options = row.options === null ? undefined : (JSON.parse(row.options) as EnqueueOptions)
       let nextAt = row.next_at
+      let latestFireAt: number | undefined
       while (nextAt <= now) {
-        const fireAt = nextAt
-        nextAt = nextCronTime(schedule, new Date(fireAt)).getTime()
+        latestFireAt = nextAt
+        nextAt = nextCronTime(schedule, new Date(nextAt)).getTime()
+      }
+      // Coalesce all missed occurrences into one job at the latest fire time.
+      if (latestFireAt !== undefined) {
         this.#insertJob({
           name: row.name,
           dataText: row.data,
           attempts: 0,
           maxAttempts: options?.maxAttempts ?? 3,
           backoffMs: options?.backoffMs ?? 1000,
-          runAt: fireAt,
-          enqueuedAt: fireAt,
+          runAt: latestFireAt,
+          enqueuedAt: latestFireAt,
         })
       }
       this.#db.prepare('UPDATE katalyst_schedules SET next_at = ? WHERE n = ?').run(nextAt, row.n)
@@ -378,6 +416,9 @@ class SqliteJobQueue implements PersistentJobQueue {
   async #pump(): Promise<void> {
     let executions = 0
     for (;;) {
+      if (this.#disposed) {
+        return
+      }
       this.#fireSchedules()
       const now = this.#clock.now()
       const row = this.#db

@@ -22,6 +22,11 @@ export const serverEnvSchema = v.object({
     v.pipe(v.string(), v.regex(/^\d+$/, 'RATE_LIMIT_PER_MINUTE must be a positive integer')),
     '120',
   ),
+  // Trusted proxies appending X-Forwarded-For. 0 (default) ignores the header.
+  TRUSTED_PROXY_HOPS: v.optional(
+    v.pipe(v.string(), v.regex(/^\d+$/, 'TRUSTED_PROXY_HOPS must be a non-negative integer')),
+    '0',
+  ),
 })
 
 export async function loadServerEnv() {

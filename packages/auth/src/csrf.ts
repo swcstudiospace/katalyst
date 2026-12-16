@@ -152,7 +152,11 @@ export function readCookie(
   for (const part of cookieHeader.split(';')) {
     const [rawName = '', ...rest] = part.split('=')
     if (rawName.trim() === name) {
-      return decodeURIComponent(rest.join('=').trim())
+      try {
+        return decodeURIComponent(rest.join('=').trim())
+      } catch {
+        return undefined
+      }
     }
   }
   return undefined

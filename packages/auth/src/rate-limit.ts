@@ -30,6 +30,13 @@ export class RateLimitError extends AuthError {
 export interface RateLimitStore {
   get<T>(key: string): Promise<T | undefined>
   set<T>(key: string, value: T, options?: { ttlMs?: number }): Promise<void>
+  /**
+   * Atomic increment-and-read for the fixed window. Stores that can
+   * do this (e.g. Redis `INCR` + expiry) should implement it so
+   * concurrent `check` calls cannot lose counts across processes;
+   * without it the limiter serialises per key within this process.
+   */
+  increment?(key: string, windowMs: number, nowMs: number): Promise<WindowCounter>
 }
 
 export interface RateLimiterOptions {
@@ -93,6 +100,25 @@ class MemoryStore implements RateLimitStore {
     })
     return Promise.resolve()
   }
+
+  increment(key: string, windowMs: number, nowMs: number): Promise<WindowCounter> {
+    // Synchronous read-modify-write: no await between read and write,
+    // so concurrent callers on this store cannot interleave.
+    const entry = this.#entries.get(key)
+    let counter: WindowCounter
+    if (
+      entry === undefined ||
+      entry.expiresAt <= nowMs ||
+      (entry.value as WindowCounter).resetAt <= nowMs
+    ) {
+      counter = { count: 1, resetAt: nowMs + windowMs }
+    } else {
+      const existing = entry.value as WindowCounter
+      counter = { count: existing.count + 1, resetAt: existing.resetAt }
+    }
+    this.#entries.set(key, { value: counter, expiresAt: counter.resetAt })
+    return Promise.resolve(counter)
+  }
 }
 
 class Limiter implements RateLimiter {
@@ -101,6 +127,7 @@ class Limiter implements RateLimiter {
   readonly #store: RateLimitStore
   readonly #prefix: string
   readonly #now: () => Date
+  readonly #locks = new Map<string, Promise<void>>()
 
   constructor(options: RateLimiterOptions) {
     if (!Number.isInteger(options.limit) || options.limit < 1) {
@@ -121,15 +148,7 @@ class Limiter implements RateLimiter {
     const storeKey = `${this.#prefix}${key}`
     let counter: WindowCounter
     try {
-      const existing = await this.#store.get<WindowCounter>(storeKey)
-      if (existing === undefined || existing.resetAt <= nowMs) {
-        counter = { count: 1, resetAt: nowMs + this.#windowMs }
-      } else {
-        counter = { count: existing.count + 1, resetAt: existing.resetAt }
-      }
-      await this.#store.set(storeKey, counter, {
-        ttlMs: Math.max(1, counter.resetAt - nowMs),
-      })
+      counter = await this.#increment(storeKey, nowMs)
     } catch {
       // Fail closed: an uncountable request is a denied request.
       return {
@@ -147,6 +166,38 @@ class Limiter implements RateLimiter {
       remaining: Math.max(0, this.#limit - counter.count),
       retryAfterMs: allowed ? 0 : Math.max(0, counter.resetAt - nowMs),
       resetAt: counter.resetAt,
+    }
+  }
+
+  async #increment(storeKey: string, nowMs: number): Promise<WindowCounter> {
+    if (this.#store.increment) {
+      return this.#store.increment(storeKey, this.#windowMs, nowMs)
+    }
+    // Fallback for get/set-only stores: serialise per key in-process
+    // so concurrent checks cannot read the same count.
+    const previous = this.#locks.get(storeKey) ?? Promise.resolve()
+    let release!: () => void
+    const mine = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const chained = previous.then(() => mine)
+    this.#locks.set(storeKey, chained)
+    try {
+      await previous
+      const existing = await this.#store.get<WindowCounter>(storeKey)
+      const counter =
+        existing === undefined || existing.resetAt <= nowMs
+          ? { count: 1, resetAt: nowMs + this.#windowMs }
+          : { count: existing.count + 1, resetAt: existing.resetAt }
+      await this.#store.set(storeKey, counter, {
+        ttlMs: Math.max(1, counter.resetAt - nowMs),
+      })
+      return counter
+    } finally {
+      release()
+      if (this.#locks.get(storeKey) === chained) {
+        this.#locks.delete(storeKey)
+      }
     }
   }
 

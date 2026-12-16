@@ -74,15 +74,31 @@ export function csrfRequestAllowed(request: Request): boolean {
   })
 }
 
-/** Rate-limit identity: session first, then the first forwarded hop. */
+/** Trusted proxy hops from the right of X-Forwarded-For (0 = header untrusted). */
+function trustedProxyHops(): number {
+  const parsed = Number(process.env.TRUSTED_PROXY_HOPS ?? '0')
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : 0
+}
+
+/**
+ * Rate-limit identity: session first, else the client hop left of
+ * the trusted proxies. X-Forwarded-For is client-controlled unless a
+ * trusted proxy overwrites/appends it, so it is ignored unless
+ * TRUSTED_PROXY_HOPS is set; the leftmost entry is never trusted.
+ */
 export function rateLimitKey(request: Request): string {
   const session = csrfSessionKey(request)
   if (session !== null) {
     return `session:${session}`
   }
+  const hops = trustedProxyHops()
+  if (hops === 0) {
+    return 'anonymous'
+  }
   const forwarded = request.headers.get('x-forwarded-for')
-  const firstHop = forwarded?.split(',')[0]?.trim()
-  return firstHop ? `ip:${firstHop}` : 'anonymous'
+  const parts = forwarded?.split(',').map((part) => part.trim()).filter(Boolean) ?? []
+  const client = parts[parts.length - 1 - hops]
+  return client ? `ip:${client}` : 'anonymous'
 }
 
 export { rateLimitHeaders, readCookie }

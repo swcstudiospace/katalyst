@@ -275,9 +275,13 @@ class InProcessJobQueue implements JobQueue {
     }
     const now = this.#clock.now()
     for (const entry of this.#schedules) {
+      let latestFireAt: number | undefined
       while (entry.nextAt <= now) {
-        const fireAt = entry.nextAt
-        entry.nextAt = nextCronTime(entry.schedule, new Date(fireAt)).getTime()
+        latestFireAt = entry.nextAt
+        entry.nextAt = nextCronTime(entry.schedule, new Date(entry.nextAt)).getTime()
+      }
+      // Coalesce all missed occurrences into one job at the latest fire time.
+      if (latestFireAt !== undefined) {
         this.#counter += 1
         this.#seq += 1
         this.#entries.push({
@@ -287,9 +291,9 @@ class InProcessJobQueue implements JobQueue {
           attempts: 0,
           maxAttempts: entry.options?.maxAttempts ?? 3,
           backoffMs: entry.options?.backoffMs ?? 1000,
-          runAt: fireAt,
+          runAt: latestFireAt,
           seq: this.#seq,
-          enqueuedAt: fireAt,
+          enqueuedAt: latestFireAt,
         })
       }
     }

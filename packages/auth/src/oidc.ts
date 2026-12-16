@@ -99,6 +99,8 @@ class Verifier implements OidcVerifier {
   #jwksUri: string | undefined
   #keys: Map<string, Jwk> | undefined
   #keysFetchedAt = 0
+  #keysInflight: Promise<Map<string, Jwk>> | undefined
+  #lastKidMissRefreshAt = 0
 
   constructor(options: OidcVerifierOptions) {
     this.#issuer = options.issuer.replace(/\/$/, '')
@@ -115,14 +117,20 @@ class Verifier implements OidcVerifier {
     if (this.#jwksUri) {
       return this.#jwksUri
     }
-    const response = await this.#fetch(`${this.#issuer}/.well-known/openid-configuration`)
-    if (!response.ok) {
-      throw new OidcError(
-        'oidc_discovery_failed',
-        `OIDC discovery failed with HTTP ${response.status}`,
-      )
+    let config: { jwks_uri?: unknown }
+    try {
+      const response = await this.#fetch(`${this.#issuer}/.well-known/openid-configuration`)
+      if (!response.ok) {
+        throw new OidcError(
+          'oidc_discovery_failed',
+          `OIDC discovery failed with HTTP ${response.status}`,
+        )
+      }
+      config = (await response.json()) as { jwks_uri?: unknown }
+    } catch (error) {
+      if (error instanceof OidcError) throw error
+      throw new OidcError('oidc_discovery_failed', 'OIDC discovery request failed')
     }
-    const config = (await response.json()) as { jwks_uri?: unknown }
     if (typeof config.jwks_uri !== 'string') {
       throw new OidcError('oidc_discovery_failed', 'OIDC discovery document has no jwks_uri')
     }
@@ -135,33 +143,58 @@ class Verifier implements OidcVerifier {
     if (!force && this.#keys && nowMs - this.#keysFetchedAt < this.#cacheTtlMs) {
       return this.#keys
     }
-    const uri = await this.#discoverJwksUri()
-    const response = await this.#fetch(uri)
-    if (!response.ok) {
-      throw new OidcError('oidc_jwks_failed', `JWKS fetch failed with HTTP ${response.status}`)
+    if (this.#keysInflight) {
+      return this.#keysInflight
     }
-    const body = (await response.json()) as { keys?: unknown }
-    if (!Array.isArray(body.keys)) {
-      throw new OidcError('oidc_jwks_failed', 'JWKS document has no keys array')
-    }
-    const keys = new Map<string, Jwk>()
-    for (const key of body.keys as Array<Jwk>) {
-      if (typeof key.kid === 'string' && (key.use === undefined || key.use === 'sig')) {
-        keys.set(key.kid, key)
+    const inflight = (async (): Promise<Map<string, Jwk>> => {
+      let body: { keys?: unknown }
+      try {
+        const uri = await this.#discoverJwksUri()
+        const response = await this.#fetch(uri)
+        if (!response.ok) {
+          throw new OidcError('oidc_jwks_failed', `JWKS fetch failed with HTTP ${response.status}`)
+        }
+        body = (await response.json()) as { keys?: unknown }
+      } catch (error) {
+        if (error instanceof OidcError) throw error
+        throw new OidcError('oidc_jwks_failed', 'JWKS request failed')
+      }
+      if (!Array.isArray(body.keys)) {
+        throw new OidcError('oidc_jwks_failed', 'JWKS document has no keys array')
+      }
+      const keys = new Map<string, Jwk>()
+      for (const key of body.keys as Array<Jwk>) {
+        if (typeof key.kid === 'string' && (key.use === undefined || key.use === 'sig')) {
+          keys.set(key.kid, key)
+        }
+      }
+      this.#keys = keys
+      this.#keysFetchedAt = this.#now().getTime()
+      return keys
+    })()
+    this.#keysInflight = inflight
+    try {
+      return await inflight
+    } finally {
+      if (this.#keysInflight === inflight) {
+        this.#keysInflight = undefined
       }
     }
-    this.#keys = keys
-    this.#keysFetchedAt = nowMs
-    return keys
   }
 
   async #keyFor(kid: string): Promise<Jwk> {
     let keys = await this.#loadKeys(false)
     let key = keys.get(kid)
     if (key === undefined) {
-      // Unknown kid: the provider may have rotated — refetch once.
-      keys = await this.#loadKeys(true)
-      key = keys.get(kid)
+      // Unknown kid: provider may have rotated — refetch, but at most
+      // once per 30s (coalesced in #loadKeys) so novel-kid spam cannot
+      // force an upstream fetch per request.
+      const nowMs = this.#now().getTime()
+      if (nowMs - this.#lastKidMissRefreshAt >= 30_000) {
+        this.#lastKidMissRefreshAt = nowMs
+        keys = await this.#loadKeys(true)
+        key = keys.get(kid)
+      }
     }
     if (key === undefined) {
       throw new OidcError('oidc_unknown_kid', `No JWKS key with kid "${kid}"`)
@@ -193,15 +226,20 @@ class Verifier implements OidcVerifier {
     }
     const signature = Buffer.from(signatureSegment, 'base64url')
     const signingInput = Buffer.from(`${encodedHeader}.${encodedClaims}`, 'utf8')
-    const verified =
-      alg === 'RS256'
-        ? cryptoVerify('RSA-SHA256', signingInput, publicKey, signature)
-        : cryptoVerify(
-            'SHA256',
-            signingInput,
-            { key: publicKey, dsaEncoding: 'ieee-p1363' },
-            signature,
-          )
+    let verified: boolean
+    try {
+      verified =
+        alg === 'RS256'
+          ? cryptoVerify('RSA-SHA256', signingInput, publicKey, signature)
+          : cryptoVerify(
+              'SHA256',
+              signingInput,
+              { key: publicKey, dsaEncoding: 'ieee-p1363' },
+              signature,
+            )
+    } catch {
+      throw new OidcError('oidc_bad_signature', 'ID token signature verification failed')
+    }
     if (!verified) {
       throw new OidcError('oidc_bad_signature', 'ID token signature verification failed')
     }
@@ -215,7 +253,7 @@ class Verifier implements OidcVerifier {
     if (!audiences.includes(this.#audience)) {
       throw new OidcError('oidc_bad_audience', 'ID token audience does not include this client')
     }
-    if (audiences.length > 1 && claims.azp !== undefined && claims.azp !== this.#audience) {
+    if (audiences.length > 1 && claims.azp !== this.#audience) {
       throw new OidcError('oidc_bad_azp', 'ID token azp does not match this client')
     }
     if (typeof claims.exp !== 'number' || nowSec > claims.exp + tolerance) {

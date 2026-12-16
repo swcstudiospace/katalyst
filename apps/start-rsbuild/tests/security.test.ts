@@ -47,11 +47,31 @@ describe('csrf session binding', () => {
 })
 
 describe('rate limit identity', () => {
-  it('prefers session, then first forwarded hop, then anonymous', () => {
+  it('prefers session, ignores untrusted X-Forwarded-For, then anonymous', () => {
     expect(rateLimitKey(request({ cookie: SESSION }))).toBe('session:session-123')
+    // Untrusted by default: a client-supplied XFF must not key the bucket.
     expect(rateLimitKey(request({ headers: { 'x-forwarded-for': '203.0.113.7, 10.0.0.1' } }))).toBe(
-      'ip:203.0.113.7',
+      'anonymous',
     )
     expect(rateLimitKey(request())).toBe('anonymous')
+    const previous = process.env.TRUSTED_PROXY_HOPS
+    process.env.TRUSTED_PROXY_HOPS = '1'
+    try {
+      // One trusted proxy appended 10.0.0.1; the client hop is left of it.
+      expect(rateLimitKey(request({ headers: { 'x-forwarded-for': '192.0.2.1, 10.0.0.1' } }))).toBe(
+        'ip:192.0.2.1',
+      )
+    } finally {
+      if (previous === undefined) delete process.env.TRUSTED_PROXY_HOPS
+      else process.env.TRUSTED_PROXY_HOPS = previous
+    }
+  })
+
+  it('does not 500 on a malformed percent-escape in the csrf cookie', () => {
+    expect(
+      csrfRequestAllowed(
+        request({ method: 'POST', cookie: `${SESSION}; ${csrf.cookieName}=%E0%A4%A` }),
+      ),
+    ).toBe(false)
   })
 })

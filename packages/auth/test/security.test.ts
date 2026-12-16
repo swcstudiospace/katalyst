@@ -56,6 +56,7 @@ describe('csrf protection', () => {
     expect(timed.verify(token, 'k')).toBe(false)
     expect(readCookie('a=1; katalyst-csrf=tok%20en; b=2', 'katalyst-csrf')).toBe('tok en')
     expect(readCookie(undefined, 'katalyst-csrf')).toBeUndefined()
+    expect(readCookie('katalyst-csrf=%E0%A4%A', 'katalyst-csrf')).toBeUndefined()
   })
 })
 
@@ -76,6 +77,12 @@ describe('rate limiter', () => {
     expect((await limiter.check('ip:2')).allowed).toBe(true)
     now = new Date(now.getTime() + 10_000)
     expect((await limiter.check('ip:1')).allowed).toBe(true)
+  })
+
+  it('counts concurrent checks atomically', async () => {
+    const limiter = createRateLimiter({ limit: 2, windowMs: 10_000 })
+    const results = await Promise.all(Array.from({ length: 5 }, () => limiter.check('same')))
+    expect(results.filter((r) => r.allowed)).toHaveLength(2)
   })
 
   it('assert throws with the denial result attached', async () => {

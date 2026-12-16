@@ -106,4 +106,31 @@ describe('oidc verifier', () => {
       code: 'oidc_malformed_token',
     })
   })
+
+  it('requires azp when aud has multiple values and wraps crypto failures as AuthError', async () => {
+    await expect(
+      verifier().verifyIdToken(makeToken(validClaims({ aud: [AUDIENCE, 'other'] }))),
+    ).rejects.toMatchObject({ code: 'oidc_bad_azp' })
+    await expect(
+      verifier().verifyIdToken(
+        makeToken(validClaims({ aud: [AUDIENCE, 'other'], azp: AUDIENCE })),
+      ),
+    ).resolves.toMatchObject({ subject: 'subject-123' })
+    // ES256 verify against an RSA key throws in node:crypto; must surface as AuthError.
+    await expect(
+      verifier().verifyIdToken(makeToken(validClaims(), { alg: 'ES256' })),
+    ).rejects.toMatchObject({ code: 'oidc_bad_signature' })
+  })
+
+  it('does not refetch JWKS for every unknown kid', async () => {
+    let jwksFetches = 0
+    const countingFetch: OidcFetch = (url) => {
+      if (url.endsWith('/jwks.json')) jwksFetches += 1
+      return fakeFetch(url)
+    }
+    const v = createOidcVerifier({ issuer: ISSUER, audience: AUDIENCE, fetch: countingFetch, now: () => NOW })
+    await expect(v.verifyIdToken(makeToken(validClaims(), { kid: 'nope-1' }))).rejects.toMatchObject({ code: 'oidc_unknown_kid' })
+    await expect(v.verifyIdToken(makeToken(validClaims(), { kid: 'nope-2' }))).rejects.toMatchObject({ code: 'oidc_unknown_kid' })
+    expect(jwksFetches).toBe(2) // initial load + one rate-limited kid-miss refresh
+  })
 })
