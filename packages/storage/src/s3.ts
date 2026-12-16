@@ -142,6 +142,50 @@ function isS3ErrorDocument(body: string, contentType: string | null): boolean {
   return new RegExp(String.raw`^${errorOpen}\s*<${NS_PREFIX}Code(?:\s[^>]*)?>`).test(trimmed)
 }
 
+/** Element content at `start` up to the matching close tag, resolving mixed text/CDATA (F-19): text runs are XML-unescaped, CDATA runs are literal, in order — `a<![CDATA[<b>]]>c` and `<![CDATA[x]]>tail` keep every segment. */
+function readElementValue(
+  xmlIn: string,
+  start: number,
+  tag: string,
+): { value: string; after: number } {
+  const ns = `(?:[A-Za-z_][\\w.-]*:)?`
+  const closeAt = new RegExp(`</${ns}${tag}\\s*>`, 'y')
+  let content = ''
+  let textStart = start
+  let i = start
+  const flushText = (end: number) => {
+    content += xmlUnescape(xmlIn.slice(textStart, end))
+  }
+  while (i < xmlIn.length) {
+    if (xmlIn.startsWith('<![CDATA[', i)) {
+      flushText(i)
+      const end = xmlIn.indexOf(']]>', i + 9)
+      if (end === -1) {
+        throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
+      }
+      content += xmlIn.slice(i + 9, end)
+      i = end + 3
+      textStart = i
+      continue
+    }
+    closeAt.lastIndex = i
+    const close = closeAt.exec(xmlIn)
+    if (close) {
+      flushText(i)
+      return { value: content, after: i + close[0].length }
+    }
+    if (xmlIn[i] === '<') {
+      flushText(i)
+      content += '<'
+      i += 1
+      textStart = i
+      continue
+    }
+    i += 1
+  }
+  throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
+}
+
 function xmlValues(xmlIn: string, tag: string): Array<string> {
   // Scanner (not one regex): attributes may contain quoted '>',
   // and a key containing ']]>' arrives as split CDATA sections
@@ -153,38 +197,14 @@ function xmlValues(xmlIn: string, tag: string): Array<string> {
     `<${ns}${tag}(?:\\s+[A-Za-z_:][\\w:.-]*(?:\\s*=\\s*(?:"[^"]*"|'[^']*'))?)*\\s*(/?)>`,
     'g',
   )
-  const closeRe = new RegExp(`</${ns}${tag}>`)
   for (let match = openRe.exec(xmlIn); match !== null; match = openRe.exec(xmlIn)) {
     if (match[1] === '/') {
       values.push('')
       continue
     }
-    let i = openRe.lastIndex
-    if (xmlIn.startsWith('<![CDATA[', i)) {
-      let content = ''
-      while (xmlIn.startsWith('<![CDATA[', i)) {
-        const end = xmlIn.indexOf(']]>', i + 9)
-        if (end === -1) {
-          throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
-        }
-        content += xmlIn.slice(i + 9, end)
-        i = end + 3
-      }
-      values.push(content)
-    } else {
-      const rest = xmlIn.slice(i)
-      const close = closeRe.exec(rest)
-      if (!close) {
-        throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
-      }
-      values.push(xmlUnescape(rest.slice(0, close.index)))
-      i += close.index
-    }
-    const close = closeRe.exec(xmlIn.slice(i))
-    if (!close) {
-      throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
-    }
-    openRe.lastIndex = i + close.index + close[0].length
+    const { value, after } = readElementValue(xmlIn, openRe.lastIndex, tag)
+    values.push(value)
+    openRe.lastIndex = after
   }
   return values
 }
@@ -205,7 +225,6 @@ function xmlValuesOutsideCdata(xmlIn: string, tag: string): Array<string> {
     `<${ns}${tag}(?:\\s+[A-Za-z_:][\\w:.-]*(?:\\s*=\\s*(?:"[^"]*"|'[^']*'))?)*\\s*(/?)>`,
     'y',
   )
-  const closeRe = new RegExp(`</${ns}${tag}>`)
   let i = 0
   while (i < xmlIn.length) {
     if (xmlIn.startsWith('<![CDATA[', i)) {
@@ -229,32 +248,9 @@ function xmlValuesOutsideCdata(xmlIn: string, tag: string): Array<string> {
       i = openRe.lastIndex
       continue
     }
-    let j = openRe.lastIndex
-    if (xmlIn.startsWith('<![CDATA[', j)) {
-      let content = ''
-      while (xmlIn.startsWith('<![CDATA[', j)) {
-        const end = xmlIn.indexOf(']]>', j + 9)
-        if (end === -1) {
-          throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
-        }
-        content += xmlIn.slice(j + 9, end)
-        j = end + 3
-      }
-      values.push(content)
-    } else {
-      const rest = xmlIn.slice(j)
-      const close = closeRe.exec(rest)
-      if (!close) {
-        throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
-      }
-      values.push(xmlUnescape(rest.slice(0, close.index)))
-      j += close.index
-    }
-    const close = closeRe.exec(xmlIn.slice(j))
-    if (!close) {
-      throw new StorageError('s3_error', 'S3 list failed: malformed ListBucketResult')
-    }
-    i = j + close.index + close[0].length
+    const { value, after } = readElementValue(xmlIn, openRe.lastIndex, tag)
+    values.push(value)
+    i = after
   }
   return values
 }

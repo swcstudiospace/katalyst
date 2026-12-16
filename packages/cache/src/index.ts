@@ -218,15 +218,16 @@ class MemoryCache implements Cache {
   }
 
   async getOrSet<T>(key: string, factory: () => Promise<T> | T, options?: SetOptions): Promise<T> {
-    // Loop so waiters whose shared leader rejected re-check
-    // #inflight/live before becoming the (single) retry leader:
-    // the check-and-set below is synchronous, so exactly one
-    // waiter creates the retry pending and the rest await it (F-1).
     for (;;) {
       // A cached `undefined` counts as a miss (legacy semantics,
       // F-14): recompute below rather than serving it forever.
-      const live = this.#liveTouch(key)
+      // Probe with #live (no touch): a cached-undefined miss must
+      // not move to the MRU end, matching Redis #peek — only a
+      // value actually returned touches LRU (F-17).
+      const live = this.#live(key)
       if (live !== undefined && live.value !== undefined) {
+        this.#entries.delete(key)
+        this.#entries.set(key, live)
         this.#hits += 1
         return live.value as T
       }
@@ -238,8 +239,14 @@ class MemoryCache implements Cache {
           // the currently cached value (a concurrent set may have
           // replaced the leader's) — checked synchronously after
           // the await, so no delete/set can interleave here.
-          const liveNow = this.#liveTouch(key)
-          if (liveNow !== undefined && liveNow.value !== undefined) return liveNow.value as T
+          // #live (not touch) first: a cached-undefined must not
+          // move to MRU (F-17); touch only when returning it.
+          const liveNow = this.#live(key)
+          if (liveNow !== undefined && liveNow.value !== undefined) {
+            this.#entries.delete(key)
+            this.#entries.set(key, liveNow)
+            return liveNow.value as T
+          }
           // Concurrent delete: return the leader's produced value
           // rather than recomputing (factory must run once).
           if (liveNow === undefined) return waited
@@ -250,9 +257,12 @@ class MemoryCache implements Cache {
           if (waited === undefined) return waited
           await this.set(key, waited, existing.options)
           return waited
-        } catch {
+        } catch (error) {
+          // Share the leader's rejection (F-15): concurrent callers
+          // in this cohort must not become a new leader and run the
+          // factory a second time. A later sequential call retries.
           if (this.#inflight.get(key) === existing) this.#inflight.delete(key)
-          continue
+          throw error
         }
       }
       this.#misses += 1
@@ -266,9 +276,14 @@ class MemoryCache implements Cache {
         const produced = (await pending) as T
         // As the waiter path: return the currently cached value
         // when a concurrent set replaced ours between the store
-        // inside `pending` and this continuation.
-        const liveNow = this.#liveTouch(key)
-        if (liveNow !== undefined && liveNow.value !== undefined) return liveNow.value as T
+        // inside `pending` and this continuation. No touch on a
+        // cached-undefined probe (F-17).
+        const liveNow = this.#live(key)
+        if (liveNow !== undefined && liveNow.value !== undefined) {
+          this.#entries.delete(key)
+          this.#entries.set(key, liveNow)
+          return liveNow.value as T
+        }
         // Concurrent delete during the store: return the produced
         // value instead of running factory a second time.
         if (liveNow === undefined) return produced

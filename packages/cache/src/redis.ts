@@ -101,6 +101,9 @@ const LOCK_RELEASE_SCRIPT =
   "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
 const LOCK_RENEW_SCRIPT =
   "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end"
+/** Compare-and-delete: DEL only when the current raw value is still exactly the envelope the caller read (F-16). */
+const CAS_DEL_SCRIPT =
+  "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
 
 /**
  * Corruption of a stored envelope, distinguished by type (not by
@@ -248,20 +251,51 @@ class RedisCacheImpl implements RedisCache {
 
   async #remove(key: string, envelope?: Envelope): Promise<boolean> {
     // Corrupt-tolerant (F-7): a corrupt envelope must still be
-    // DEL-able (clear()/delete()/invalidateTag, and delete-on-read
-    // in #live). Its tags are unknown, so only the always-DEL +
-    // own-index cleanup below applies.
-    const env = envelope ?? (await this.#readRawTolerant(key))
-    // SREM (F-6) before DEL: DEL-first left a window where a
-    // concurrent re-set SADDs its tag membership and the post-DEL
-    // re-read/SREM then strips that live membership. SREM-first
-    // errs the other way — a re-set racing the DEL may leave stale
-    // membership for a gone entry, which invalidateTag re-reads
-    // and purges lazily.
+    // DEL-able. Compare-and-delete (F-16): DEL only when the
+    // current raw value is still the envelope the caller read, so
+    // a concurrent cross-instance re-set landing after that read
+    // is never deleted (or counted as expired/evicted by callers
+    // checking this return). Tag/index cleanup runs only after a
+    // successful CAS (or when the entry is now gone), never
+    // against a replacement envelope.
+    let env = envelope
+    let expectedRaw: string | undefined
+    if (env !== undefined) {
+      expectedRaw = JSON.stringify(env)
+    } else {
+      const raw = asString(await this.#cmd('GET', this.#entryKey(key)))
+      if (raw === null) {
+        await this.#cmd('ZREM', this.#lruKey, key)
+        await this.#cmd('ZREM', this.#expKey, key)
+        this.#keys.delete(key)
+        return false
+      }
+      expectedRaw = raw
+      env = await this.#readRawTolerant(key)
+    }
+    let deleted = false
+    try {
+      deleted =
+        asNumber(
+          await this.#cmd('EVAL', CAS_DEL_SCRIPT, '1', this.#entryKey(key), expectedRaw),
+        ) > 0
+    } catch {
+      // Executor without Lua CAS: fall back to re-check + DEL.
+      const current = asString(await this.#cmd('GET', this.#entryKey(key)))
+      if (current !== expectedRaw) return current === null ? this.#purgeRemoved(key, env) : false
+      deleted = asNumber(await this.#cmd('DEL', this.#entryKey(key))) > 0
+    }
+    if (!deleted) {
+      const current = asString(await this.#cmd('GET', this.#entryKey(key)))
+      if (current !== null) return false
+    }
+    return this.#purgeRemoved(key, env, deleted)
+  }
+
+  async #purgeRemoved(key: string, env: Envelope | undefined, deleted = false): Promise<boolean> {
     for (const tag of env?.t ?? []) {
       await this.#cmd('SREM', this.#tagKey(tag), key)
     }
-    const deleted = asNumber(await this.#cmd('DEL', this.#entryKey(key))) > 0
     await this.#cmd('ZREM', this.#lruKey, key)
     await this.#cmd('ZREM', this.#expKey, key)
     this.#keys.delete(key)
@@ -287,8 +321,9 @@ class RedisCacheImpl implements RedisCache {
       return undefined
     }
     if (env.e !== null && env.e <= this.#clock.now()) {
-      await this.#remove(key, env)
-      this.#expirations += 1
+      if (await this.#remove(key, env)) {
+        this.#expirations += 1
+      }
       return undefined
     }
     this.#keys.add(key)
@@ -317,9 +352,17 @@ class RedisCacheImpl implements RedisCache {
         throw error
       }
       if (env !== undefined && env.e !== null && env.e <= now) {
-        await this.#remove(key, env)
-        this.#expirations += 1
-      } else if (env === undefined) {
+        if (await this.#remove(key, env)) {
+          this.#expirations += 1
+        }
+        // CAS failed => concurrently re-set; stale exp member is
+        // dropped by the live-env branch on a later sweep (F-18).
+      } else if (env !== undefined) {
+        // Live envelope (no expiry or future expiry from a
+        // cross-instance overwrite): drop this instance's stale
+        // exp member so it is not re-read on every sweep (F-18).
+        await this.#cmd('ZREM', this.#expKey, key)
+      } else {
         await this.#purgeStaleMembership(key)
       }
     }
@@ -572,9 +615,11 @@ class RedisCacheImpl implements RedisCache {
           // waiter inflated hits for a concurrent-miss cohort.
           // A later sequential call peeks the cached value and hits.
           return (await existing) as T
-        } catch {
+        } catch (error) {
+          // Share the leader's rejection (F-15): this cohort must
+          // not retry as a new leader. A later sequential call retries.
           if (this.#inflight.get(key) === existing) this.#inflight.delete(key)
-          continue
+          throw error
         }
       }
       const pending = (async (): Promise<T> => {
@@ -619,7 +664,14 @@ class RedisCacheImpl implements RedisCache {
           if (after.found) return hit(after.value)
           const lockAlive = asString(await this.#cmd('GET', lockKey).catch(() => null))
           if (lockAlive === null) {
-            seenLockToken = null
+            // Observed a leader lock that vanished with no stored
+            // value: that leader failed (F-15). Share its failure
+            // instead of becoming a second leader for this cohort.
+            if (seenLockToken !== null) {
+              throw new Error(
+                `Cache leader for "${key}" failed without storing a value; retry the call`,
+              )
+            }
             continue
           }
           // Only a token *change* (a new leader took over) renews

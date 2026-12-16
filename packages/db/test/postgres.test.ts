@@ -59,6 +59,23 @@ describe('postgres placeholders', () => {
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE a @> ? AND b <@ ?')).toBe(
       'SELECT * FROM t WHERE a @> $1 AND b <@ $2',
     )
+    // F-20: natural JSONB operators after a value stay literal;
+    // only their operand binds.
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data ? 'k'")).toBe(
+      "SELECT * FROM t WHERE data ? 'k'",
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ?| ?')).toBe(
+      'SELECT * FROM t WHERE data ?| $1',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ?& ?')).toBe(
+      'SELECT * FROM t WHERE data ?& $1',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data @? ?')).toBe(
+      'SELECT * FROM t WHERE data @? $1',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE a = ? ?| ?')).toBe(
+      'SELECT * FROM t WHERE a = $1 ?| $2',
+    )
   })
 
   it('translates ? positions to $n in order', () => {
@@ -330,12 +347,13 @@ describe('review regressions (Round 1)', () => {
   })
 
   it('accepts structural Condition literals, rejects malformed ones and wrong-type cursors (F-9/F-11/F-12)', () => {
-    const { selectStatement } = require('../src/query') as typeof import('../src/query')
-    // F-9: shape-valid structural {sql,params} literals are accepted
-    // again (pre-brand callers, cross-realm/cloned conditions).
-    expect(
-      selectStatement(users, { condition: { sql: '1=1', params: [] } as never }).sql,
-    ).toContain('WHERE 1=1')
+    const { selectStatement, condition } = require('../src/query') as typeof import('../src/query')
+    // F-21: shape-valid structural {sql,params} literals are NOT
+    // trusted; only helper-minted conditions are accepted.
+    expect(() =>
+      selectStatement(users, { condition: { sql: '1=1', params: [] } as never }),
+    ).toThrow('not trusted')
+    expect(selectStatement(users, { condition: condition('1=1') }).sql).toContain('WHERE 1=1')
     expect(() => selectStatement(users, { condition: { sql: 1, params: [] } as never })).toThrow(
       'not trusted',
     )

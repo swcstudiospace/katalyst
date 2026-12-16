@@ -263,7 +263,7 @@ describe('redis getOrSet lock failure fails closed (F-4)', () => {
     expect(calls).toBe(0)
   })
 
-  it('waiter retries factory when the in-process leader fails (F-3)', async () => {
+  it('waiter shares the in-process leader rejection; factory runs once (F-15)', async () => {
     const cache = createRedisCache({ executor: createFakeRedis() })
     let calls = 0
     const factory = async () => {
@@ -276,9 +276,11 @@ describe('redis getOrSet lock failure fails closed (F-4)', () => {
       cache.getOrSet('k', factory),
       cache.getOrSet('k', factory),
     ])
-    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected'])
+    expect(results.map((r) => r.status)).toEqual(['rejected', 'rejected'])
+    expect(calls).toBe(1)
+    // A later sequential call retries.
+    expect(await cache.getOrSet('k', factory)).toBe('recovered')
     expect(calls).toBe(2)
-    expect(await cache.get('k')).toBe('recovered')
   })
 
   it('maxEntries 0 stores nothing', async () => {

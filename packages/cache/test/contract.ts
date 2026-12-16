@@ -202,6 +202,38 @@ export function describeCacheContract(
       expect(await cache.getOrSet('bad', () => 'recovered')).toBe('recovered')
     })
 
+    it('concurrent getOrSet shares one factory rejection (F-15)', async () => {
+      const { cache } = make()
+      let calls = 0
+      const factory = async () => {
+        calls += 1
+        await new Promise((r) => setTimeout(r, 5))
+        throw new Error('boom')
+      }
+      const results = await Promise.allSettled([
+        cache.getOrSet('bad', factory),
+        cache.getOrSet('bad', factory),
+      ])
+      expect(results.map((r) => r.status)).toEqual(['rejected', 'rejected'])
+      expect(calls).toBe(1)
+      expect(await cache.getOrSet('bad', () => 'recovered')).toBe('recovered')
+    })
+
+    it('failed recompute over cached-undefined does not touch LRU (F-17)', async () => {
+      const { cache } = make({ maxEntries: 2 })
+      await cache.set('u', undefined)
+      await cache.set('a', 1)
+      await expect(
+        cache.getOrSet('u', () => {
+          throw new Error('nope')
+        }),
+      ).rejects.toThrow('nope')
+      await cache.set('b', 2)
+      // 'u' stayed LRU and was evicted; a failed touch would evict 'a'.
+      expect(await cache.get('a')).toBe(1)
+      expect(await cache.has('u')).toBe(false)
+    })
+
     it('clear() empties everything', async () => {
       const { cache } = make()
       await cache.set('a', 1, { tags: ['t'] })

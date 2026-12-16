@@ -218,8 +218,16 @@ export function toPostgresPlaceholders(sql: string): string {
     }
     if (ch === '?') {
       if (next === '?') {
+        // JDBC-style escape: `??` is a literal `?` (JSONB operator).
         out += '?'
         i += 2
+      } else if (!isOperandPosition(out)) {
+        // After a value, a bare `?` is the Postgres JSONB
+        // existence operator (`data ? 'k'`, `data ?| ?`,
+        // `data ?& ?`, `data @? ?`): emit it (and any following
+        // `|`/`&`) literally; the next `?` is the operand bind.
+        out += '?'
+        i += 1
       } else {
         out += `$${++index}`
         i += 1
@@ -245,7 +253,14 @@ function isOperandPosition(emitted: string): boolean {
   let ws = pw
   while (ws >= 0 && /[A-Za-z0-9_]/.test(emitted[ws] as string)) ws -= 1
   const word = emitted.slice(ws + 1, pw + 1).toUpperCase()
-  return CLAUSE_KEYWORDS.has(word) || '(,=<>!+-*/%'.includes(emitted[pw] as string)
+  // `@@` (text-search match) expects an operand; a single `@`
+  // before `?` is the `@?` JSON-path operator (handled by the
+  // caller as operator position).
+  const trimmed = emitted.slice(0, pw + 1)
+  if (trimmed.endsWith('@@')) return true
+  return (
+    CLAUSE_KEYWORDS.has(word) || '(,=<>!+-*/%|&[:~^?'.includes(emitted[pw] as string)
+  )
 }
 
 /**

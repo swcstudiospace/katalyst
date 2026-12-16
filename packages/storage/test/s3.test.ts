@@ -417,4 +417,23 @@ describe('s3 adapter signing', () => {
     })
     await expect(s3.list()).resolves.toEqual(['&lt;', 'a<b'])
   })
+
+  it('resolves mixed text/CDATA list values (F-19)', async () => {
+    const mixed: S3Fetch = () =>
+      Promise.resolve(
+        response(
+          200,
+          '<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>a<![CDATA[<b>]]>c</Key></Contents><Contents><Key><![CDATA[x]]>tail</Key></Contents></ListBucketResult>',
+          { 'content-type': 'application/xml' },
+        ),
+      )
+    const s = createS3Storage({
+      bucket: 'b',
+      region: 'us-east-1',
+      accessKeyId: 'k',
+      secretAccessKey: 's',
+      fetch: mixed,
+    })
+    await expect(s.list()).resolves.toEqual(['a<b>c', 'xtail'])
+  })
 })
