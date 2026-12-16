@@ -97,6 +97,11 @@ class RedisCacheImpl implements RedisCache {
   // to this instance so eviction never removes another instance's
   // entries that happen to share the same key prefix/server.
   readonly #instanceId: string
+  // An injected clock may be fake or skewed relative to Redis's
+  // wall-clock PX enforcement (F-6): honour it via the envelope
+  // expiry only, and skip PX so wall time cannot delete an entry
+  // whose logical expiry is still in the future (or vice versa).
+  readonly #skipPx: boolean
   #setTail: Promise<void> = Promise.resolve()
   #hits = 0
   #misses = 0
@@ -107,6 +112,7 @@ class RedisCacheImpl implements RedisCache {
     this.#executor = options.executor ?? new TcpRedisExecutor(options.connection ?? {})
     this.#prefix = options.keyPrefix ?? 'katalyst:cache:'
     this.#clock = options.clock ?? { now: () => Date.now() }
+    this.#skipPx = options.clock !== undefined
     this.#defaultTtlMs = options.defaultTtlMs
     this.#maxEntries = options.maxEntries ?? 1000
     const uuid = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.()
@@ -167,33 +173,10 @@ class RedisCacheImpl implements RedisCache {
     }
   }
 
-  /** Best-effort removal of orphan LRU/expiry/tag membership for a missing entry. */
+  /** Best-effort removal of orphan own-instance LRU/expiry membership for a missing entry. Deliberately does NOT scan/SREM every `t:*` set (F-3/F-22): tag sets are shared across instances, and a missing envelope here may mean another instance re-set the key, whose tag membership this instance must not strip. Stale shared tag membership is cleaned by invalidateTag, which names the one tag it owns. */
   async #purgeStaleMembership(key: string): Promise<void> {
     await this.#cmd('ZREM', this.#lruKey, key)
     await this.#cmd('ZREM', this.#expKey, key)
-    try {
-      let cursor = '0'
-      do {
-        const result = await this.#cmd(
-          'SCAN',
-          cursor,
-          'MATCH',
-          `${this.#prefix}t:*`,
-          'COUNT',
-          '100',
-        )
-        if (!Array.isArray(result)) {
-          break
-        }
-        cursor = asString(result[0]) ?? '0'
-        for (const tagKey of asArray(result[1])) {
-          await this.#cmd('SREM', tagKey, key)
-        }
-      } while (cursor !== '0')
-    } catch {
-      // Tag-set cleanup via SCAN is best-effort; invalidateTag also
-      // guards against stale members by checking the live envelope.
-    }
     this.#keys.delete(key)
   }
 
@@ -324,8 +307,18 @@ class RedisCacheImpl implements RedisCache {
       // that the (missing) old envelope cannot name.
       await this.#purgeStaleMembership(key)
     }
+    if (this.#maxEntries <= 0) {
+      // Capacity zero stores nothing (F-5): drop any prior value
+      // instead of inserting then evicting the just-set key.
+      const oldForZero = await this.#readRaw(key)
+      await this.#remove(key, oldForZero)
+      if (oldForZero === undefined) {
+        await this.#purgeStaleMembership(key)
+      }
+      return
+    }
     const setArgs = ['SET', this.#entryKey(key), JSON.stringify(envelope)]
-    if (ttlMs !== undefined) {
+    if (ttlMs !== undefined && !this.#skipPx) {
       setArgs.push('PX', String(Math.trunc(ttlMs)))
     }
     await this.#cmd(...setArgs)
@@ -367,10 +360,15 @@ class RedisCacheImpl implements RedisCache {
   }
 
   /** Internal probe: deliberately stat-neutral. The getOrSet facade counts exactly one hit (served from cache) or one miss (factory ran) per call, not one per poll. */
-  async #peek<T>(key: string): Promise<{ found: true; value: T } | { found: false }> {
+  async #peek<T>(
+    key: string,
+    options?: { touch?: boolean },
+  ): Promise<{ found: true; value: T } | { found: false }> {
     const env = await this.#live(key)
     if (env === undefined) return { found: false }
-    await this.#touch(key)
+    // Polling callers pass touch:false (F-4): repeated polls must
+    // not INCR/ZADD on every 5ms tick, distorting LRU order.
+    if (options?.touch !== false) await this.#touch(key)
     if (env.u === 1) return { found: true, value: undefined as T }
     try {
       return { found: true, value: JSON.parse(env.v as string) as T }
@@ -410,7 +408,7 @@ class RedisCacheImpl implements RedisCache {
       const deadline = Date.now() + 30_000
       let acquired = false
       for (;;) {
-        const peeked = await this.#peek<T>(key)
+        const peeked = await this.#peek<T>(key, { touch: false })
         if (peeked.found) return hit(peeked.value)
         try {
           const r = await this.#cmd('SET', lockKey, token, 'NX', 'PX', String(lockMs))
@@ -418,16 +416,22 @@ class RedisCacheImpl implements RedisCache {
             acquired = true
             break
           }
-        } catch {
-          acquired = false
-          break
+        } catch (error) {
+          // A Redis error is not "no lock" (F-4): fail closed
+          // instead of running factory unlocked alongside a leader.
+          throw error
         }
         if (Date.now() > deadline) break
         await new Promise((resolve) => setTimeout(resolve, 5))
-        const after = await this.#peek<T>(key)
+        const after = await this.#peek<T>(key, { touch: false })
         if (after.found) return hit(after.value)
         const lockAlive = asString(await this.#cmd('GET', lockKey).catch(() => null))
         if (lockAlive === null) continue
+      }
+      if (!acquired) {
+        const peeked = await this.#peek<T>(key, { touch: false })
+        if (peeked.found) return hit(peeked.value)
+        throw new Error(`Timed out waiting for cache lock for "${key}"; retry the call`)
       }
       try {
         const peeked = await this.#peek<T>(key)
@@ -481,6 +485,9 @@ class RedisCacheImpl implements RedisCache {
         // value expired via PX and was replaced): drop only the member.
         await this.#cmd('SREM', this.#tagKey(tag), key)
       } else {
+        // Envelope gone: drop only this tag's membership (the tag
+        // invalidateTag was asked for), plus own-instance indexes.
+        await this.#cmd('SREM', this.#tagKey(tag), key)
         await this.#purgeStaleMembership(key)
       }
     }
@@ -533,6 +540,7 @@ export function createRedisCache(options: RedisCacheOptions = {}): RedisCache {
 type RespValue = string | number | Buffer | null | Array<RespValue>
 
 interface Waiter {
+  socket: Socket
   resolve(value: unknown): void
   reject(error: Error): void
 }
@@ -698,7 +706,7 @@ class TcpRedisExecutor implements RedisExecutor {
       // only once idle (see #maybeUnref / waiter settle below).
       this.#refSocket(socket)
       this.#connectingSocket = socket
-      socket.on('data', (chunk: Buffer) => this.#onData(chunk))
+      socket.on('data', (chunk: Buffer) => this.#onData(socket, chunk))
       socket.on('error', (error: Error) => this.#onSocketDown(socket, error))
       socket.on('close', () => this.#onSocketDown(socket, new Error('Redis connection closed')))
       await new Promise<void>((resolve, reject) => {
@@ -780,12 +788,23 @@ class TcpRedisExecutor implements RedisExecutor {
       this.#connecting = undefined
     }
     this.#buffer = Buffer.alloc(0)
-    for (const waiter of this.#waiters.splice(0)) {
-      waiter.reject(error)
+    // Reject only this generation's waiters (F-1): a newer socket's
+    // queue must not be settled by a stale socket going down.
+    for (let i = this.#waiters.length - 1; i >= 0; i -= 1) {
+      const waiter = this.#waiters[i] as Waiter
+      if (waiter.socket === socket) {
+        this.#waiters.splice(i, 1)
+        waiter.reject(error)
+      }
     }
   }
 
-  #onData(chunk: Buffer): void {
+  #onData(socket: Socket, chunk: Buffer): void {
+    // Ignore late replies from a stale generation (F-1): they must
+    // never consume a waiter queued on the current socket.
+    if (this.#socket !== socket && this.#connectingSocket !== socket) {
+      return
+    }
     this.#buffer = Buffer.concat([this.#buffer, chunk])
     for (;;) {
       const parsed = parseResp(this.#buffer, 0)
@@ -831,6 +850,7 @@ class TcpRedisExecutor implements RedisExecutor {
         this.#maybeUnref(socket)
       }
       const waiter: Waiter = {
+        socket,
         resolve: (value) => settle(resolvePromise as (v: never) => void, value as never),
         reject: (error) => settle(rejectPromise as (v: never) => void, error as never),
       }
@@ -893,11 +913,21 @@ class TcpRedisExecutor implements RedisExecutor {
 
   async close(): Promise<void> {
     this.#closed = true
-    this.#socket?.destroy()
-    this.#connectingSocket?.destroy()
+    // Clear generation pointers first (F-2), then destroy with an
+    // error so a connect-wait still pending in #ensure settles via
+    // its close listener instead of hanging on a silent destroy.
+    const sockets = [this.#socket, this.#connectingSocket]
     this.#socket = undefined
     this.#connectingSocket = undefined
     this.#connecting = undefined
+    this.#buffer = Buffer.alloc(0)
+    for (const socket of sockets) {
+      try {
+        socket?.destroy(new Error('Redis executor is closed'))
+      } catch {
+        // already destroyed
+      }
+    }
     for (const waiter of this.#waiters.splice(0)) {
       waiter.reject(new Error('Redis executor is closed'))
     }

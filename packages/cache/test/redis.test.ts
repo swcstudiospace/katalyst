@@ -206,6 +206,35 @@ describe('redis review regressions (Round 2)', () => {
   })
 })
 
+describe('redis getOrSet lock failure fails closed (F-4)', () => {
+  it('does not run factory when lock acquisition errors', async () => {
+    const fake = createFakeRedis()
+    const executor: RedisExecutor = {
+      execute(args) {
+        if (args[0] === 'SET' && args.includes('NX')) {
+          return Promise.reject(new Error('redis unavailable'))
+        }
+        return fake.execute(args)
+      },
+    }
+    const cache = createRedisCache({ executor })
+    let calls = 0
+    await expect(
+      cache.getOrSet('k', () => {
+        calls += 1
+        return 'x'
+      }),
+    ).rejects.toThrow('redis unavailable')
+    expect(calls).toBe(0)
+  })
+
+  it('maxEntries 0 stores nothing', async () => {
+    const cache = createRedisCache({ executor: createFakeRedis(), maxEntries: 0 })
+    await cache.set('k', 'v')
+    expect(await cache.get('k')).toBeUndefined()
+  })
+})
+
 describe('tcp redis executor close during connect', () => {
   it('rejects a command pending on an in-flight connection when closed', async () => {
     const executor = createRedisExecutor({ host: '192.0.2.1', port: 6399 })

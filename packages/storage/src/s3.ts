@@ -91,7 +91,7 @@ function xmlUnescape(value: string): string {
 
 function xmlValues(xml: string, tag: string): Array<string> {
   const values: Array<string> = []
-  const pattern = new RegExp(`<${tag}>([^<]*)</${tag}>`, 'g')
+  const pattern = new RegExp(`<${tag}(?:\\s[^>]*)?>([^<]*)</${tag}>`, 'g')
   for (const match of xml.matchAll(pattern)) {
     values.push(xmlUnescape(match[1] ?? ''))
   }
@@ -140,7 +140,11 @@ class S3Storage implements StorageAdapter {
     const canonicalUri = `${this.#pathPrefix}${urlPath}`
     const query = options.query ?? {}
     const canonicalQuery = Object.keys(query)
-      .sort()
+      .sort((a, b) => {
+        const ea = encodeRfc3986(a)
+        const eb = encodeRfc3986(b)
+        return ea < eb ? -1 : ea > eb ? 1 : 0
+      })
       .map((name) => `${encodeRfc3986(name)}=${encodeRfc3986(query[name] ?? '')}`)
       .join('&')
     const url = `${endpoint}${urlPath}${canonicalQuery ? `?${canonicalQuery}` : ''}`
@@ -214,9 +218,6 @@ class S3Storage implements StorageAdapter {
       body: bytes,
       headers: options?.contentType ? { 'content-type': options.contentType } : {},
     })
-    if (response.status === 404) {
-      throw new StorageError('s3_error', `S3 PUT ${key} failed with HTTP 404`)
-    }
     return {
       key,
       size: bytes.byteLength,
@@ -275,7 +276,9 @@ class S3Storage implements StorageAdapter {
         )
       }
     }
-    return keys.filter((key) => key.startsWith(prefix)).sort()
+    return keys
+      .filter((key) => key.startsWith(prefix))
+      .sort((a, b) => Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8')))
   }
 
   async stat(key: string): Promise<StoredObject | null> {
@@ -284,11 +287,25 @@ class S3Storage implements StorageAdapter {
     if (response.status === 404) {
       return null
     }
+    const sizeHeader = response.headers.get('content-length')
+    const size = sizeHeader === null ? Number.NaN : Number(sizeHeader)
+    if (!Number.isFinite(size) || size < 0) {
+      throw new StorageError(
+        's3_error',
+        `S3 stat ${key} returned an invalid content-length: ${sizeHeader ?? '(missing)'}`,
+      )
+    }
+    const updatedAt = new Date(
+      response.headers.get('last-modified') ?? this.#now().toISOString(),
+    )
+    if (Number.isNaN(updatedAt.getTime())) {
+      throw new StorageError('s3_error', `S3 stat ${key} returned an invalid last-modified date`)
+    }
     return {
       key,
-      size: Number(response.headers.get('content-length') ?? 0),
+      size,
       contentType: response.headers.get('content-type'),
-      updatedAt: new Date(response.headers.get('last-modified') ?? this.#now().toISOString()),
+      updatedAt,
     }
   }
 

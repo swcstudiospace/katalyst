@@ -28,7 +28,7 @@ export interface Condition {
   readonly params: ReadonlyArray<SqlValue>
 }
 
-const CONDITION_BRAND = Symbol('katalyst.condition')
+const CONDITION_BRAND = Symbol.for('katalyst.condition')
 
 function makeCondition(sql: string, params: ReadonlyArray<SqlValue>): Condition {
   const condition = { sql, params }
@@ -252,11 +252,24 @@ export function joinedColumns(tables: ReadonlyArray<TableDef>): string {
 /** Re-exported for adapters that bind cursors to a column type. */
 export { cursorExpectedType as _cursorExpectedTypeInternal }
 
+function assertUniqueTableNames(tables: ReadonlyArray<TableDef>): void {
+  const seen = new Set<string>()
+  for (const table of tables) {
+    if (seen.has(table.name)) {
+      throw new Error(
+        `Duplicate table name "${table.name}" in a joined select: self-joins and joining a table to itself are not supported (rows are keyed by table name)`,
+      )
+    }
+    seen.add(table.name)
+  }
+}
+
 export function unjoinRow(
   tables: ReadonlyArray<TableDef>,
   flat: Record<string, unknown>,
   joins: ReadonlyArray<JoinSpec> = [],
 ): Record<string, Record<string, unknown> | null> {
+  assertUniqueTableNames(tables)
   const kindByName = new Map(joins.map((join) => [join.table.name, join.kind] as const))
   const out: Record<string, Record<string, unknown> | null> = {}
   for (const table of tables) {
@@ -277,6 +290,7 @@ export function unjoinRow(
 
 export function selectStatement(table: TableDef, spec: SelectSpec = {}): Statement {
   const joins = spec.joins ?? []
+  assertUniqueTableNames([table, ...joins.map((j) => j.table)])
   const where = whereClause(spec.condition)
   const projection = joins.length === 0 ? '*' : joinedColumns([table, ...joins.map((j) => j.table)])
   let sql = `SELECT ${projection} FROM ${quoteIdentifier(table.name)}`
@@ -302,6 +316,7 @@ export function selectStatement(table: TableDef, spec: SelectSpec = {}): Stateme
 
 export function countStatement(table: TableDef, spec: SelectSpec = {}): Statement {
   const joins = spec.joins ?? []
+  assertUniqueTableNames([table, ...joins.map((j) => j.table)])
   const where = whereClause(spec.condition)
   let sql = `SELECT COUNT(*) AS "n" FROM ${quoteIdentifier(table.name)}`
   const params: Array<SqlValue> = []
@@ -320,7 +335,9 @@ export function insertStatement(
   row: Record<string, SqlValue | undefined>,
   returning = false,
 ): Statement {
-  const keys = Object.keys(row)
+  const keys = Object.keys(row).filter(
+    (k) => row[k] !== undefined || Object.hasOwn(table.columns, k),
+  )
   for (const k of keys) {
     assertKnownColumn(table, k)
   }
@@ -365,6 +382,9 @@ export function assertCount(value: number, what: string): number {
 
 /** Opaque keyset cursor: base64url of `{"v":<last key value>,"t":<typeof value>}`. The type tag binds the cursor to the column type it was minted for. */
 export function encodeCursor(value: SqlValue): string {
+  if (value === null || value === undefined) {
+    throw new Error('Invalid pagination cursor: NULL keys are not paginable')
+  }
   return Buffer.from(JSON.stringify({ v: value, t: typeof value }), 'utf8').toString('base64url')
 }
 
@@ -385,7 +405,7 @@ export function decodeCursor(cursor: string, expected?: 'string' | 'number'): Sq
     throw new Error('Invalid pagination cursor')
   }
   const v = (parsed as { v: unknown }).v
-  if (v !== null && typeof v !== 'string' && !(typeof v === 'number' && Number.isFinite(v))) {
+  if (v === null || (typeof v !== 'string' && !(typeof v === 'number' && Number.isFinite(v)))) {
     throw new Error('Invalid pagination cursor')
   }
   const tagged = (parsed as { t?: unknown }).t
@@ -402,11 +422,13 @@ export function decodeCursor(cursor: string, expected?: 'string' | 'number'): Sq
 export function cursorExpectedType(
   table: TableDef,
   key: ColumnRef<unknown>,
-): 'string' | 'number' | undefined {
+): 'string' | 'number' {
   const sqlType = (table.columns as Record<string, { sqlType?: string }>)[key.name]?.sqlType
   if (sqlType === 'text') return 'string'
   if (sqlType === 'integer' || sqlType === 'real') return 'number'
-  return undefined
+  throw new Error(
+    `Cannot paginate by column "${key.name}" of table "${table.name}": unsupported cursor sqlType ${JSON.stringify(sqlType)} (expected text/integer/real)`,
+  )
 }
 
 export interface Page<T> {
@@ -436,24 +458,30 @@ export class InsertBuilder<T extends TableDef> {
   }
 
   run(): RunResult {
-    let result: RunResult = { changes: 0, lastInsertRowid: 0 }
-    for (const row of this.#rows) {
-      result = this.#insertOne(row)
+    const runAll = (): RunResult => {
+      let result: RunResult = { changes: 0, lastInsertRowid: 0 }
+      for (const row of this.#rows) {
+        result = this.#insertOne(row)
+      }
+      return result
     }
-    return result
+    return this.#rows.length > 1 ? this.#db.transaction(runAll) : runAll()
   }
 
   /** Insert and return the stored rows (RETURNING). */
   returning(): Array<RowOf<T>> {
-    const inserted: Array<RowOf<T>> = []
-    for (const row of this.#rows) {
-      const statement = insertStatement(this.#table, row as Record<string, SqlValue>, true)
-      const stored = this.#db.get<RowOf<T>>(statement.sql, [...statement.params])
-      if (stored) {
-        inserted.push(stored)
+    const runAll = (): Array<RowOf<T>> => {
+      const inserted: Array<RowOf<T>> = []
+      for (const row of this.#rows) {
+        const statement = insertStatement(this.#table, row as Record<string, SqlValue>, true)
+        const stored = this.#db.get<RowOf<T>>(statement.sql, [...statement.params])
+        if (stored) {
+          inserted.push(stored)
+        }
       }
+      return inserted
     }
-    return inserted
+    return this.#rows.length > 1 ? this.#db.transaction(runAll) : runAll()
   }
 
   #insertOne(row: InsertOf<T>): RunResult {
@@ -490,7 +518,7 @@ export class JoinedSelectBuilder<A extends TableDef, B extends TableDef> {
     // Copy: join() pushes into this array, and the caller (e.g.
     // SelectBuilder.innerJoin/leftJoin or a direct constructor
     // caller reusing one array) must not see those mutations.
-    this.#joins = [...joins]
+    this.#joins = joins.map((join) => ({ ...join }))
     this.#condition = condition
     this.#order = order === undefined ? undefined : sortOrder(order.column, order.direction)
     this.#limit = limit

@@ -273,11 +273,7 @@ describe('review regressions (Round 1)', () => {
   it('rejects forged cursors with non-scalar values', () => {
     for (const v of [{ x: 1 }, [1], true, null] as Array<unknown>) {
       const forged = Buffer.from(JSON.stringify({ v }), 'utf8').toString('base64url')
-      if (v === null) {
-        expect(decodeCursor(forged)).toBeNull()
-      } else {
-        expect(() => decodeCursor(forged)).toThrow('Invalid pagination cursor')
-      }
+      expect(() => decodeCursor(forged)).toThrow('Invalid pagination cursor')
     }
   })
 
@@ -305,6 +301,13 @@ describe('review regressions (Round 1)', () => {
     const db = createPostgresDatabase(client)
     await expect(db.exec('SELECT ?')).rejects.toThrow('exec() takes no parameters')
     expect(calls).toHaveLength(0)
+  })
+
+  it('keeps ? after a string literal as JSONB operator, rejects null cursors and duplicate join tables', () => {
+    expect(toPostgresPlaceholders("SELECT 'x' ? 'key'")).toBe("SELECT 'x' ? 'key'")
+    expect(() => encodeCursor(null)).toThrow('NULL')
+    expect(() => unjoinRow([users, users], {}, [])).toThrow('Duplicate table name')
+    expect(() => unjoinRow([users, notes, notes], {}, [])).toThrow('Duplicate table name')
   })
 
   it('rejects raw Condition literals and wrong-type cursors (F-11/F-12)', () => {

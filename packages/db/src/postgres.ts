@@ -169,6 +169,8 @@ export function toPostgresPlaceholders(sql: string): string {
       }
       out += sql.slice(i, j)
       i = j
+      prevValue = true
+      prevJsonOperator = false
       continue
     }
     if (ch === '"') {
@@ -186,6 +188,8 @@ export function toPostgresPlaceholders(sql: string): string {
       }
       out += sql.slice(i, j)
       i = j
+      prevValue = true
+      prevJsonOperator = false
       continue
     }
     if (ch === '$') {
@@ -202,6 +206,8 @@ export function toPostgresPlaceholders(sql: string): string {
         const stop = end === -1 ? sql.length : end + tag.length
         out += sql.slice(i, stop)
         i = stop
+        prevValue = true
+        prevJsonOperator = false
         continue
       }
     }
@@ -267,6 +273,62 @@ export function toPostgresPlaceholders(sql: string): string {
     }
   }
   return out
+}
+
+/** Count `$n` placeholders outside string literals, quoted identifiers, comments and dollar-quoted bodies (F-8), so exec's guard cannot be masked by `$1` inside a literal. */
+function countDollarParams(sql: string): number {
+  let count = 0
+  let i = 0
+  while (i < sql.length) {
+    const ch = sql[i] as string
+    const next = sql[i + 1] ?? ''
+    if (ch === '-' && next === '-') {
+      const end = sql.indexOf('\n', i)
+      i = end === -1 ? sql.length : end
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      const end = sql.indexOf('*/', i + 2)
+      i = end === -1 ? sql.length : end + 2
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      let j = i + 1
+      while (j < sql.length) {
+        if (sql[j] === ch) {
+          if (sql[j + 1] === ch) {
+            j += 2
+            continue
+          }
+          j += 1
+          break
+        }
+        j += 1
+      }
+      i = j
+      continue
+    }
+    if (ch === '$') {
+      const prev = i > 0 ? (sql[i - 1] as string) : ''
+      const m = /[A-Za-z0-9_$]/.test(prev)
+        ? null
+        : /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i))
+      if (m) {
+        const tag = m[0] as string
+        const end = sql.indexOf(tag, i + tag.length)
+        i = end === -1 ? sql.length : end + tag.length
+        continue
+      }
+      const digits = /^\$\d+/.exec(sql.slice(i))
+      if (digits) {
+        count += 1
+        i += digits[0].length
+        continue
+      }
+    }
+    i += 1
+  }
+  return count
 }
 
 /**
@@ -335,8 +397,8 @@ class PostgresDatabase implements AsyncDatabase {
   async exec(sql: string): Promise<void> {
     this.#assertUsable()
     const translated = toPostgresPlaceholders(sql)
-    const generated = translated.match(/\$\d+/g)?.length ?? 0
-    const supplied = sql.match(/\$\d+/g)?.length ?? 0
+    const generated = countDollarParams(translated)
+    const supplied = countDollarParams(sql)
     if (generated > supplied) {
       throw new Error('exec() takes no parameters; use run()/get()/all() for ? placeholders')
     }
@@ -602,24 +664,30 @@ export class AsyncInsertBuilder<T extends TableDef> {
   }
 
   async run(): Promise<RunResult> {
-    let result: RunResult = { changes: 0, lastInsertRowid: 0 }
-    for (const row of this.#rows) {
-      const statement = insertStatement(this.#table, row as Record<string, SqlValue>)
-      result = await this.#db.run(statement.sql, statement.params)
+    const runAll = async (): Promise<RunResult> => {
+      let result: RunResult = { changes: 0, lastInsertRowid: 0 }
+      for (const row of this.#rows) {
+        const statement = insertStatement(this.#table, row as Record<string, SqlValue>)
+        result = await this.#db.run(statement.sql, statement.params)
+      }
+      return result
     }
-    return result
+    return this.#rows.length > 1 ? this.#db.transaction(runAll) : runAll()
   }
 
   async returning(): Promise<Array<RowOf<T>>> {
-    const inserted: Array<RowOf<T>> = []
-    for (const row of this.#rows) {
-      const statement = insertStatement(this.#table, row as Record<string, SqlValue>, true)
-      const stored = await this.#db.get<RowOf<T>>(statement.sql, statement.params)
-      if (stored) {
-        inserted.push(stored)
+    const runAll = async (): Promise<Array<RowOf<T>>> => {
+      const inserted: Array<RowOf<T>> = []
+      for (const row of this.#rows) {
+        const statement = insertStatement(this.#table, row as Record<string, SqlValue>, true)
+        const stored = await this.#db.get<RowOf<T>>(statement.sql, statement.params)
+        if (stored) {
+          inserted.push(stored)
+        }
       }
+      return inserted
     }
-    return inserted
+    return this.#rows.length > 1 ? this.#db.transaction(runAll) : runAll()
   }
 }
 
