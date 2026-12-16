@@ -271,7 +271,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         )
         return
       }
-      const { createShowcaseScene } = sceneModule
+      const { createShowcaseScene, SceneWebGLUnavailableError } = sceneModule
       const anime = animeModule
 
       // Mutable-run state declared before createShowcaseScene so
@@ -295,6 +295,31 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       // the loop, or update() derives a page-age dt spike.
       let clockStart = performance.now()
       let scrubShown = 0
+      // Deferred restore repaint: double-rAF so React has committed
+      // the `ready` labels/reticle before projectLabels reads them.
+      // Resize runs inside the deferred callback immediately before
+      // the repaint that redraws it; a loss landing first flips
+      // `contextLost` and the attempt re-defers instead of leaving
+      // a cleared canvas under a ready status.
+      let restoreRaf = 0
+      const scheduleRestoredRepaint = (): void => {
+        cancelAnimationFrame(restoreRaf)
+        restoreRaf = requestAnimationFrame(() => {
+          restoreRaf = requestAnimationFrame(() => {
+            restoreRaf = 0
+            if (cancelled) {
+              return
+            }
+            if (contextLost || !activeScene || !restoredRepaint) {
+              restorePending = true
+              return
+            }
+            restorePending = false
+            activeScene.resize()
+            restoredRepaint()
+          })
+        })
+      }
       let next: SceneRig | null = null
       try {
         next = await createShowcaseScene(canvas, {
@@ -306,22 +331,15 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
           onContextRestored: () => {
             contextLost = false
             setPartial({ status: 'ready' })
-            activeScene?.resize()
-            if (restoredRepaint) {
-              restoredRepaint()
-            } else {
-              // Full repaint not wired yet: defer (replayed below
-              // once `restoredRepaint` exists and `clockStart` is
-              // reset; the reduced-motion branch paints the still
-              // frame via `paintStill`, not absolute elapsed).
-              restorePending = true
-            }
+            // Never resize/repaint synchronously: React has not
+            // committed the ready labels yet, and a bare resize
+            // clears the buffer the deferred repaint must redraw.
+            scheduleRestoredRepaint()
           },
         })
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
         setPartial({
-          status: /webgl|precision/i.test(message) ? 'no-webgl' : 'failed',
+          status: error instanceof SceneWebGLUnavailableError ? 'no-webgl' : 'failed',
         })
         pushNotes(
           standingNote(currentNotes, 'WebGL renderer failed to start — showing the static hero.'),
@@ -509,6 +527,14 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       canvas.addEventListener('pointerenter', onCanvasEnter)
       canvas.addEventListener('pointerleave', onCanvasLeave)
 
+      let reticleRaf = 0
+      let pendingReticle: {
+        nx: number
+        ny: number
+        clientX: number
+        clientY: number
+        rect: DOMRect
+      } | null = null
       onPointer = (event: PointerEvent) => {
         if (!canvasRect) {
           refreshCanvasRect()
@@ -520,22 +546,49 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         const nx = ((event.clientX - rect.left) / rect.width) * 2 - 1
         const ny = -(((event.clientY - rect.top) / rect.height) * 2 - 1)
         active.setPointer(nx, ny)
-        if (finePointer && !contextLost && resolveReticle() && reticleEl && reticleCoordsEl) {
-          const inside =
-            event.clientX >= rect.left &&
-            event.clientX <= rect.right &&
-            event.clientY >= rect.top &&
-            event.clientY <= rect.bottom
-          reticleEl.style.visibility = inside ? 'visible' : 'hidden'
-          if (inside) {
-            const picked = active.pickFieldPoint(nx, ny)
-            if (picked === null) {
-              reticleEl.style.visibility = 'hidden'
-            } else {
-              reticleCoordsEl.textContent = `x ${picked[0].toFixed(2)} · z ${picked[2].toFixed(2)}`
-              reticleEl.style.transform = `translate3d(${event.clientX - rect.left}px, ${event.clientY - rect.top}px, 0)`
+        if (!finePointer || contextLost) {
+          return
+        }
+        // Coalesce picks to one per frame: pickFieldPoint allocates
+        // and raycasts, so per-pointermove work at 100+ Hz is churn.
+        // Skipped entirely while asleep/paused/hidden/off-screen.
+        pendingReticle = { nx, ny, clientX: event.clientX, clientY: event.clientY, rect }
+        if (reticleRaf === 0) {
+          reticleRaf = requestAnimationFrame(() => {
+            reticleRaf = 0
+            const pending = pendingReticle
+            pendingReticle = null
+            if (
+              !pending ||
+              cancelled ||
+              contextLost ||
+              asleep ||
+              controlsRef.current.paused ||
+              !visible ||
+              document.hidden
+            ) {
+              return
             }
-          }
+            if (!resolveReticle() || !reticleEl || !reticleCoordsEl) {
+              return
+            }
+            const { rect: r } = pending
+            const inside =
+              pending.clientX >= r.left &&
+              pending.clientX <= r.right &&
+              pending.clientY >= r.top &&
+              pending.clientY <= r.bottom
+            reticleEl.style.visibility = inside ? 'visible' : 'hidden'
+            if (inside) {
+              const picked = active.pickFieldPoint(pending.nx, pending.ny)
+              if (picked === null) {
+                reticleEl.style.visibility = 'hidden'
+              } else {
+                reticleCoordsEl.textContent = `x ${picked[0].toFixed(2)} · z ${picked[2].toFixed(2)}`
+                reticleEl.style.transform = `translate3d(${pending.clientX - r.left}px, ${pending.clientY - r.top}px, 0)`
+              }
+            }
+          })
         }
       }
       window.addEventListener('pointermove', onPointer, { passive: true })
@@ -695,11 +748,8 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       // Replay a restore deferred during scene creation, now that
       // the full repaint exists and `clockStart` has been reset
       // above (same relative base as the frame loop).
-      if (restorePending) {
-        restorePending = false
-        if (!contextLost) {
-          restoredRepaint?.()
-        }
+      if (restorePending && !contextLost) {
+        scheduleRestoredRepaint()
       }
 
       if (reducedMotion) {

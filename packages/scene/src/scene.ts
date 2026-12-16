@@ -75,11 +75,19 @@ export const FIELD_SCALE = 0.9
  * guard: TS consumers get a compile error, JS consumers get
  * `undefined` instead of a wrong number. Migrate: thread-core
  * nodes → `coreNodes`, shell vertices → `shellVertices`.
+ * Internal-only contract: no in-repo caller reads `counts`
+ * (verified at the v0.5.1 removal), so no runtime shim is kept —
+ * an external JS reader fails loudly on the missing value
+ * rather than silently sizing from a repurposed lattice count.
  */
 export interface SceneCounts {
   /** Physics cubes in the field (instanced). */
   cubes: number
-  /** Lattice shell vertices (3 shells × 8 corners + axis nodes). */
+  /**
+   * Lattice shell corner vertices (3 shells × 8 corners = 24).
+   * The outer shell's extra axis/edge thread nodes are counted
+   * in `coreNodes`, not here.
+   */
   shellVertices: number
   /** Thread-core nodes lit by pool load (outer-shell vertices). */
   coreNodes: number
@@ -447,6 +455,20 @@ export interface ShowcaseSceneOptions {
   onContextRestored?: () => void
 }
 
+/**
+ * Typed no-WebGL failure: thrown only when the renderer cannot
+ * be constructed or the context reports no usable precision
+ * format. The mount classifies on this type (never on message
+ * text) so unrelated errors mentioning "webgl" stay 'failed'.
+ */
+export class SceneWebGLUnavailableError extends Error {
+  readonly code = 'no-webgl' as const
+  constructor(message = 'WebGL unavailable') {
+    super(message)
+    this.name = 'SceneWebGLUnavailableError'
+  }
+}
+
 export async function createShowcaseScene(
   canvas: HTMLCanvasElement,
   options: ShowcaseSceneOptions,
@@ -456,12 +478,17 @@ export async function createShowcaseScene(
   // renderer and let a throw be the signal — the mount maps it to
   // the static-hero fallback. Shader-error polling is off in
   // production so compiles never stall the main thread synchronously.
-  const renderer = new THREE.WebGLRenderer({
-    canvas,
-    antialias: true,
-    alpha: false,
-    powerPreference: 'high-performance',
-  })
+  let renderer: THREE.WebGLRenderer
+  try {
+    renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      alpha: false,
+      powerPreference: 'high-performance',
+    })
+  } catch {
+    throw new SceneWebGLUnavailableError('WebGL renderer construction failed')
+  }
   renderer.debug.checkShaderErrors = false
   renderer.toneMapping = THREE.NeutralToneMapping
   renderer.toneMappingExposure = 1.05
@@ -471,16 +498,20 @@ export async function createShowcaseScene(
   // compile. Probe the real context and fail into the mount's
   // static-hero path instead of reaching compile/render unhandled.
   const gl = renderer.getContext()
-  const precisionOk = [gl.VERTEX_SHADER, gl.FRAGMENT_SHADER].every((stage) =>
-    [gl.HIGH_FLOAT, gl.MEDIUM_FLOAT].some((tier) => {
+  // One tier must serve both stages (three compiles vertex and
+  // fragment at the same effective precision tier). Precision 0
+  // is a valid format three compiles with — only a missing
+  // format (null / non-number precision) is unusable.
+  const precisionOk = [gl.HIGH_FLOAT, gl.MEDIUM_FLOAT].some((tier) =>
+    [gl.VERTEX_SHADER, gl.FRAGMENT_SHADER].every((stage) => {
       const format = gl.getShaderPrecisionFormat(stage, tier)
-      return format !== null && format.precision !== 0
+      return format !== null && typeof format.precision === 'number'
     }),
   )
   if (!precisionOk) {
     renderer.dispose()
     renderer.forceContextLoss()
-    throw new Error('WebGL shader precision format unavailable')
+    throw new SceneWebGLUnavailableError('WebGL shader precision format unavailable')
   }
 
   // Site rule (motion-playbook, owner 2026-10-12): fixed min(dpr, 2)
@@ -718,7 +749,10 @@ export async function createShowcaseScene(
       rig.nodes.setMatrixAt(i, nodeDummy.matrix)
     }
     rig.nodes.instanceMatrix.needsUpdate = true
-    const mean = n === 0 ? 0 : nodeLoad.reduce((sum, v) => sum + v, 0) / CORE_NODE_POSITIONS.length
+    // Mean over the covered nodes only: a short array at full
+    // load must read 1.0 (uncovered nodes are cleared/dim above),
+    // not diluted by the full 32-node pool size.
+    const mean = n === 0 ? 0 : nodeLoad.reduce((sum, v) => sum + v, 0) / n
     rig.materials.vertex.emissiveIntensity = 0.2 + mean * 1.6
   }
 
@@ -743,7 +777,7 @@ export async function createShowcaseScene(
 
   const counts: SceneCounts = {
     cubes: cubeCount,
-    shellVertices: 24,
+    shellVertices: rig.shells.length * 8,
     coreNodes: CORE_NODE_POSITIONS.length,
   }
 
