@@ -194,7 +194,13 @@ class MemoryCache implements Cache {
       const existing = this.#inflight.get(key)
       if (existing) {
         try {
-          return (await existing) as T
+          const waited = (await existing) as T
+          // Read-your-write under concurrent invalidation: prefer
+          // the currently cached value (a concurrent set may have
+          // replaced the leader's) — checked synchronously after
+          // the await, so no delete/set can interleave here.
+          const liveNow = this.#liveTouch(key)
+          return liveNow !== undefined ? (liveNow.value as T) : waited
         } catch {
           if (this.#inflight.get(key) === existing) this.#inflight.delete(key)
           continue
@@ -208,7 +214,12 @@ class MemoryCache implements Cache {
       })()
       this.#inflight.set(key, pending)
       try {
-        return await pending
+        const produced = (await pending) as T
+        // As the waiter path: return the currently cached value
+        // when a concurrent set replaced ours between the store
+        // inside `pending` and this continuation.
+        const liveNow = this.#liveTouch(key)
+        return liveNow !== undefined ? (liveNow.value as T) : produced
       } finally {
         if (this.#inflight.get(key) === pending) {
           this.#inflight.delete(key)

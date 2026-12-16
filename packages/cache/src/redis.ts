@@ -51,6 +51,8 @@ interface Envelope {
   u?: 1
   e: number | null
   t: Array<string>
+  /** Per-store token (the storing leader's lock token): fencing undo deletes only an entry bearing its own token, never a concurrent leader's identical value. */
+  o?: string
 }
 
 function asString(value: unknown): string | null {
@@ -164,6 +166,7 @@ class RedisCacheImpl implements RedisCache {
       ...(env.u === 1 ? { u: 1 as const } : {}),
       e: typeof env.e === 'number' ? env.e : null,
       t: Array.isArray(env.t) ? env.t.filter((tag) => typeof tag === 'string') : [],
+      ...(typeof env.o === 'string' ? { o: env.o } : {}),
     }
   }
 
@@ -253,9 +256,14 @@ class RedisCacheImpl implements RedisCache {
   }
 
   async set<T>(key: string, value: T, options?: SetOptions): Promise<void> {
+    return this.#setQueued(key, value, options)
+  }
+
+  /** Serialized write path; `storeToken` (getOrSet leader fencing) is stamped into the envelope by #setImpl. */
+  #setQueued<T>(key: string, value: T, options?: SetOptions, storeToken?: string): Promise<void> {
     // Serialize writes on this instance so concurrent set() calls
     // cannot race the sweep/eviction accounting below.
-    const run = this.#setTail.then(() => this.#setImpl(key, value, options))
+    const run = this.#setTail.then(() => this.#setImpl(key, value, options, storeToken))
     this.#setTail = run.then(
       () => undefined,
       () => undefined,
@@ -263,8 +271,25 @@ class RedisCacheImpl implements RedisCache {
     return run
   }
 
-  async #setImpl<T>(key: string, value: T, options?: SetOptions): Promise<void> {
+  async #setImpl<T>(
+    key: string,
+    value: T,
+    options?: SetOptions,
+    storeToken?: string,
+  ): Promise<void> {
     const ttlMs = options?.ttlMs ?? this.#defaultTtlMs
+    if (ttlMs !== undefined && Math.trunc(ttlMs) <= 0) {
+      // Already dead: checked before serialising, and never store a
+      // persistent string (PX 0 is also rejected by Redis) or count
+      // it in LRU/expiry indexes.
+      const old = await this.#readRaw(key)
+      await this.#remove(key, old)
+      if (old === undefined) {
+        await this.#purgeStaleMembership(key)
+      }
+      this.#expirations += 1
+      return
+    }
     const expiresAt = ttlMs === undefined ? null : this.#clock.now() + ttlMs
     const tags = [...new Set(options?.tags ?? [])]
     let payload: string | undefined
@@ -279,17 +304,7 @@ class RedisCacheImpl implements RedisCache {
       ...(value === undefined ? { u: 1 as const } : {}),
       e: expiresAt,
       t: tags,
-    }
-    if (ttlMs !== undefined && Math.trunc(ttlMs) <= 0) {
-      // Already dead: never store a persistent string (PX 0 is also
-      // rejected by Redis) and never count it in LRU/expiry indexes.
-      const old = await this.#readRaw(key)
-      await this.#remove(key, old)
-      if (old === undefined) {
-        await this.#purgeStaleMembership(key)
-      }
-      this.#expirations += 1
-      return
+      ...(storeToken !== undefined ? { o: storeToken } : {}),
     }
     const old = await this.#readRaw(key)
     if (this.#maxEntries <= 0) {
@@ -409,7 +424,12 @@ class RedisCacheImpl implements RedisCache {
         (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.() ??
         `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
       const lockMs = 10_000
-      const deadline = Date.now() + 30_000
+      // Inactivity deadline, not a total-wait deadline: a leader
+      // renewing its lock (every lockMs/3) may legitimately run a
+      // slow factory for >30s, so each sighting of a live lock
+      // resets the deadline instead of dooming waiters to throw
+      // and race to become competing leaders.
+      let deadline = Date.now() + 30_000
       let acquired = false
       for (;;) {
         const peeked = await this.#peek<T>(key, { touch: false })
@@ -431,6 +451,7 @@ class RedisCacheImpl implements RedisCache {
         if (after.found) return hit(after.value)
         const lockAlive = asString(await this.#cmd('GET', lockKey).catch(() => null))
         if (lockAlive === null) continue
+        deadline = Date.now() + 30_000
       }
       if (!acquired) {
         const peeked = await this.#peek<T>(key, { touch: false })
@@ -472,7 +493,7 @@ class RedisCacheImpl implements RedisCache {
           if (currentLock !== token) {
             throw new Error(`Cache lock for "${key}" was lost while factory ran; refusing to store`)
           }
-          await this.set(key, value, options)
+          await this.#setQueued(key, value, options, token)
           // Re-verify after the store: if the lock was lost while
           // set() ran, undo only our own value (never a new
           // leader's different value) and fail instead of
@@ -482,11 +503,10 @@ class RedisCacheImpl implements RedisCache {
             asString(await this.#cmd('GET', lockKey).catch(() => null)) !== token
           if (lostAfterStore) {
             const stored = await this.#readRaw(key).catch(() => undefined)
-            const ours =
-              stored !== undefined &&
-              (value === undefined
-                ? stored.u === 1
-                : stored.u !== 1 && stored.v === JSON.stringify(value))
+            // Per-store token, not value equality: a concurrent new
+            // leader may have stored an identical value under its
+            // own token, and that entry is not ours to delete.
+            const ours = stored !== undefined && stored.o === token
             if (ours) await this.#remove(key, stored)
             throw new Error(`Cache lock for "${key}" was lost while factory ran; refusing to store`)
           }
@@ -656,18 +676,26 @@ function parseResp(
     }
     const items: Array<RespValue> = []
     let cursor = afterLine
+    let firstError: Error | undefined
     for (let i = 0; i < count; i += 1) {
       const item = parseResp(buffer, cursor)
       if (item === null) {
         return null
       }
+      // Consume every remaining element before surfacing a nested
+      // error: returning at the error element would leave the rest
+      // of this array to be parsed as top-level replies, settling
+      // unrelated FIFO waiters out of order.
       if (item.value instanceof Error) {
-        return { value: item.value, next: item.next }
+        firstError ??= item.value
+      } else {
+        items.push(item.value)
       }
-      items.push(item.value)
       cursor = item.next
     }
-    return { value: items, next: cursor }
+    return firstError !== undefined
+      ? { value: firstError, next: cursor }
+      : { value: items, next: cursor }
   }
   return { value: new Error(`Unknown RESP type byte: ${type}`), next: afterLine }
 }
@@ -682,16 +710,34 @@ interface ResolvedConnection {
   commandTimeoutMs: number
 }
 
+function assertDatabaseIndex(value: unknown, source: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`Invalid Redis database index from ${source}: ${String(value)}`)
+  }
+  return value
+}
+
 function resolveConnection(options: RedisConnectionOptions): ResolvedConnection {
   let fromUrl: Partial<ResolvedConnection> = {}
   if (options.url) {
     const url = new URL(options.url)
+    let database = 0
+    if (url.pathname.length > 1) {
+      const segment = decodeURIComponent(url.pathname.slice(1))
+      // Fail fast in the constructor: Number('/abc')/Number('/1.5')
+      // would otherwise be sent as `SELECT NaN`/`SELECT 1.5` on
+      // first use, far from the bad URL.
+      if (!/^\d+$/.test(segment)) {
+        throw new Error(`Invalid Redis database index in connection URL: /${segment}`)
+      }
+      database = assertDatabaseIndex(Number(segment), 'connection URL')
+    }
     fromUrl = {
       host: url.hostname,
       port: url.port ? Number(url.port) : 6379,
       username: url.username ? decodeURIComponent(url.username) : undefined,
       password: url.password ? decodeURIComponent(url.password) : undefined,
-      database: url.pathname.length > 1 ? Number(url.pathname.slice(1)) : 0,
+      database,
       tls: url.protocol === 'rediss:',
     }
   }
@@ -700,7 +746,10 @@ function resolveConnection(options: RedisConnectionOptions): ResolvedConnection 
     port: options.port ?? fromUrl.port ?? 6379,
     username: options.username ?? fromUrl.username,
     password: options.password ?? fromUrl.password,
-    database: options.database ?? fromUrl.database ?? 0,
+    database:
+      options.database !== undefined
+        ? assertDatabaseIndex(options.database, 'connection options')
+        : (fromUrl.database ?? 0),
     tls: options.tls ?? fromUrl.tls ?? false,
     commandTimeoutMs: options.commandTimeoutMs ?? 10_000,
   }

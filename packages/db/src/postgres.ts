@@ -172,6 +172,7 @@ export function toPostgresPlaceholders(sql: string): string {
       i = j
       prevValue = true
       prevJsonOperator = false
+      prevWasPlaceholder = false
       continue
     }
     if (ch === '"') {
@@ -191,6 +192,7 @@ export function toPostgresPlaceholders(sql: string): string {
       i = j
       prevValue = true
       prevJsonOperator = false
+      prevWasPlaceholder = false
       continue
     }
     if (ch === '$') {
@@ -209,6 +211,7 @@ export function toPostgresPlaceholders(sql: string): string {
         i = stop
         prevValue = true
         prevJsonOperator = false
+        prevWasPlaceholder = false
         continue
       }
     }
@@ -307,13 +310,36 @@ function countDollarParams(sql: string): number {
       continue
     }
     if (ch === '/' && next === '*') {
-      const end = sql.indexOf('*/', i + 2)
-      i = end === -1 ? sql.length : end + 2
+      // Nested block comments, matching toPostgresPlaceholders.
+      let depth = 0
+      let j = i
+      while (j < sql.length) {
+        if (sql[j] === '/' && sql[j + 1] === '*') {
+          depth += 1
+          j += 2
+        } else if (sql[j] === '*' && sql[j + 1] === '/') {
+          depth -= 1
+          j += 2
+          if (depth === 0) break
+        } else {
+          j += 1
+        }
+      }
+      i = j
       continue
     }
     if (ch === "'" || ch === '"') {
+      const eString =
+        ch === "'" &&
+        i > 0 &&
+        (sql[i - 1] === 'E' || sql[i - 1] === 'e') &&
+        !/[A-Za-z0-9_]/.test(sql[i - 2] ?? ' ')
       let j = i + 1
       while (j < sql.length) {
+        if (eString && sql[j] === '\\') {
+          j += 2
+          continue
+        }
         if (sql[j] === ch) {
           if (sql[j + 1] === ch) {
             j += 2

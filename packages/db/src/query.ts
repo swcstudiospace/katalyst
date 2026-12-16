@@ -527,6 +527,10 @@ export class JoinedSelectBuilder<A extends TableDef, B extends TableDef> {
     // SelectBuilder.innerJoin/leftJoin or a direct constructor
     // caller reusing one array) must not see those mutations.
     this.#joins = joins.map((join) => ({ table: join.table, kind: join.kind, on: cloneCondition(join.on) }))
+    // Fail at construction, not when all()/count() first runs the
+    // assembled query (F-8): rows are keyed by table name, so a
+    // self-join can never be unjoined.
+    assertUniqueTableNames([base, ...this.#joins.map((join) => join.table)])
     this.#condition = condition === undefined ? undefined : cloneCondition(condition)
     this.#order = order === undefined ? undefined : sortOrder(order.column, order.direction)
     this.#limit = limit
@@ -559,6 +563,7 @@ export class JoinedSelectBuilder<A extends TableDef, B extends TableDef> {
    * in the row at runtime under their table name).
    */
   join(table: TableDef, on: Condition, kind: 'inner' | 'left' = 'inner'): this {
+    assertUniqueTableNames([...this.#tables(), table])
     this.#joins.push({ table, kind, on: cloneCondition(on) })
     return this
   }

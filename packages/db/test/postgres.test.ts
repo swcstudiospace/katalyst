@@ -317,10 +317,21 @@ describe('review regressions (Round 1)', () => {
       'exec() takes no parameters',
     )
     await expect(db.exec("SELECT data ? 'k'")).resolves.toBeUndefined()
+    // Nested comment + E-string: $1 inside them is not a parameter (F-6).
+    await expect(db.exec('/* outer /* inner $1 */ still $1 */ SELECT 1')).resolves.toBeUndefined()
+    await expect(db.exec('/* outer /* inner */ still */ SELECT $1')).rejects.toThrow(
+      'exec() takes no parameters',
+    )
+    await expect(db.exec(String.raw`SELECT E'\$1'`)).resolves.toBeUndefined()
   })
 
   it('keeps ? after a string literal as JSONB operator, rejects null cursors and duplicate join tables', () => {
     expect(toPostgresPlaceholders("SELECT 'x' ? 'key'")).toBe("SELECT 'x' ? 'key'")
+    // A literal/identifier/dollar-quote after a placeholder clears the
+    // placeholder state, so a following JSONB ? stays an operator (F-1).
+    expect(toPostgresPlaceholders("SELECT ?, 'x' ? 'key'")).toBe("SELECT $1, 'x' ? 'key'")
+    expect(toPostgresPlaceholders('SELECT ?, "x" ? \'key\'')).toBe('SELECT $1, "x" ? \'key\'')
+    expect(toPostgresPlaceholders("SELECT ?, $q$x$q$ ? 'key'")).toBe("SELECT $1, $q$x$q$ ? 'key'")
     expect(() => encodeCursor(null)).toThrow('NULL')
     expect(() => unjoinRow([users, users], {}, [])).toThrow('Duplicate table name')
     expect(() => unjoinRow([users, notes, notes], {}, [])).toThrow('Duplicate table name')
@@ -352,7 +363,9 @@ describe('review regressions (Round 1)', () => {
     const typed = createDb(raw)
     const joins = [{ table: notes, kind: 'inner' as const, on: oe(notes.c.userId, users.c.id) }]
     const joined = new JoinedSelectBuilder(raw, users, joins)
-    joined.join(notes, oe(notes.c.userId, users.c.id))
+    // Duplicate/self joins fail at builder construction, not at all() (F-8).
+    expect(() => joined.join(notes, oe(notes.c.userId, users.c.id))).toThrow('Duplicate table name')
+    expect(() => joined.join(users, oe(notes.c.userId, users.c.id))).toThrow('Duplicate table name')
     expect(joins).toHaveLength(1)
     expect(typed.select(users).all()).toEqual([])
     raw.close()

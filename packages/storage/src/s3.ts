@@ -205,10 +205,13 @@ class S3Storage implements StorageAdapter {
     const signature = hmac(signingKey, stringToSign).toString('hex')
     const authorization = `AWS4-HMAC-SHA256 Credential=${this.#options.accessKeyId}/${scope}, SignedHeaders=${signedNames.join(';')}, Signature=${signature}`
 
-    const { host: _signedHost, ...transmittedHeaders } = headers
+    // Transmit the signed host explicitly: relying on fetch to
+    // re-derive Host from the URL lets an injected S3Fetch or a
+    // proxy normalise userinfo/port differently, sending a Host
+    // that differs from the signed one and failing SigV4.
     return this.#fetch(url, {
       method,
-      headers: { ...transmittedHeaders, authorization },
+      headers: { ...headers, authorization },
       ...(options.body ? { body } : {}),
     })
   }

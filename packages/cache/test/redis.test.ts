@@ -292,6 +292,19 @@ describe('tcp redis executor close during connect', () => {
     await expect(pending).rejects.toThrow(/closed/)
     await expect(executor.execute(['PING'])).rejects.toThrow(/closed/)
   })
+
+  it('rejects invalid database indexes in the constructor (F-10)', async () => {
+    expect(() => createRedisExecutor({ url: 'redis://127.0.0.1:6379/abc' })).toThrow(
+      'Invalid Redis database index',
+    )
+    expect(() => createRedisExecutor({ url: 'redis://127.0.0.1:6379/1.5' })).toThrow(
+      'Invalid Redis database index',
+    )
+    expect(() => createRedisExecutor({ database: -1 })).toThrow('Invalid Redis database index')
+    expect(() => createRedisExecutor({ database: 1.5 })).toThrow('Invalid Redis database index')
+    const ok = createRedisExecutor({ url: 'redis://127.0.0.1:6379/2' })
+    await ok.close()
+  })
 })
 
 describe('fake redis EVAL generic KEYS/ARGV (F-9)', () => {
