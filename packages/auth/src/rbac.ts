@@ -97,6 +97,8 @@ function grants(granted: string, permission: string): boolean {
   return false
 }
 
+const MAX_PERMISSION_CACHE_ENTRIES = 512
+
 class AuthorizerImpl implements Authorizer {
   readonly #roles: Map<string, RoleDefinition>
   readonly #policies: Map<string, Policy>
@@ -108,10 +110,13 @@ class AuthorizerImpl implements Authorizer {
   }
 
   permissionsFor(roles: ReadonlyArray<string>): ReadonlyArray<string> {
-    const cacheKey = [...roles].sort().join('\n')
+    // JSON encoding is injective: ['a\nb'] cannot collide with ['a','b'].
+    const cacheKey = JSON.stringify([...new Set(roles)].sort())
     const cached = this.#cache.get(cacheKey)
     if (cached) {
-      // Hand out a copy: callers must not mutate the cached instance.
+      // Refresh LRU position; hand out a copy so callers cannot mutate it.
+      this.#cache.delete(cacheKey)
+      this.#cache.set(cacheKey, cached)
       return [...cached]
     }
     const permissions = new Set<string>()
@@ -137,6 +142,12 @@ class AuthorizerImpl implements Authorizer {
     }
     const expanded = [...permissions]
     this.#cache.set(cacheKey, expanded)
+    // Bound the cache (LRU): attacker-influenced role strings cannot grow it forever.
+    while (this.#cache.size > MAX_PERMISSION_CACHE_ENTRIES) {
+      const oldest = this.#cache.keys().next().value
+      if (oldest === undefined) break
+      this.#cache.delete(oldest)
+    }
     return [...expanded]
   }
 

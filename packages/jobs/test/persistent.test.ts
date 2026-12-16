@@ -246,6 +246,22 @@ describe('persistent queue', () => {
     reopened.dispose()
   })
 
+  it('replays only the most recent missed cron occurrences per drain', async () => {
+    let now = new Date('2026-12-14T10:00:30').getTime()
+    const queue = createSqliteJobQueue(':memory:', { clock: { now: () => now } })
+    const seen: Array<number> = []
+    queue.register('tick', (_data, context) => {
+      seen.push(context.scheduledFor)
+    })
+    queue.schedule('tick', '* * * * *', {})
+    now = new Date('2026-12-14T10:20:30').getTime()
+    await queue.drain()
+    expect(seen).toEqual(
+      Array.from({ length: 10 }, (_, i) => new Date('2026-12-14T10:11:00').getTime() + i * 60_000),
+    )
+    queue.dispose()
+  })
+
   it('fast-forwards cron catch-up after a long outage', async () => {
     let now = new Date('2026-01-01T00:00:30').getTime()
     const queue = createSqliteJobQueue(':memory:', { clock: { now: () => now } })

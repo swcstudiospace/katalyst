@@ -67,6 +67,20 @@ describe('rbac authorizer', () => {
     expect(snapshot.permissionsFor(['viewer'])).toEqual(['notes:read'])
   })
 
+  it('does not conflate role sets whose names contain the old join separator', () => {
+    expect(authorizer.permissionsFor(['editor', 'viewer'])).toContain('notes:write')
+    expect(authorizer.permissionsFor(['editor\nviewer'])).toEqual([])
+    expect(authorizer.can({ userId: 'u8', roles: ['editor\nviewer'] }, 'notes:write')).toBe(false)
+  })
+
+  it('bounds the permission cache under many distinct role strings', () => {
+    for (let i = 0; i < 600; i += 1) {
+      expect(authorizer.permissionsFor([`unknown-${i}`])).toEqual([])
+    }
+    expect(authorizer.permissionsFor(['viewer'])).toEqual(['notes:read'])
+    expect(authorizer.can({ userId: 'u9', roles: ['editor'] }, 'notes:write')).toBe(true)
+  })
+
   it('fails closed instead of throwing when a policy callback throws', () => {
     const guarded = createAuthorizer(
       { viewer: ['notes:read'] },

@@ -129,6 +129,23 @@ describe('rate limiter', () => {
     expect((await limiter.check('cap-overflow')).allowed).toBe(true)
   })
 
+  it('fails closed for new keys at capacity when failClosedOnFull is set', async () => {
+    let now = new Date('2026-12-14T00:00:00Z')
+    const limiter = createRateLimiter({
+      limit: 1,
+      windowMs: 1000,
+      now: () => now,
+      maxTrackedKeys: 2,
+      failClosedOnFull: true,
+    })
+    expect((await limiter.check('a')).allowed).toBe(true)
+    expect((await limiter.check('b')).allowed).toBe(true)
+    // New key at capacity is denied instead of evicting/resetting a live counter.
+    expect((await limiter.check('c')).allowed).toBe(false)
+    now = new Date(now.getTime() + 2000)
+    expect((await limiter.check('c')).allowed).toBe(true)
+  })
+
   it('assert throws with the denial result attached', async () => {
     const limiter = createRateLimiter({ limit: 1, windowMs: 1000 })
     await limiter.assert('k')

@@ -45,6 +45,22 @@ describe('cron schedules on the queue', () => {
     await queue.close()
   })
 
+  it('replays only the most recent missed occurrences when many are missed', async () => {
+    const clock = createFakeClock(new Date(2026, 0, 5, 10, 0, 30).getTime())
+    const queue = createJobQueue({ clock })
+    const seen: Array<number> = []
+    queue.register('tick', (_data, context) => {
+      seen.push(context.scheduledFor)
+    })
+    queue.schedule('tick', '* * * * *', {})
+    clock.advance(20 * 60 * 1000) // misses 10:01..10:20
+    await queue.drain()
+    expect(seen).toEqual(
+      Array.from({ length: 10 }, (_, i) => new Date(2026, 0, 5, 10, 11 + i).getTime()),
+    )
+    await queue.close()
+  })
+
   it('fires due cron schedules during close()', async () => {
     const clock = createFakeClock(new Date(2026, 0, 5, 10, 0, 30).getTime())
     const queue = createJobQueue({ clock })

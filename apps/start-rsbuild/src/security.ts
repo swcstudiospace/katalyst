@@ -54,6 +54,9 @@ const perMinute = Number.isInteger(perMinuteRaw) && perMinuteRaw > 0 ? perMinute
 export const apiRateLimiter = createRateLimiter({
   limit: perMinute,
   windowMs: 60_000,
+  // Session keys live here: fail closed at capacity rather than letting
+  // key rotation evict (and reset) live session counters.
+  failClosedOnFull: true,
 })
 
 /**
@@ -266,20 +269,16 @@ export async function rateLimitKey(request: Request): Promise<string> {
 }
 
 /**
- * Layered `/api/*` check: the per-key limiter, plus for every
- * non-session caller a global anonymous ceiling so rotating
- * visitor cookies — or rotating IPs behind a proxy chain — cannot
- * reset the aggregate budget. Authenticated sessions are exempt
- * from the shared ceiling (they already passed authentication).
+ * Layered `/api/*` check: a global ceiling covering EVERY key
+ * (sessions included) plus the per-key limiter. Sessions are not
+ * exempt: a caller who minted many sessions must not convert one
+ * anonymous-global budget into unbounded per-session budgets, and
+ * rotating session keys must not churn the shared per-key store
+ * past the aggregate. Global-first means a globally-denied request
+ * does not also consume per-key budget.
  */
 export async function checkApiRateLimit(request: Request) {
   const key = await rateLimitKey(request)
-  if (key.startsWith('session:')) {
-    return apiRateLimiter.check(key)
-  }
-  // Global ceiling first: a globally-denied request must not also
-  // consume the caller's per-key budget (it would stay throttled
-  // per-key after the global window resets).
   const global = await anonymousGlobalRateLimiter.check('anonymous-global')
   if (!global.allowed) {
     return global

@@ -45,23 +45,42 @@ export const csrfMiddleware = createMiddleware({ type: 'request' }).server(
       return Response.json({ error: 'csrf_failed' }, { status: 403 })
     }
     const result = await next()
-    // Mint/rotate on every safe response, not just GET: a client
-    // whose first (or only) requests are HEAD/OPTIONS must still
-    // receive its visitor + CSRF cookie pair.
+    // Mint/rotate only on successful (2xx) safe responses, not just
+    // GET: a client whose first (or only) requests are HEAD/OPTIONS
+    // must still receive its visitor + CSRF cookie pair. Error and
+    // redirect responses (including denied/rate-limited /api/*
+    // handlers) must not leak minting side effects, Bearer clients
+    // (already CSRF-exempt) get no cookies, and a cookie the handler
+    // already set is never duplicated.
     const method = request.method.toUpperCase()
-    if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    const isBearer = /^Bearer\s+\S+/i.test(request.headers.get('authorization') ?? '')
+    const alreadySet = new Set(
+      (
+        (result.response.headers as Headers & { getSetCookie?: () => Array<string> })
+          .getSetCookie?.() ?? []
+      ).map((cookie) => cookie.split('=', 1)[0]!.trim()),
+    )
+    if (
+      (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') &&
+      result.response.status >= 200 &&
+      result.response.status < 300 &&
+      !isBearer
+    ) {
       const { sessionKey, visitorCookieId } = await csrfSessionKeyForMint(request)
       const secure =
         new URL(request.url).protocol === 'https:' || process.env.NODE_ENV === 'production'
       const flags = `Path=/; SameSite=Lax${secure ? '; Secure' : ''}`
-      if (visitorCookieId !== undefined) {
+      if (visitorCookieId !== undefined && !alreadySet.has(ANONYMOUS_VISITOR_COOKIE)) {
         result.response.headers.append(
           'set-cookie',
           `${ANONYMOUS_VISITOR_COOKIE}=${encodeURIComponent(visitorCookieId)}; ${flags}; HttpOnly`,
         )
       }
       const existing = readCookie(request.headers.get('cookie'), csrf.cookieName)
-      if (existing === undefined || !csrf.verify(existing, sessionKey)) {
+      if (
+        !alreadySet.has(csrf.cookieName) &&
+        (existing === undefined || !csrf.verify(existing, sessionKey))
+      ) {
         result.response.headers.append(
           'set-cookie',
           `${csrf.cookieName}=${encodeURIComponent(csrf.issue(sessionKey))}; ${flags}`,

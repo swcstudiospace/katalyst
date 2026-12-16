@@ -123,6 +123,9 @@ interface ScheduleEntry {
 
 const DRAIN_EXECUTION_LIMIT = 10_000
 const MAX_CRON_CATCHUP_ITERATIONS = 10_000
+// At most this many most-recent missed occurrences are replayed per schedule
+// per drain; older misses are coalesced away instead of a thundering herd.
+const MAX_CRON_CATCHUP_REPLAY = 10
 
 class InProcessJobQueue implements JobQueue {
   readonly #handlers = new Map<string, JobHandler>()
@@ -286,9 +289,14 @@ class InProcessJobQueue implements JobQueue {
     const now = this.#clock.now()
     for (const entry of this.#schedules) {
       const fireAts: Array<number> = []
+      let missed = 0
       while (entry.nextAt <= now) {
         fireAts.push(entry.nextAt)
-        if (fireAts.length > MAX_CRON_CATCHUP_ITERATIONS) {
+        if (fireAts.length > MAX_CRON_CATCHUP_REPLAY) {
+          fireAts.shift()
+        }
+        missed += 1
+        if (missed > MAX_CRON_CATCHUP_ITERATIONS) {
           // Long outage: fast-forward with a single job at `now`
           // instead of enqueuing an unbounded catch-up backlog.
           fireAts.length = 0

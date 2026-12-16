@@ -48,6 +48,15 @@ export interface RateLimiterOptions {
   /** Key namespace inside the store. Default `katalyst:rate-limit:`. */
   keyPrefix?: string
   now?: () => Date
+  /** Max distinct keys tracked by the built-in in-memory store. Default 10,000. Ignored for custom stores. */
+  maxTrackedKeys?: number
+  /**
+   * When true, the built-in in-memory store fails closed (denies new keys) at
+   * capacity instead of evicting live counters, so key rotation cannot reset
+   * a counter. Use for trusted/session-keyed limiters; the default eviction
+   * preserves availability for untrusted anonymous keys behind an aggregate cap.
+   */
+  failClosedOnFull?: boolean
 }
 
 export interface RateLimitResult {
@@ -78,11 +87,13 @@ class MemoryStore implements RateLimitStore {
   readonly #entries = new Map<string, { value: unknown; expiresAt: number }>()
   readonly #now: () => Date
   readonly #maxKeys: number
+  readonly #failClosedOnFull: boolean
   #lastSweepAt = 0
 
-  constructor(now: () => Date, maxKeys: number = DEFAULT_MAX_TRACKED_KEYS) {
+  constructor(now: () => Date, maxKeys: number = DEFAULT_MAX_TRACKED_KEYS, failClosedOnFull = false) {
     this.#now = now
     this.#maxKeys = Math.max(1, Math.floor(maxKeys))
+    this.#failClosedOnFull = failClosedOnFull
   }
 
   #sweep(nowMs: number): void {
@@ -115,6 +126,11 @@ class MemoryStore implements RateLimitStore {
     }
     if (nowMs - this.#lastSweepAt >= SWEEP_MIN_INTERVAL_MS) {
       this.#sweep(nowMs)
+    }
+    if (this.#entries.size >= this.#maxKeys && this.#failClosedOnFull) {
+      // Fail closed: Limiter.check turns a store throw into a denial, so
+      // rotating keys cannot evict/reset live (e.g. session) counters.
+      throw new Error('rate-limit store full')
     }
     while (this.#entries.size >= this.#maxKeys) {
       const oldest = this.#entries.keys().next().value
@@ -198,7 +214,9 @@ class Limiter implements RateLimiter {
     this.#limit = options.limit
     this.#windowMs = options.windowMs
     this.#now = options.now ?? (() => new Date())
-    this.#store = options.store ?? new MemoryStore(this.#now)
+    this.#store =
+      options.store ??
+      new MemoryStore(this.#now, options.maxTrackedKeys ?? DEFAULT_MAX_TRACKED_KEYS, options.failClosedOnFull ?? false)
     this.#prefix = options.keyPrefix ?? 'katalyst:rate-limit:'
   }
 

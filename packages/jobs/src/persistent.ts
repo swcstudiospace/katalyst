@@ -37,6 +37,9 @@ export interface PersistentJobQueue extends JobQueue {
 
 const DRAIN_EXECUTION_LIMIT = 10_000
 const MAX_CRON_CATCHUP_ITERATIONS = 10_000
+// At most this many most-recent missed occurrences are replayed per schedule
+// per drain; older misses are coalesced away instead of a thundering herd.
+const MAX_CRON_CATCHUP_REPLAY = 10
 
 interface JobRow {
   id: string
@@ -202,6 +205,7 @@ class SqliteJobQueue implements PersistentJobQueue {
     runAt: number
     enqueuedAt: number
     id?: string
+    seq?: number
   }): string {
     // Counter allocation + insert in one immediate transaction, so
     // two processes sharing the file cannot interleave id/seq
@@ -209,7 +213,7 @@ class SqliteJobQueue implements PersistentJobQueue {
     this.#db.exec('BEGIN IMMEDIATE')
     try {
       const id = fields.id ?? `job-${this.#nextCounter('counter')}`
-      const seq = this.#nextCounter('seq')
+      const seq = fields.seq ?? this.#nextCounter('seq')
       this.#db
         .prepare(
           'INSERT INTO katalyst_jobs (id, name, data, attempts, max_attempts, backoff_ms, run_at, seq, enqueued_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -463,9 +467,15 @@ class SqliteJobQueue implements PersistentJobQueue {
       const options = row.options === null ? undefined : (JSON.parse(row.options) as EnqueueOptions)
       let nextAt = row.next_at
       const fireAts: Array<number> = []
+      let missed = 0
       while (nextAt <= now) {
         fireAts.push(nextAt)
-        if (fireAts.length > MAX_CRON_CATCHUP_ITERATIONS) {
+        // Bound replay to the most recent occurrences (see constant).
+        if (fireAts.length > MAX_CRON_CATCHUP_REPLAY) {
+          fireAts.shift()
+        }
+        missed += 1
+        if (missed > MAX_CRON_CATCHUP_ITERATIONS) {
           // Long outage/clock jump: fast-forward to the next
           // occurrence after now with a single job at `now`
           // instead of enqueuing an unbounded catch-up backlog.
@@ -560,6 +570,7 @@ class SqliteJobQueue implements PersistentJobQueue {
         maxAttempts: row.max_attempts,
         backoffMs: row.backoff_ms,
         runAt: row.run_at,
+        seq: row.seq,
         enqueuedAt: row.enqueued_at,
       })
       return
