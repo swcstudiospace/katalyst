@@ -1,10 +1,10 @@
 {
-  "briefHash": "b9e03eafe7e8dac3849894441da12241dac06da8ffcbdacbeefa229f5ab031a8",
+  "briefHash": "d94216c363d00bcb3223616bfae88dba462ce247f4de614fba8970d3b1ea462c",
   "verdict": {
-    "briefHash": "b9e03eafe7e8dac3849894441da12241dac06da8ffcbdacbeefa229f5ab031a8",
+    "briefHash": "d94216c363d00bcb3223616bfae88dba462ce247f4de614fba8970d3b1ea462c",
     "repo": "swcstudiospace/katalyst",
     "pr": 35,
-    "headSha": "44ec918f8ec28e73228ceaad350579d9bb75697c",
+    "headSha": "874ad60e8a55699dcfbe830521c400661ae27944",
     "round": 1,
     "score": {
       "score": 4,
@@ -25,13 +25,13 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "44ec918f8ec28e73228ceaad350579d9bb75697c",
+        "headSha": "874ad60e8a55699dcfbe830521c400661ae27944",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "packages/db/src/postgres.ts",
-          "lineStart": 588,
+          "lineStart": 591,
           "side": "RIGHT"
         },
         "title": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become",
@@ -183,8 +183,8 @@
         }
       ]
     },
-    "synthesisAt": 1797416922236,
-    "signature": "7e73640c0ad2aa3d7359236dee7d3fe4387d8dc96dff4d01646bf9f21f3881ff"
+    "synthesisAt": 1797418232432,
+    "signature": "86dda529146f090796f9ae76dea8fb8913580e270399e67574daf730f14651f2"
   },
   "panelScore": {
     "score": 4,
@@ -201,10 +201,10 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 1.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
+    "openMajors": 2,
     "openMinors": 3,
     "openNits": 1,
     "minorDeduction": 1.5,
@@ -239,13 +239,11 @@
     ],
     "panelOnly": [],
     "incumbentOnly": [
-      "packages/cache/src/index.ts|correctness|MemoryCache getOrSet waiter path: when liveNow is a cached undefined (concurrent set(key,undefined)) and waited is non-u",
-      "packages/cache/src/redis.ts|correctness|#setImpl dead-TTL and maxEntries<=0 paths call #remove(key, old) then also #purgeStaleMembership(key) when old===undefin",
-      "packages/cache/src/redis.ts|correctness|Redis #live() propagates #readRaw corruption, so get()/has() throw on corrupt entries (only delete/clear/invalidateTag a",
-      "packages/cache/src/redis.ts|correctness|Redis TcpRedisExecutor #onData protocol-error path now synchronously rejects waiters via #rejectSocketWaiters (good), bu",
-      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders JSONB heuristic remains unsound for `data ? key` where operand is unquoted identifier `b` (test e",
-      "packages/storage/src/s3.ts|correctness|S3 #request(): options.headers values are trimmed/collapsed before signing and transmission (good), but caller-supplied ",
-      "packages/storage/src/s3.ts|correctness|S3 list(): xmlValues(xml,'Key') collects every <Key> element anywhere in the document, not only <Contents><Key>. Error/e"
+      "packages/cache/src/index.ts|correctness|MemoryCache.set() dead-TTL and maxEntries<=0 branches, and Redis #setImpl dead-TTL/maxEntries branches, call #remove() (",
+      "packages/cache/src/redis.ts|correctness|Redis #live() now deletes corrupt envelopes on read, but #readRaw corruption errors other than the 'is corrupt' substrin",
+      "packages/db/src/postgres.ts|correctness|toPostgresPlaceholders treats a bare '?' followed by an unquoted identifier as a bind placeholder ('a ? b' -> 'a $1 b'),",
+      "packages/db/src/postgres.ts|security|savepointName(id) interpolates the validated id into SAVEPOINT/RELEASE/ROLLBACK TO SQL, but the names are built from a s",
+      "packages/storage/src/s3.ts|correctness|S3 #request() trims/collapses caller-supplied header values before signing and transmission, which is correct for SigV4 "
     ]
   },
   "perLens": [
@@ -275,7 +273,7 @@
       "raised": 1,
       "matched": 1,
       "precision": 1,
-      "recall": 0.125
+      "recall": 0.16666666666666666
     },
     {
       "lens": "adversary",
@@ -286,7 +284,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-35-44ec918f8ec2",
+    "runId": "ci-swcstudiospace/katalyst-35-874ad60e8a55",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

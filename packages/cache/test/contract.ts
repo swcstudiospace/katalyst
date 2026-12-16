@@ -176,6 +176,15 @@ export function describeCacheContract(
       await cache.set('live', 'y', { ttlMs: 0 })
       expect(cache.stats().expirations).toBe(before)
       expect(await cache.get('live')).toBeUndefined()
+      // Dead set over an already-expired prior counts that expiration
+      // exactly once (single purge path, no double-count).
+      await cache.set('exp', 'x', { ttlMs: 1000 })
+      clock.advance(1000)
+      const beforeExp = cache.stats().expirations
+      await cache.set('exp', 'y', { ttlMs: 0 })
+      expect(cache.stats().expirations).toBe(beforeExp + 1)
+      expect(await cache.get('exp')).toBeUndefined()
+      expect(cache.stats().expirations).toBe(beforeExp + 1)
     })
 
     it('getOrSet caches nothing when the factory rejects', async () => {

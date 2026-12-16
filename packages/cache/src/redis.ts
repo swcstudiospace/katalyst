@@ -102,6 +102,20 @@ const LOCK_RELEASE_SCRIPT =
 const LOCK_RENEW_SCRIPT =
   "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end"
 
+/**
+ * Corruption of a stored envelope, distinguished by type (not by
+ * message substring) so every read path — get/has/delete/clear/
+ * invalidateTag and the set()/getOrSet() store paths that read the
+ * old envelope — handles corrupt entries the same way, while real
+ * transport/executor errors still propagate instead of being
+ * mistaken for corruption (or vice versa).
+ */
+class CorruptEntryError extends Error {}
+
+function isCorruptEntryError(error: unknown): boolean {
+  return error instanceof CorruptEntryError
+}
+
 class RedisCacheImpl implements RedisCache {
   readonly #executor: RedisExecutor
   readonly #prefix: string
@@ -166,10 +180,10 @@ class RedisCacheImpl implements RedisCache {
     } catch {
       // Corruption/foreign data under our key: surface it, never
       // silently delete-and-miss (which also destroys evidence).
-      throw new Error(`Redis cache entry for "${key}" is corrupt (invalid JSON envelope)`)
+      throw new CorruptEntryError(`Redis cache entry for "${key}" is corrupt (invalid JSON envelope)`)
     }
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      throw new Error(`Redis cache entry for "${key}" is corrupt (non-object envelope)`)
+      throw new CorruptEntryError(`Redis cache entry for "${key}" is corrupt (non-object envelope)`)
     }
     const env = parsed as Partial<Envelope>
     // Strict envelope shape (F-9): missing/wrong-type v/e/t, or a
@@ -185,7 +199,7 @@ class RedisCacheImpl implements RedisCache {
       env.t.every((tag) => typeof tag === 'string') &&
       (env.o === undefined || typeof env.o === 'string')
     if (!valid) {
-      throw new Error(`Redis cache entry for "${key}" is corrupt (invalid envelope shape)`)
+      throw new CorruptEntryError(`Redis cache entry for "${key}" is corrupt (invalid envelope shape)`)
     }
     return {
       v: env.v as string | null,
@@ -193,6 +207,16 @@ class RedisCacheImpl implements RedisCache {
       e: env.e as number | null,
       t: [...(env.t as Array<string>)],
       ...(typeof env.o === 'string' ? { o: env.o } : {}),
+    }
+  }
+
+  /** #readRaw with the one corrupt-tolerant policy shared by every store path: corrupt reads as absent, transport errors propagate. */
+  async #readRawTolerant(key: string): Promise<Envelope | undefined> {
+    try {
+      return await this.#readRaw(key)
+    } catch (error) {
+      if (isCorruptEntryError(error)) return undefined
+      throw error
     }
   }
 
@@ -210,7 +234,7 @@ class RedisCacheImpl implements RedisCache {
   /** SREM `tags` only when the current envelope (re-read now) does not carry the tag, so a stale envelope cannot strip a concurrent re-set's tag membership (F-5). */
   async #dropStaleTagMembership(key: string, tags: ReadonlyArray<string>): Promise<void> {
     if (tags.length === 0) return
-    const current = await this.#readRaw(key).catch(() => undefined)
+    const current = await this.#readRawTolerant(key)
     for (const tag of tags) {
       if (!current?.t.includes(tag)) {
         await this.#cmd('SREM', this.#tagKey(tag), key)
@@ -223,7 +247,7 @@ class RedisCacheImpl implements RedisCache {
     // DEL-able (clear()/delete()/invalidateTag, and delete-on-read
     // in #live). Its tags are unknown, so only the always-DEL +
     // own-index cleanup below applies.
-    const env = envelope ?? (await this.#readRaw(key).catch(() => undefined))
+    const env = envelope ?? (await this.#readRawTolerant(key))
     const deleted = asNumber(await this.#cmd('DEL', this.#entryKey(key))) > 0
     await this.#cmd('ZREM', this.#lruKey, key)
     await this.#cmd('ZREM', this.#expKey, key)
@@ -238,7 +262,7 @@ class RedisCacheImpl implements RedisCache {
     try {
       env = await this.#readRaw(key)
     } catch (error) {
-      if (error instanceof Error && error.message.includes('is corrupt')) {
+      if (isCorruptEntryError(error)) {
         await this.#remove(key)
         return undefined
       }
@@ -345,7 +369,7 @@ class RedisCacheImpl implements RedisCache {
       // it in LRU/expiry indexes. Count an expiration only when the
       // prior entry was itself already expired (F-1): removing a
       // live entry via an explicit dead set is a delete, not an expiry.
-      const old = await this.#readRaw(key).catch(() => undefined)
+      const old = await this.#readRawTolerant(key)
       await this.#remove(key, old)
       if (old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
         this.#expirations += 1
@@ -368,11 +392,17 @@ class RedisCacheImpl implements RedisCache {
       t: tags,
       ...(storeToken !== undefined ? { o: storeToken } : {}),
     }
-    const old = await this.#readRaw(key).catch(() => undefined)
+    const old = await this.#readRawTolerant(key)
     if (this.#maxEntries <= 0) {
       // Capacity zero stores nothing: reuse the already-read envelope (F-2).
-      // #remove already purges own-index membership (F-3).
+      // #remove is the single purge (own indexes + stale tags); count
+      // an expiration only when the prior entry was itself expired,
+      // exactly once — mirroring the dead-ttl branch above and
+      // MemoryCache, with no second purge path to double-count.
       await this.#remove(key, old)
+      if (old !== undefined && old.e !== null && old.e <= this.#clock.now()) {
+        this.#expirations += 1
+      }
       return
     }
     const staleTags = (old?.t ?? []).filter((tag) => !tags.includes(tag))
@@ -419,7 +449,7 @@ class RedisCacheImpl implements RedisCache {
     try {
       env = await this.#readRaw(key)
     } catch (error) {
-      if (error instanceof Error && error.message.includes('is corrupt')) {
+      if (isCorruptEntryError(error)) {
         return this.#remove(key)
       }
       throw error
@@ -456,7 +486,7 @@ class RedisCacheImpl implements RedisCache {
     } catch (error) {
       // Corrupt entry is a miss for getOrSet (F-1): the leader's
       // store overwrites it. Stay side-effect-free here (no DEL).
-      if (error instanceof Error && error.message.includes('is corrupt')) return { found: false }
+      if (isCorruptEntryError(error)) return { found: false }
       throw error
     }
     if (env === undefined) return { found: false }
@@ -632,7 +662,7 @@ class RedisCacheImpl implements RedisCache {
               }
             }
             if (lostAfterStore) {
-              const stored = await this.#readRaw(key).catch(() => undefined)
+              const stored = await this.#readRawTolerant(key)
               // Per-store token, not value equality: a concurrent new
               // leader may have stored an identical value under its
               // own token, and that entry is not ours to delete.

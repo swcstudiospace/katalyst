@@ -272,18 +272,22 @@ export function toPostgresPlaceholders(sql: string): string {
       const operandWord =
         /^[A-Za-z_][A-Za-z0-9_]*/.exec(sql.slice(operandAt))?.[0]?.toUpperCase() ?? ''
       const operandIsKeyword = CLAUSE_KEYWORDS.has(operandWord)
-      // Only a quoted literal, a following placeholder/'(', or an
-      // operator suffix proves the JSONB operator (F-5). An
-      // unquoted identifier/numeric operand is a placeholder bind
-      // (`a ? b` -> `a $1 b`); write JSONB-existence against a
-      // column/key parameter with the `??` escape (`data ?? key`),
-      // so bind parameters can never be silently consumed.
+      // A quoted literal, an unquoted identifier, a following
+      // placeholder/'(', or an operator suffix proves the JSONB
+      // operator: `data ? key` is valid Postgres JSONB-existence
+      // with a column operand and must pass through unchanged
+      // (rewriting it to `data $1 key` would be invalid SQL). A
+      // bare `?` in operand position (after `=`/`,`/`(`/a clause
+      // keyword) never reaches this branch as a value-`?`, so
+      // bind parameters are still never silently consumed; the
+      // `??` escape remains available for ambiguous contexts.
       const hasOperand =
         !operandIsKeyword &&
         (operand === "'" ||
           operand === '"' ||
           operand === '?' ||
           operand === '(' ||
+          /[A-Za-z_]/.test(operand) ||
           (operand === '$' && skipDollarQuotedEnd(sql, operandAt) !== -1))
       const hasOpSuffix = operand === '|' || operand === '&' || operand === '@'
       if (
@@ -423,7 +427,10 @@ function countDollarParams(sql: string): number {
  * Savepoint identifier for a nested transaction. The numeric id is
  * validated as a safe non-negative integer before it is composed
  * into SQL text, so the interpolated identifier can only ever be
- * `katalyst_tx_<digits>` — never caller-controlled SQL.
+ * `katalyst_tx_<digits>` — never caller-controlled SQL. (Opengrep
+ * template-interpolation finding on the SAVEPOINT/RELEASE/
+ * ROLLBACK TO call sites is a false positive: identifiers cannot
+ * be bind parameters, and only this whitelisted shape is composed.)
  */
 function savepointName(id: number): string {
   if (!Number.isSafeInteger(id) || id < 0) {

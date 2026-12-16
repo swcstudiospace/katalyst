@@ -373,10 +373,14 @@ describe('review regressions (Round 1)', () => {
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE a ?? b AND c = ?')).toBe(
       'SELECT * FROM t WHERE a ? b AND c = $1',
     )
-    // F-5: an unquoted identifier operand does not prove the JSONB
-    // operator — bare ? binds ($1), and ?? is the column-operand escape.
+    // A bare ? after a value with an unquoted identifier operand
+    // is the JSONB-existence operator (`data ? key` passes through
+    // unchanged); only the `c = ?` bind becomes $1.
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE a ? b AND c = ?')).toBe(
-      'SELECT * FROM t WHERE a $1 b AND c = $2',
+      'SELECT * FROM t WHERE a ? b AND c = $1',
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data ? key')).toBe(
+      'SELECT * FROM t WHERE data ? key',
     )
     const numeric = Buffer.from(JSON.stringify({ v: '42', t: 'string' }), 'utf8').toString(
       'base64url',
@@ -440,7 +444,7 @@ describe('review regressions (Round 1)', () => {
       'SELECT * FROM t WHERE data ? $1',
     )
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE a ? b AND c = ?')).toBe(
-      'SELECT * FROM t WHERE a $1 b AND c = $2',
+      'SELECT * FROM t WHERE a ? b AND c = $1',
     )
     const calls: Array<string> = []
     const client: PostgresClient = {

@@ -325,11 +325,19 @@ class S3Storage implements StorageAdapter {
     }
     // Case-insensitive dedupe (F-13): a caller `Host`/`HOST` must not
     // duplicate the signed `host`; the endpoint host is authoritative.
+    // Reject it outright instead of silently dropping it: a caller
+    // relying on a forwarded Host would otherwise sign/transmit the
+    // endpoint-derived host with no error surfacing the mismatch.
     for (const [name, value] of Object.entries(options.headers ?? {})) {
       const lower = name.trim().toLowerCase()
       if (lower === '') continue
+      if (lower === 'host') {
+        throw new Error(
+          'S3 caller-supplied Host header is not supported: the signed host is derived from the endpoint URL; configure the endpoint instead',
+        )
+      }
       // Transmit exactly the normalized value that is signed (F-17).
-      if (lower !== 'host') headers[lower] = value.trim().replace(/\s+/g, ' ')
+      headers[lower] = value.trim().replace(/\s+/g, ' ')
     }
     const signedNames = Object.keys(headers).sort()
     const canonicalHeaders = signedNames

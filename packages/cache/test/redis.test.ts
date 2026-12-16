@@ -322,6 +322,11 @@ describe('redis corrupt entries (F-7)', () => {
     expect(await executor.execute(['GET', entryKey('bad')])).toBeNull()
     await executor.execute(['SET', entryKey('bad'), 'not-json{'])
     expect(await cache.getOrSet('bad', () => 'recovered')).toBe('recovered')
+    // Store path over a corrupt envelope: set() reads the old
+    // envelope corrupt-tolerantly and overwrites instead of aborting.
+    await executor.execute(['SET', entryKey('bad'), 'not-json{'])
+    await expect(cache.set('bad', 'stored')).resolves.toBeUndefined()
+    expect(await cache.get('bad')).toBe('stored')
   })
 })
 

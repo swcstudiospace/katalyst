@@ -154,19 +154,14 @@ class MemoryCache implements Cache {
     // rounding to <=0 or non-finite is already dead — remove any
     // prior entry, store nothing, and count an expiration only if
     // that prior entry was itself expired.
-    if (ttlMs !== undefined) {
-      const px = Math.ceil(ttlMs)
-      if (!Number.isFinite(px) || px <= 0) {
-        const old = this.#entries.get(key)
-        const wasExpired = old !== undefined && old.expiresAt <= this.#clock.now()
-        this.#remove(key)
-        if (wasExpired) {
-          this.#expirations += 1
-        }
-        return Promise.resolve()
-      }
-    }
-    if (this.#maxEntries <= 0) {
+    // One dead-store path for both triggers (dead ttl, zero
+    // capacity): #remove is the single purge (entry + tag index),
+    // so the expiration is counted at most once — only when the
+    // prior entry was itself expired — and no second purge can
+    // touch membership a concurrent re-set may have installed.
+    const deadPx =
+      ttlMs === undefined ? undefined : Math.ceil(ttlMs)
+    if ((deadPx !== undefined && (!Number.isFinite(deadPx) || deadPx <= 0)) || this.#maxEntries <= 0) {
       const old = this.#entries.get(key)
       const wasExpired = old !== undefined && old.expiresAt <= this.#clock.now()
       this.#remove(key)
