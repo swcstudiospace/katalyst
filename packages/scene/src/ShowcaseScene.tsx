@@ -1,5 +1,5 @@
 /**
- * Showcase scene mount (SPE-47635).
+ * Showcase scene mount (SPE-47635, upgraded SPE-48688 v0.5.1).
  *
  * The canvas is an enhancement — the page content around it renders
  * with or without JavaScript, and `three` / `animejs` are only ever
@@ -10,7 +10,8 @@
  * 1. Worker + WASM pool steps the field (`showcase-field`);
  * 2. no Worker → the main-thread fallback steps it, and the HUD
  *    says so (the backend toggle is disabled, never silent);
- * 3. no WebGL → the static branded hero;
+ * 3. no WebGL → the renderer construction itself throws (no
+ *    throwaway probe canvas, motion-playbook 06) → static hero;
  * 4. reduced motion → one still frame, no beats, no scrub;
  * 5. no JS → the page's own content (this component renders an
  *    empty stage; the content lives outside it).
@@ -18,10 +19,18 @@
  * Scroll scrubs an anime timeline (`seek`, never play-on-enter)
  * whose progress also drives the formation sequence: as the visitor
  * scrolls the tall stage section, the cube field physically morphs
- * orbit → ring → grid → scatter. Pointer lean is smoothed inline.
- * Clicks on the canvas inject a clamped radial impulse through the
- * pool at the picked field point. HUD numbers are measured only:
- * pool `stats()`, per-beat timings, drop counters.
+ * orbit → ring → grid → scatter. The scrub is smoothed toward its
+ * scroll target in the frame loop (the playbook `sync` idea,
+ * sampled inline). Pointer lean is smoothed inline; clicks on the
+ * canvas inject a clamped radial impulse through the pool at the
+ * picked field point. DOM labels project from the rig's named
+ * anchors each frame (transforms only; label heights are cached),
+ * and a reticle follows the pointer over the canvas showing the
+ * picked field coordinates — "click to ping". After 6s without
+ * input the loop sleeps (no beats, no renders, HUD frozen) and
+ * wakes on any scroll/pointer/key input, per the playbook idle
+ * recipe. HUD numbers are measured only: pool `stats()`, per-beat
+ * timings, drop counters.
  */
 
 import { useEffect, useRef, useState } from 'react'
@@ -51,47 +60,13 @@ import {
 
 type SceneStatus = 'loading' | 'ready' | 'no-webgl' | 'failed'
 
-function webglAvailable(canvas: HTMLCanvasElement): boolean {
-  let gl: WebGLRenderingContext | WebGL2RenderingContext | null = null
-  try {
-    gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl')
-  } catch {
-    return false
-  }
-  if (gl === null) {
-    return false
-  }
-  // Real capability probe (the v0.2 engine's lesson): three r186
-  // dereferences gl.getShaderPrecisionFormat(...).precision, which
-  // is null on degraded drivers even when getContext succeeds. Probe
-  // the same single canvas context and mirror three's fallback: at
-  // least one precision tier needs both shader formats.
-  try {
-    const tiers = [gl.HIGH_FLOAT, gl.MEDIUM_FLOAT] as const
-    const stages = [gl.VERTEX_SHADER, gl.FRAGMENT_SHADER] as const
-    for (const precision of tiers) {
-      let tierOk = true
-      for (const stage of stages) {
-        const format = gl.getShaderPrecisionFormat(stage, precision)
-        if (format === null || typeof format.precision !== 'number') {
-          tierOk = false
-          break
-        }
-      }
-      if (tierOk) {
-        return true
-      }
-    }
-  } catch {
-    // Fall through to release + unavailable.
-  }
-  try {
-    gl.getExtension('WEBGL_lose_context')?.loseContext()
-  } catch {
-    // Release is best-effort; availability already failed.
-  }
-  return false
-}
+/** DOM labels projected from rig anchors (scene.ts `projectAnchors`). */
+const SCENE_LABELS: ReadonlyArray<{ key: string; text: string }> = [
+  { key: 'core', text: 'catalyst core' },
+  { key: 'shell-0', text: 'lattice shell · inner' },
+  { key: 'shell-1', text: 'lattice shell · mid' },
+  { key: 'shell-2', text: 'thread vertices ×32' },
+]
 
 function afterFirstPaint(): Promise<void> {
   const { promise, resolve } = Promise.withResolvers<void>()
@@ -146,6 +121,8 @@ interface HudState {
   status: SceneStatus
   backend: FieldBackend
   paused: boolean
+  /** Idle-slept (playbook idle recipe): loop frozen until input. */
+  asleep: boolean
   workerMissing: boolean
   reducedMotion: boolean
   lowPower: boolean
@@ -165,6 +142,9 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
   } = props
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const sectionRef = useRef<HTMLElement | null>(null)
+  const labelRefs = useRef<Map<string, HTMLSpanElement>>(new Map())
+  const labelHeightsRef = useRef<Map<string, number>>(new Map())
+  const reticleRef = useRef<HTMLDivElement | null>(null)
   const controlsRef = useRef({ backend: 'pool' as FieldBackend, paused: false })
   const formationCallbackRef = useRef(onFormationChange)
   formationCallbackRef.current = onFormationChange
@@ -182,6 +162,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
     status: 'loading',
     backend: 'pool',
     paused: false,
+    asleep: false,
     workerMissing: false,
     reducedMotion: false,
     lowPower: false,
@@ -200,8 +181,12 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
     let onPointer: ((event: PointerEvent) => void) | null = null
     let onResize: (() => void) | null = null
     let onVisibility: (() => void) | null = null
+    let onWakeInput: (() => void) | null = null
+    let onCanvasEnter: (() => void) | null = null
+    let onCanvasLeave: (() => void) | null = null
     let visible = true
     let hudTimer = 0
+    let idleTimer = 0
 
     const lowPower = cubeCountProp === undefined && lowPowerDevice()
     // The one shared clamp, resolved once: the field, the scene
@@ -254,13 +239,9 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         cubeCount,
         backend: controlsRef.current.backend,
         paused: false,
+        asleep: false,
         notes: currentNotes,
       })
-
-      if (!webglAvailable(canvas)) {
-        setPartial({ status: 'no-webgl' })
-        return
-      }
 
       await afterFirstPaint()
       if (cancelled) {
@@ -293,9 +274,29 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       const { createShowcaseScene } = sceneModule
       const anime = animeModule
 
+      // Mutable-run state declared before createShowcaseScene so
+      // the context callbacks (which can fire during the await)
+      // never touch a not-yet-initialised binding.
+      let activeScene: SceneRig | null = null
+      let contextLost = false
+      let scrubShown = 0
       let next: SceneRig | null = null
       try {
-        next = await createShowcaseScene(canvas, { cubeCount })
+        next = await createShowcaseScene(canvas, {
+          cubeCount,
+          onContextLost: () => {
+            contextLost = true
+            setPartial({ status: 'no-webgl', asleep: false })
+          },
+          onContextRestored: () => {
+            contextLost = false
+            setPartial({ status: 'ready' })
+            activeScene?.resize()
+            if (activeScene && !reducedMotion) {
+              activeScene.update(scrubShown, performance.now() / 1000)
+            }
+          },
+        })
       } catch {
         setPartial({ status: 'failed' })
         pushNotes(
@@ -311,6 +312,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         return
       }
       scene = next
+      activeScene = next
       sceneRef.current = next
       if (cancelled) {
         scene.dispose()
@@ -320,6 +322,25 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       }
       const active = scene
       setPartial({ status: 'ready' })
+
+      // DOM labels follow the rig anchors: project (no layout
+      // reads), move by transform only, heights cached (Spectrum
+      // stage-label pattern). Runs after every painted frame.
+      const projectLabels = (): void => {
+        for (const point of active.projectAnchors()) {
+          const el = labelRefs.current.get(point.key)
+          if (!el) {
+            continue
+          }
+          let height = labelHeightsRef.current.get(point.key)
+          if (height === undefined) {
+            height = el.offsetHeight || 16
+            labelHeightsRef.current.set(point.key, height)
+          }
+          el.style.opacity = point.front ? '1' : '0'
+          el.style.transform = `translate3d(${point.x}px, ${point.y - height / 2 - 10}px, 0) translateX(-50%)`
+        }
+      }
 
       // The reduced-motion still: one painted frame, no loop. The
       // scene's resize clears the drawing buffer without rendering,
@@ -336,6 +357,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         field.settle()
         active.setCubes(field.currentState, 0)
         active.update(0.5, 0)
+        projectLabels()
       }
 
       // Scroll-scrubbed spine timeline: one tween, sampled per frame.
@@ -377,9 +399,21 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         }
       }
 
+      // Scrub smoothing (playbook onScroll `sync`): scroll events
+      // only record the target; the frame loop eases the shown
+      // value toward it, so the spine never jumps with raw scroll.
+      let scrubTarget = 0
       let scrubQueued = false
+      // Canvas rect for hover geometry: read on pointerenter,
+      // resize and scroll (the sticky stage moves with scroll) —
+      // never per pointermove.
+      let canvasRect: DOMRect | null = null
+      const refreshCanvasRect = (): void => {
+        canvasRect = canvas.getBoundingClientRect()
+      }
       const applyScrub = (): void => {
         scrubQueued = false
+        refreshCanvasRect()
         if (reducedMotion) {
           // No scrub under reduced motion — but the sequence's
           // first formation still applies (field state +
@@ -390,9 +424,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
           return
         }
         const y = window.scrollY || window.pageYOffset
-        const progress = Math.max(0, Math.min(1, (y - top) / range))
-        timeline.seek(progress * 1000)
-        applyFormation(progress)
+        scrubTarget = Math.max(0, Math.min(1, (y - top) / range))
       }
       onScroll = () => {
         if (!scrubQueued) {
@@ -403,15 +435,66 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       window.addEventListener('scroll', onScroll, { passive: true })
       applyScrub()
 
+      // Reticle: follows the pointer over the canvas only, on
+      // fine pointers, never under reduced motion (Spectrum
+      // setupPointer gating). Coords are the picked field point.
+      // The reticle DOM renders only in the ready state, which
+      // React may not have committed when this wiring runs — so
+      // resolve it lazily on first hover, and re-resolve if a
+      // context-loss cycle remounts it.
+      let reticleEl: HTMLDivElement | null = null
+      let reticleCoordsEl: HTMLElement | null = null
+      const resolveReticle = (): boolean => {
+        if (reticleEl && !reticleEl.isConnected) {
+          reticleEl = null
+          reticleCoordsEl = null
+        }
+        if (!reticleEl) {
+          reticleEl = reticleRef.current
+        }
+        if (reticleEl && !reticleCoordsEl) {
+          reticleCoordsEl = reticleEl.querySelector<HTMLElement>('[data-reticle-coords]')
+        }
+        return reticleEl !== null && reticleCoordsEl !== null
+      }
+      const finePointer =
+        !reducedMotion && window.matchMedia('(hover: hover) and (pointer: fine)').matches
+      onCanvasEnter = (): void => {
+        refreshCanvasRect()
+        resolveReticle()
+      }
+      onCanvasLeave = (): void => {
+        if (reticleEl) {
+          reticleEl.style.visibility = 'hidden'
+        }
+      }
+      canvas.addEventListener('pointerenter', onCanvasEnter)
+      canvas.addEventListener('pointerleave', onCanvasLeave)
+
       onPointer = (event: PointerEvent) => {
-        const rect = canvas.getBoundingClientRect()
-        if (rect.width === 0) {
+        if (!canvasRect) {
+          refreshCanvasRect()
+        }
+        const rect = canvasRect
+        if (!rect || rect.width === 0 || rect.height === 0) {
           return
         }
-        active.setPointer(
-          ((event.clientX - rect.left) / rect.width) * 2 - 1,
-          -(((event.clientY - rect.top) / rect.height) * 2 - 1),
-        )
+        const nx = ((event.clientX - rect.left) / rect.width) * 2 - 1
+        const ny = -(((event.clientY - rect.top) / rect.height) * 2 - 1)
+        active.setPointer(nx, ny)
+        if (finePointer && !contextLost && resolveReticle() && reticleEl && reticleCoordsEl) {
+          const inside =
+            event.clientX >= rect.left &&
+            event.clientX <= rect.right &&
+            event.clientY >= rect.top &&
+            event.clientY <= rect.bottom
+          reticleEl.style.visibility = inside ? 'visible' : 'hidden'
+          if (inside) {
+            const picked = active.pickFieldPoint(nx, ny)
+            reticleCoordsEl.textContent = `x ${picked[0].toFixed(2)} · z ${picked[2].toFixed(2)}`
+            reticleEl.style.transform = `translate3d(${event.clientX - rect.left}px, ${event.clientY - rect.top}px, 0)`
+          }
+        }
       }
       window.addEventListener('pointermove', onPointer, { passive: true })
 
@@ -424,6 +507,8 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
           return
         }
         measure()
+        refreshCanvasRect()
+        labelHeightsRef.current.clear()
         active.resize()
         if (reducedMotion) {
           paintStill()
@@ -437,6 +522,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
           const timeSec = (performance.now() - clockStart) / 1000
           active.setCubes(field.currentState, timeSec)
           active.update(scrubState.v, timeSec)
+          projectLabels()
         }
       }
       window.addEventListener('resize', onResize)
@@ -458,14 +544,51 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       )
       observer.observe(section)
 
+      // Idle sleep (playbook 08 recipe): after 6s without any
+      // input the loop stops beating and rendering; any wake
+      // input (scroll, pointer, key) resumes it. The check ticks
+      // every second because resuming animations also count as
+      // activity in the original recipe. Form-submit hold is not
+      // ported: no stage animation is driven by form submits here.
+      let asleep = false
+      let lastInputAt = performance.now()
+      onWakeInput = (): void => {
+        lastInputAt = performance.now()
+        if (asleep) {
+          asleep = false
+          setPartial({ asleep: false })
+        }
+      }
+      const WAKE_EVENTS = [
+        'scroll',
+        'wheel',
+        'pointermove',
+        'pointerdown',
+        'touchstart',
+        'touchmove',
+        'keydown',
+      ] as const
+      for (const type of WAKE_EVENTS) {
+        window.addEventListener(type, onWakeInput, { passive: true })
+      }
+      idleTimer = window.setInterval(() => {
+        if (cancelled || asleep || document.hidden || controlsRef.current.paused) {
+          return
+        }
+        if (performance.now() - lastInputAt > 6000) {
+          asleep = true
+          setPartial({ asleep: true })
+        }
+      }, 1000)
+
       const clockStart = performance.now()
       let beatPending = false
       let beatFailureNoted = false
 
       const pushHud = (): void => {
         // SOTA-04 discipline: the HUD timer must not re-render while
-        // paused, hidden or off-screen either.
-        if (document.hidden || controlsRef.current.paused || !visible) {
+        // paused, hidden, off-screen or idle-slept either.
+        if (document.hidden || controlsRef.current.paused || !visible || asleep || contextLost) {
           return
         }
         setPartial({ telemetry: field.snapshot() })
@@ -474,7 +597,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
 
       const frame = (): void => {
         raf = requestAnimationFrame(frame)
-        if (!visible || document.hidden) {
+        if (!visible || document.hidden || asleep || contextLost) {
           return
         }
         const controls = controlsRef.current
@@ -482,6 +605,15 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
           // Frozen: no beats, no ambient advance — render nothing new.
           return
         }
+        // Ease the shown scrub toward the scroll target, then
+        // drive timeline + formation from the shown value.
+        scrubShown += (scrubTarget - scrubShown) * 0.12
+        if (Math.abs(scrubTarget - scrubShown) < 0.0005) {
+          scrubShown = scrubTarget
+        }
+        timeline.seek(scrubShown * 1000)
+        applyFormation(scrubShown)
+        scrubState.v = scrubShown
         const timeSec = (performance.now() - clockStart) / 1000
         if (!beatPending) {
           beatPending = true
@@ -502,6 +634,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
               }
               active.setCubes(beat.state, timeSec)
               active.update(scrubState.v, timeSec)
+              projectLabels()
             })
             .catch((error: unknown) => {
               beatPending = false
@@ -536,6 +669,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       cancelled = true
       cancelAnimationFrame(raf)
       window.clearInterval(hudTimer)
+      window.clearInterval(idleTimer)
       observer?.disconnect()
       if (onScroll) {
         window.removeEventListener('scroll', onScroll)
@@ -548,6 +682,27 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       }
       if (onVisibility) {
         document.removeEventListener('visibilitychange', onVisibility)
+      }
+      if (onWakeInput) {
+        const WAKE_EVENTS = [
+          'scroll',
+          'wheel',
+          'pointermove',
+          'pointerdown',
+          'touchstart',
+          'touchmove',
+          'keydown',
+        ] as const
+        for (const type of WAKE_EVENTS) {
+          window.removeEventListener(type, onWakeInput)
+        }
+      }
+      const canvas = canvasRef.current
+      if (canvas && onCanvasEnter) {
+        canvas.removeEventListener('pointerenter', onCanvasEnter)
+      }
+      if (canvas && onCanvasLeave) {
+        canvas.removeEventListener('pointerleave', onCanvasLeave)
       }
       scene?.dispose()
       scene = null
@@ -618,6 +773,41 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
           <div aria-hidden="true">
             <canvas ref={canvasRef} className="showcase-canvas" onClick={onCanvasClick} />
           </div>
+          {hud.status === 'ready' ? (
+            <>
+              <div className="showcase-labels" aria-hidden="true" data-nosnippet>
+                {SCENE_LABELS.map((label) => (
+                  <span
+                    key={label.key}
+                    ref={(el) => {
+                      if (el) {
+                        labelRefs.current.set(label.key, el)
+                      } else {
+                        labelRefs.current.delete(label.key)
+                      }
+                    }}
+                    className="stage-label"
+                    data-label={label.key}
+                    data-text={label.text}
+                  >
+                    <i />
+                  </span>
+                ))}
+              </div>
+              <div ref={reticleRef} className="showcase-reticle" aria-hidden="true">
+                <span className="reticle-frame">
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                </span>
+                <span className="reticle-tag">
+                  <span data-reticle-coords>x 0.00 · z 0.00</span>
+                  <span>click to ping</span>
+                </span>
+              </div>
+            </>
+          ) : null}
           {overlay ? <div className="showcase-overlay">{overlay}</div> : null}
           {hud.status !== 'ready' ? (
             <div className="showcase-static" role="status">
@@ -701,6 +891,9 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
           </dl>
           {visibleNote(hud.notes) && hud.status === 'ready' ? (
             <p className="showcase-note">{visibleNote(hud.notes)}</p>
+          ) : null}
+          {hud.asleep && hud.status === 'ready' ? (
+            <p className="showcase-note">Idle — stage sleeping. Scroll or move to wake.</p>
           ) : null}
           {hud.reducedMotion && hud.status === 'ready' ? (
             <p className="showcase-note">
