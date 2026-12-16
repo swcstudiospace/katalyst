@@ -108,16 +108,24 @@ describe('persistent queue', () => {
       seen.push(data.tick)
     })
     const circular: Record<string, unknown> = {}
-    circular['self'] = circular
-    await expect(queue.enqueue('tick', circular as never)).rejects.toMatchObject({ code: 'unserializable_data' })
-    await expect(queue.enqueue('tick', { at: new Date() } as never)).rejects.toMatchObject({ code: 'unserializable_data' })
-    await expect(queue.enqueue('tick', { m: new Map() } as never)).rejects.toMatchObject({ code: 'unserializable_data' })
+    circular.self = circular
+    await expect(queue.enqueue('tick', circular as never)).rejects.toMatchObject({
+      code: 'unserializable_data',
+    })
+    await expect(queue.enqueue('tick', { at: new Date() } as never)).rejects.toMatchObject({
+      code: 'unserializable_data',
+    })
+    await expect(queue.enqueue('tick', { m: new Map() } as never)).rejects.toMatchObject({
+      code: 'unserializable_data',
+    })
     queue.schedule('tick', '* * * * *', { tick: 'tock' })
     now = new Date('2026-12-14T10:10:00').getTime()
     await queue.drain()
     expect(seen).toEqual(['tock'])
     queue.dispose()
-    await expect(queue.enqueue('tick', { tick: 'late' })).rejects.toMatchObject({ code: 'queue_closed' })
+    await expect(queue.enqueue('tick', { tick: 'late' })).rejects.toMatchObject({
+      code: 'queue_closed',
+    })
     expect(() => queue.schedule('tick', '* * * * *', { tick: 'late' })).toThrow(
       expect.objectContaining({ code: 'queue_closed' }),
     )

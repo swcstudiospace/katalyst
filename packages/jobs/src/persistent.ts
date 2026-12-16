@@ -84,7 +84,7 @@ function serialize(data: unknown, name: string): string {
     if (kind === 'number' && !Number.isFinite(value as number)) {
       reject()
     }
-    if (value !== null && kind === 'object') {
+    if (typeof value === 'object' && value !== null) {
       if (seen.has(value)) {
         reject()
       }

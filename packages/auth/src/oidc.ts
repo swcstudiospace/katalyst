@@ -115,10 +115,7 @@ class Verifier implements OidcVerifier {
       ((async (url: string, init?: { signal?: AbortSignal }) =>
         (
           globalThis as unknown as {
-            fetch: (
-              u: string,
-              i?: { signal?: AbortSignal },
-            ) => ReturnType<OidcFetch>
+            fetch: (u: string, i?: { signal?: AbortSignal }) => ReturnType<OidcFetch>
           }
         ).fetch(url, init)) as OidcFetch)
     this.#fetchTimeoutMs =
@@ -146,7 +143,12 @@ class Verifier implements OidcVerifier {
       status: number
       json(): Promise<unknown>
       text?: () => Promise<string>
-      body?: { getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(): Promise<void> } } | null
+      body?: {
+        getReader(): {
+          read(): Promise<{ done: boolean; value?: Uint8Array }>
+          cancel(): Promise<void>
+        }
+      } | null
     }
     const operation = async (): Promise<unknown> => {
       const fetchWithSignal = this.#fetch as (
@@ -219,10 +221,7 @@ class Verifier implements OidcVerifier {
     const config = parsed as { issuer?: unknown; jwks_uri?: unknown }
     // Never trust a discovery document minted for another issuer:
     // its jwks_uri would point key fetching at the wrong authority.
-    if (
-      typeof config.issuer !== 'string' ||
-      config.issuer.replace(/\/$/, '') !== this.#issuer
-    ) {
+    if (typeof config.issuer !== 'string' || config.issuer.replace(/\/$/, '') !== this.#issuer) {
       throw new OidcError(
         'oidc_discovery_failed',
         'OIDC discovery document issuer does not match the configured issuer',
@@ -319,6 +318,13 @@ class Verifier implements OidcVerifier {
     } catch {
       throw new OidcError('oidc_bad_key', 'JWKS key cannot be imported')
     }
+    // Bind alg to the key type: node's verify() would otherwise accept an
+    // RSA signature under an ES256 header (algorithm confusion).
+    const keyType = publicKey.asymmetricKeyType
+    const curve = publicKey.asymmetricKeyDetails?.namedCurve
+    if (alg === 'RS256' ? keyType !== 'rsa' : keyType !== 'ec' || curve !== 'prime256v1') {
+      throw new OidcError('oidc_bad_signature', 'ID token alg does not match the signing key type')
+    }
     const signature = Buffer.from(signatureSegment, 'base64url')
     const signingInput = Buffer.from(`${encodedHeader}.${encodedClaims}`, 'utf8')
     let verified: boolean
@@ -348,10 +354,7 @@ class Verifier implements OidcVerifier {
     if (!audiences.includes(this.#audience)) {
       throw new OidcError('oidc_bad_audience', 'ID token audience does not include this client')
     }
-    if (
-      (audiences.length > 1 || claims.azp !== undefined) &&
-      claims.azp !== this.#audience
-    ) {
+    if ((audiences.length > 1 || claims.azp !== undefined) && claims.azp !== this.#audience) {
       throw new OidcError('oidc_bad_azp', 'ID token azp does not match this client')
     }
     if (typeof claims.exp !== 'number' || nowSec > claims.exp + tolerance) {

@@ -80,7 +80,12 @@ export function csrfSessionKey(request: Request): string | null {
 
 /** True when the request must present a CSRF token (any mutating request not explicitly exempt). */
 export function csrfChallengeApplies(request: Request): boolean {
-  return request.method.toUpperCase() !== 'GET' && request.method.toUpperCase() !== 'HEAD' && request.method.toUpperCase() !== 'OPTIONS' && !isCsrfExempt(request)
+  return (
+    request.method.toUpperCase() !== 'GET' &&
+    request.method.toUpperCase() !== 'HEAD' &&
+    request.method.toUpperCase() !== 'OPTIONS' &&
+    !isCsrfExempt(request)
+  )
 }
 
 /** Explicit per-route CSRF exemptions. Empty by default: add a path here only as a deliberate decision. */
@@ -212,7 +217,11 @@ export async function rateLimitKey(request: Request): Promise<string> {
   const hops = trustedProxyHops()
   if (hops > 0) {
     const forwarded = request.headers.get('x-forwarded-for')
-    const parts = forwarded?.split(',').map((part) => part.trim()).filter(Boolean) ?? []
+    const parts =
+      forwarded
+        ?.split(',')
+        .map((part) => part.trim())
+        .filter(Boolean) ?? []
     const client = parts[parts.length - hops]
     if (client) {
       return `ip:${client}`

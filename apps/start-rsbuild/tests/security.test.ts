@@ -2,6 +2,10 @@ import { describe, expect, it } from '@rstest/core'
 import { getAuthService } from '../src/auth'
 import { csrf, csrfRequestAllowed, csrfSessionKey, rateLimitKey } from '../src/security'
 
+// getAuthService memoises on first call, so the demo credentials must exist before any test runs.
+process.env.DEMO_AUTH_EMAIL = 'rate-limit@example.com'
+process.env.DEMO_AUTH_PASSWORD = 'correct-horse-battery'
+
 function request(
   init: { method?: string; cookie?: string; headers?: Record<string, string>; url?: string } = {},
 ): Request {
@@ -103,7 +107,9 @@ describe('csrf session binding', () => {
     ).toBe(true)
     // Explicit exemption only: a non-ambient Bearer header.
     expect(
-      await csrfRequestAllowed(request({ method: 'POST', headers: { authorization: 'Bearer [REDACTED]' } })),
+      await csrfRequestAllowed(
+        request({ method: 'POST', headers: { authorization: 'Bearer [REDACTED]' } }),
+      ),
     ).toBe(true)
   })
 
@@ -118,11 +124,9 @@ describe('csrf session binding', () => {
 
 describe('rate limit identity', () => {
   it('keys by authenticated session only; forged/spoofed prefixes fall back', async () => {
-    process.env.DEMO_AUTH_EMAIL = 'rate-limit@example.com'
-    process.env.DEMO_AUTH_PASSWORD = 'correct-horse-battery'
     const auth = await getAuthService()
     expect(auth).not.toBeNull()
-    const signedIn = await auth!.signIn({
+    const signedIn = await auth?.signIn({
       email: 'rate-limit@example.com',
       password: 'correct-horse-battery',
     })
@@ -142,9 +146,9 @@ describe('rate limit identity', () => {
     expect(
       await rateLimitKey(request({ headers: { 'x-forwarded-for': '203.0.113.7, 10.0.0.1' } })),
     ).toBe('anonymous')
-    expect(
-      await rateLimitKey(request({ headers: { 'x-forwarded-for': '198.51.100.9' } })),
-    ).toBe('anonymous')
+    expect(await rateLimitKey(request({ headers: { 'x-forwarded-for': '198.51.100.9' } }))).toBe(
+      'anonymous',
+    )
     // Distinct visitors get distinct buckets via the visitor cookie.
     expect(await rateLimitKey(request({ cookie: VISITOR }))).toBe(VISITOR_KEY)
     expect(await rateLimitKey(request())).toBe('anonymous')
@@ -160,9 +164,9 @@ describe('rate limit identity', () => {
       expect(
         await rateLimitKey(request({ headers: { 'x-forwarded-for': '203.0.113.9, 10.0.0.1' } })),
       ).toBe('ip:10.0.0.1')
-      expect(
-        await rateLimitKey(request({ headers: { 'x-forwarded-for': '10.0.0.1' } })),
-      ).toBe('ip:10.0.0.1')
+      expect(await rateLimitKey(request({ headers: { 'x-forwarded-for': '10.0.0.1' } }))).toBe(
+        'ip:10.0.0.1',
+      )
     } finally {
       if (previous === undefined) delete process.env.TRUSTED_PROXY_HOPS
       else process.env.TRUSTED_PROXY_HOPS = previous

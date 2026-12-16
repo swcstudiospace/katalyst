@@ -139,8 +139,7 @@ class MemoryStore implements RateLimitStore {
     }
     this.#entries.set(key, {
       value,
-      expiresAt:
-        options?.ttlMs === undefined ? Number.POSITIVE_INFINITY : nowMs + options.ttlMs,
+      expiresAt: options?.ttlMs === undefined ? Number.POSITIVE_INFINITY : nowMs + options.ttlMs,
     })
     return Promise.resolve()
   }

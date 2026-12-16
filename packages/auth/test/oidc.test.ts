@@ -112,9 +112,7 @@ describe('oidc verifier', () => {
       verifier().verifyIdToken(makeToken(validClaims({ aud: [AUDIENCE, 'other'] }))),
     ).rejects.toMatchObject({ code: 'oidc_bad_azp' })
     await expect(
-      verifier().verifyIdToken(
-        makeToken(validClaims({ aud: [AUDIENCE, 'other'], azp: AUDIENCE })),
-      ),
+      verifier().verifyIdToken(makeToken(validClaims({ aud: [AUDIENCE, 'other'], azp: AUDIENCE }))),
     ).resolves.toMatchObject({ subject: 'subject-123' })
     // ES256 verify against an RSA key throws in node:crypto; must surface as AuthError.
     await expect(
@@ -128,9 +126,18 @@ describe('oidc verifier', () => {
       if (url.endsWith('/jwks.json')) jwksFetches += 1
       return fakeFetch(url)
     }
-    const v = createOidcVerifier({ issuer: ISSUER, audience: AUDIENCE, fetch: countingFetch, now: () => NOW })
-    await expect(v.verifyIdToken(makeToken(validClaims(), { kid: 'nope-1' }))).rejects.toMatchObject({ code: 'oidc_unknown_kid' })
-    await expect(v.verifyIdToken(makeToken(validClaims(), { kid: 'nope-2' }))).rejects.toMatchObject({ code: 'oidc_unknown_kid' })
+    const v = createOidcVerifier({
+      issuer: ISSUER,
+      audience: AUDIENCE,
+      fetch: countingFetch,
+      now: () => NOW,
+    })
+    await expect(
+      v.verifyIdToken(makeToken(validClaims(), { kid: 'nope-1' })),
+    ).rejects.toMatchObject({ code: 'oidc_unknown_kid' })
+    await expect(
+      v.verifyIdToken(makeToken(validClaims(), { kid: 'nope-2' })),
+    ).rejects.toMatchObject({ code: 'oidc_unknown_kid' })
     expect(jwksFetches).toBe(2) // initial load + one rate-limited kid-miss refresh
   })
 
@@ -147,9 +154,12 @@ describe('oidc verifier', () => {
     const nullDiscovery: OidcFetch = () =>
       Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(null) })
     await expect(
-      createOidcVerifier({ issuer: ISSUER, audience: AUDIENCE, fetch: nullDiscovery, now: () => NOW }).verifyIdToken(
-        makeToken(validClaims()),
-      ),
+      createOidcVerifier({
+        issuer: ISSUER,
+        audience: AUDIENCE,
+        fetch: nullDiscovery,
+        now: () => NOW,
+      }).verifyIdToken(makeToken(validClaims())),
     ).rejects.toMatchObject({ code: 'oidc_discovery_failed' })
     const nullJwks: OidcFetch = (url) => {
       if (url.endsWith('/jwks.json')) {
@@ -158,9 +168,12 @@ describe('oidc verifier', () => {
       return fakeFetch(url)
     }
     await expect(
-      createOidcVerifier({ issuer: ISSUER, audience: AUDIENCE, fetch: nullJwks, now: () => NOW }).verifyIdToken(
-        makeToken(validClaims()),
-      ),
+      createOidcVerifier({
+        issuer: ISSUER,
+        audience: AUDIENCE,
+        fetch: nullJwks,
+        now: () => NOW,
+      }).verifyIdToken(makeToken(validClaims())),
     ).rejects.toMatchObject({ code: 'oidc_jwks_failed' })
     const nullKeyEntry: OidcFetch = (url) => {
       if (url.endsWith('/jwks.json')) {
@@ -173,9 +186,12 @@ describe('oidc verifier', () => {
       return fakeFetch(url)
     }
     await expect(
-      createOidcVerifier({ issuer: ISSUER, audience: AUDIENCE, fetch: nullKeyEntry, now: () => NOW }).verifyIdToken(
-        makeToken(validClaims()),
-      ),
+      createOidcVerifier({
+        issuer: ISSUER,
+        audience: AUDIENCE,
+        fetch: nullKeyEntry,
+        now: () => NOW,
+      }).verifyIdToken(makeToken(validClaims())),
     ).resolves.toMatchObject({ subject: 'subject-123' })
   })
 
@@ -185,15 +201,22 @@ describe('oidc verifier', () => {
         return Promise.resolve({
           ok: true,
           status: 200,
-          json: () => Promise.resolve({ issuer: 'https://evil.example.test', jwks_uri: 'https://evil.example.test/jwks.json' }),
+          json: () =>
+            Promise.resolve({
+              issuer: 'https://evil.example.test',
+              jwks_uri: 'https://evil.example.test/jwks.json',
+            }),
         })
       }
       return fakeFetch(url)
     }
     await expect(
-      createOidcVerifier({ issuer: ISSUER, audience: AUDIENCE, fetch: evilIssuer, now: () => NOW }).verifyIdToken(
-        makeToken(validClaims()),
-      ),
+      createOidcVerifier({
+        issuer: ISSUER,
+        audience: AUDIENCE,
+        fetch: evilIssuer,
+        now: () => NOW,
+      }).verifyIdToken(makeToken(validClaims())),
     ).rejects.toMatchObject({ code: 'oidc_discovery_failed' })
   })
 
@@ -223,13 +246,22 @@ describe('oidc verifier', () => {
         text: () => new Promise(() => undefined),
       })) as unknown as OidcFetch
     await expect(
-      createOidcVerifier({ issuer: ISSUER, audience: AUDIENCE, fetch: hangingBody, fetchTimeoutMs: 10, now: () => NOW }).verifyIdToken(makeToken(validClaims())),
+      createOidcVerifier({
+        issuer: ISSUER,
+        audience: AUDIENCE,
+        fetch: hangingBody,
+        fetchTimeoutMs: 10,
+        now: () => NOW,
+      }).verifyIdToken(makeToken(validClaims())),
     ).rejects.toMatchObject({ code: 'oidc_discovery_failed' })
     const oversizeFetch: OidcFetch = () => Promise.resolve(oversize)
     await expect(
-      createOidcVerifier({ issuer: ISSUER, audience: AUDIENCE, fetch: oversizeFetch, now: () => NOW }).verifyIdToken(
-        makeToken(validClaims()),
-      ),
+      createOidcVerifier({
+        issuer: ISSUER,
+        audience: AUDIENCE,
+        fetch: oversizeFetch,
+        now: () => NOW,
+      }).verifyIdToken(makeToken(validClaims())),
     ).rejects.toMatchObject({ code: 'oidc_discovery_failed' })
   })
 })
