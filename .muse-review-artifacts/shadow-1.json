@@ -1,10 +1,10 @@
 {
-  "briefHash": "2efb3a2fe82d732f6a67dcb23f5da9cc1254a03b0e8532ee7ae6a98a7b3a925e",
+  "briefHash": "7b54a2a36b1dc820975820cfbc4b10d9edca4f0c9aeaf86f05d713007eea1d50",
   "verdict": {
-    "briefHash": "2efb3a2fe82d732f6a67dcb23f5da9cc1254a03b0e8532ee7ae6a98a7b3a925e",
+    "briefHash": "7b54a2a36b1dc820975820cfbc4b10d9edca4f0c9aeaf86f05d713007eea1d50",
     "repo": "swcstudiospace/katalyst",
     "pr": 35,
-    "headSha": "8516fc3118b9b0c803c8d3e5ade82e8982e2331f",
+    "headSha": "83fafcd09bee7e49fbc216d5aab9fafb2b5d4b31",
     "round": 1,
     "score": {
       "score": 4,
@@ -25,13 +25,13 @@
         "id": "F-1",
         "repo": "swcstudiospace/katalyst",
         "pr": 35,
-        "headSha": "8516fc3118b9b0c803c8d3e5ade82e8982e2331f",
+        "headSha": "83fafcd09bee7e49fbc216d5aab9fafb2b5d4b31",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "packages/db/src/postgres.ts",
-          "lineStart": 602,
+          "lineStart": 657,
           "side": "RIGHT"
         },
         "title": "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become",
@@ -183,8 +183,8 @@
         }
       ]
     },
-    "synthesisAt": 1797420968656,
-    "signature": "1598bd027682db50c8708b53fd550016e856d40b96e3c5dcc3cdb88836ba585e"
+    "synthesisAt": 1797422137491,
+    "signature": "27aeec2ca92f6321dd7b3573df584d4f24f1ca68e9f2ff7da78f84f750a4d2df"
   },
   "panelScore": {
     "score": 4,
@@ -201,13 +201,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 4,
+    "openMajors": 1,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -239,11 +239,8 @@
     ],
     "panelOnly": [],
     "incumbentOnly": [
-      "packages/cache/src/redis.ts|correctness|clear() swallows transport/executor errors as if the entry were corrupt: `#readRaw(key).catch(...)` catches every reject",
-      "|correctness|Redis #live() on corruption calls #remove(key) which re-reads via #readRawTolerant and DELs, but does not count a miss/e",
-      "|correctness|S3 #request() builds the transmitted URL as `${endpoint}${urlPath}` where endpoint is `${protocol}//${host}${pathPrefix}",
-      "|correctness|getOrSet() #peek() calls #touch(key) even when the cached value is undefined (u===1) or JSON.parse of v fails, before re",
-      "|security|exec() guard counts `$n` in the *translated* SQL but toPostgresPlaceholders() rewrites `??` to a literal `?` JSONB opera"
+      "packages/cache/src/redis.ts|correctness|Redis getOrSet's hit path counts a hit and touches the per-instance LRU set via #touch() but never adds the key to #keys",
+      "packages/db/src/postgres.ts|correctness|countDollarParams' unterminated dollar-quote check uses a regex anchored to the end of the remaining SQL string (/\\$$/),"
     ]
   },
   "perLens": [
@@ -273,7 +270,7 @@
       "raised": 1,
       "matched": 1,
       "precision": 1,
-      "recall": 0.16666666666666666
+      "recall": 0.3333333333333333
     },
     {
       "lens": "adversary",
@@ -284,7 +281,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-35-8516fc3118b9",
+    "runId": "ci-swcstudiospace/katalyst-35-83fafcd09bee",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

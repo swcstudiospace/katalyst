@@ -397,7 +397,7 @@ function countDollarParams(sql: string): number {
       // Fail closed on an unterminated dollar-quote opener: it
       // counts as an unbound parameter so a trailing `$n` hidden
       // in its body cannot slip past exec()'s guard.
-      const opener = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$$/.exec(sql.slice(i))
+      const opener = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i))
       const prevCh = i > 0 ? (sql[i - 1] as string) : ''
       if (
         opener &&

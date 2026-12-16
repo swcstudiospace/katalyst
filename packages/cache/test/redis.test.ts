@@ -216,6 +216,16 @@ describe('redis review regressions (Round 2)', () => {
     expect(cache.stats()).toMatchObject({ hits: 5, misses: 1 })
   })
 
+  it('getOrSet hit from another instance adds the key to stats().size (F-7)', async () => {
+    const executor = createFakeRedis()
+    const a = createRedisCache({ executor })
+    const b = createRedisCache({ executor })
+    await a.set('shared', 'v')
+    expect(b.stats().size).toBe(0)
+    expect(await b.getOrSet('shared', () => 'other')).toBe('v')
+    expect(b.stats()).toMatchObject({ hits: 1, misses: 0, size: 1 })
+  })
+
   it('clear() only removes keys owned by this instance', async () => {
     const executor = createFakeRedis()
     const a = createRedisCache({ executor })

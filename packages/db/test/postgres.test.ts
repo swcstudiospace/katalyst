@@ -355,6 +355,12 @@ describe('review regressions (Round 1)', () => {
       'exec() takes no parameters',
     )
     await expect(db.exec(String.raw`SELECT E'\$1'`)).resolves.toBeUndefined()
+    // Unterminated dollar-quote opener with body text fails closed
+    // even when a $1 is hidden in the body (F-6); a terminated body
+    // is still allowed.
+    await expect(db.exec('SELECT $$ $1')).rejects.toThrow('exec() takes no parameters')
+    await expect(db.exec('SELECT $q$ body $1')).rejects.toThrow('exec() takes no parameters')
+    await expect(db.exec('SELECT $$ $1 $$')).resolves.toBeUndefined()
   })
 
   it('exec rejects multi-statement SQL, allows trailing ; and ; in literals/bodies (F-8)', async () => {

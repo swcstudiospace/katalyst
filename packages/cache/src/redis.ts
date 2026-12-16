@@ -533,6 +533,7 @@ class RedisCacheImpl implements RedisCache {
       if (!countedHit) {
         countedHit = true
         this.#hits += 1
+        this.#keys.add(key)
         await this.#touch(key)
       }
       return value
