@@ -1,6 +1,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from '@rstest/core'
 import { createSqliteJobQueue } from '../src/index'
 
@@ -273,6 +274,57 @@ describe('persistent queue', () => {
     now = new Date('2027-06-01T00:00:00').getTime()
     await queue.drain()
     expect(seen).toEqual(['tock'])
+    queue.dispose()
+  })
+
+  it('rolls back a whole cron firing pass when an insert fails mid-pass', async () => {
+    const path = tempDbPath()
+    let now = new Date('2026-12-14T10:00:30').getTime()
+    const queue = createSqliteJobQueue(path, { clock: { now: () => now } })
+    const seen: Array<string> = []
+    queue.register<{ tick: string }>('tick', (data) => {
+      seen.push(data.tick)
+    })
+    queue.schedule('tick', '* * * * *', { tick: 'tock' })
+
+    // Sabotage the second insert of the firing pass: pre-occupy the
+    // job id it will allocate (counter+2) with a far-future row, so
+    // its INSERT fails on the primary key after the first insert has
+    // already succeeded inside the pass.
+    const raw = new DatabaseSync(path)
+    const counter = raw
+      .prepare('SELECT value FROM katalyst_counters WHERE name = ?')
+      .get('counter') as { value: number }
+    raw
+      .prepare(
+        'INSERT INTO katalyst_jobs (id, name, data, attempts, max_attempts, backoff_ms, run_at, seq, enqueued_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(`job-${counter.value + 2}`, 'blocker', '{}', 0, 1, 0, 9_999_999_999_999, 0, now)
+    const nextAtBefore = (
+      raw.prepare('SELECT next_at FROM katalyst_schedules').get() as { next_at: number }
+    ).next_at
+    raw.close()
+
+    now = new Date('2026-12-14T10:03:00').getTime()
+    await expect(queue.drain()).rejects.toThrow()
+
+    // Nothing from the failed pass may survive: no inserted jobs and
+    // next_at unadvanced, so the occurrences are not lost either.
+    const check = new DatabaseSync(path)
+    const inserted = check
+      .prepare('SELECT COUNT(*) AS n FROM katalyst_jobs WHERE name = ?')
+      .get('tick') as { n: number }
+    expect(Number(inserted.n)).toBe(0)
+    const nextAtAfter = (
+      check.prepare('SELECT next_at FROM katalyst_schedules').get() as { next_at: number }
+    ).next_at
+    expect(nextAtAfter).toBe(nextAtBefore)
+    check.prepare('DELETE FROM katalyst_jobs WHERE name = ?').run('blocker')
+    check.close()
+
+    // With the blocker gone the same occurrences fire exactly once.
+    await queue.drain()
+    expect(seen).toEqual(['tock', 'tock', 'tock'])
     queue.dispose()
   })
 })

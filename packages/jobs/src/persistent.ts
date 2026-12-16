@@ -212,23 +212,7 @@ class SqliteJobQueue implements PersistentJobQueue {
     // allocation with another process's insert.
     this.#db.exec('BEGIN IMMEDIATE')
     try {
-      const id = fields.id ?? `job-${this.#nextCounter('counter')}`
-      const seq = fields.seq ?? this.#nextCounter('seq')
-      this.#db
-        .prepare(
-          'INSERT INTO katalyst_jobs (id, name, data, attempts, max_attempts, backoff_ms, run_at, seq, enqueued_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        )
-        .run(
-          id,
-          fields.name,
-          fields.dataText,
-          fields.attempts,
-          fields.maxAttempts,
-          fields.backoffMs,
-          fields.runAt,
-          seq,
-          fields.enqueuedAt,
-        )
+      const id = this.#insertJobRow(fields)
       this.#db.exec('COMMIT')
       return id
     } catch (error) {
@@ -239,6 +223,38 @@ class SqliteJobQueue implements PersistentJobQueue {
       }
       throw error
     }
+  }
+
+  /** Counter allocation + INSERT only; the caller must hold a transaction. */
+  #insertJobRow(fields: {
+    name: string
+    dataText: string
+    attempts: number
+    maxAttempts: number
+    backoffMs: number
+    runAt: number
+    enqueuedAt: number
+    id?: string
+    seq?: number
+  }): string {
+    const id = fields.id ?? `job-${this.#nextCounter('counter')}`
+    const seq = fields.seq ?? this.#nextCounter('seq')
+    this.#db
+      .prepare(
+        'INSERT INTO katalyst_jobs (id, name, data, attempts, max_attempts, backoff_ms, run_at, seq, enqueued_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        id,
+        fields.name,
+        fields.dataText,
+        fields.attempts,
+        fields.maxAttempts,
+        fields.backoffMs,
+        fields.runAt,
+        seq,
+        fields.enqueuedAt,
+      )
+    return id
   }
 
   register<TData>(name: string, handler: JobHandler<TData>): void {
@@ -452,53 +468,72 @@ class SqliteJobQueue implements PersistentJobQueue {
       return
     }
     const now = this.#clock.now()
-    const rows = this.#db
-      .prepare(
-        'SELECT n, name, expression, data, options, next_at FROM katalyst_schedules WHERE next_at <= ? ORDER BY n',
-      )
-      .all(now) as unknown as Array<ScheduleRow>
-    for (const row of rows) {
-      // No handler in this process: leave next_at untouched so no
-      // orphan jobs accumulate; a later registration coalesces misses.
-      if (!this.#handlers.has(row.name)) {
-        continue
-      }
-      const schedule = parseCron(row.expression)
-      const options = row.options === null ? undefined : (JSON.parse(row.options) as EnqueueOptions)
-      let nextAt = row.next_at
-      const fireAts: Array<number> = []
-      let missed = 0
-      while (nextAt <= now) {
-        fireAts.push(nextAt)
-        // Bound replay to the most recent occurrences (see constant).
-        if (fireAts.length > MAX_CRON_CATCHUP_REPLAY) {
-          fireAts.shift()
+    // The whole pass is one immediate transaction: due-schedule read,
+    // job inserts, and next_at advance commit or roll back together.
+    // A second process sharing the file blocks on the write lock
+    // (busy_timeout) and then reads the advanced next_at, so due
+    // occurrences are claimed exactly once across processes; a crash
+    // mid-pass leaves no partial inserts behind to duplicate on the
+    // next pass.
+    this.#db.exec('BEGIN IMMEDIATE')
+    try {
+      const rows = this.#db
+        .prepare(
+          'SELECT n, name, expression, data, options, next_at FROM katalyst_schedules WHERE next_at <= ? ORDER BY n',
+        )
+        .all(now) as unknown as Array<ScheduleRow>
+      for (const row of rows) {
+        // No handler in this process: leave next_at untouched so no
+        // orphan jobs accumulate; a later registration coalesces misses.
+        if (!this.#handlers.has(row.name)) {
+          continue
         }
-        missed += 1
-        if (missed > MAX_CRON_CATCHUP_ITERATIONS) {
-          // Long outage/clock jump: fast-forward to the next
-          // occurrence after now with a single job at `now`
-          // instead of enqueuing an unbounded catch-up backlog.
-          fireAts.length = 0
-          fireAts.push(now)
-          nextAt = nextCronTime(schedule, new Date(now)).getTime()
-          break
+        const schedule = parseCron(row.expression)
+        const options =
+          row.options === null ? undefined : (JSON.parse(row.options) as EnqueueOptions)
+        let nextAt = row.next_at
+        const fireAts: Array<number> = []
+        let missed = 0
+        while (nextAt <= now) {
+          fireAts.push(nextAt)
+          // Bound replay to the most recent occurrences (see constant).
+          if (fireAts.length > MAX_CRON_CATCHUP_REPLAY) {
+            fireAts.shift()
+          }
+          missed += 1
+          if (missed > MAX_CRON_CATCHUP_ITERATIONS) {
+            // Long outage/clock jump: fast-forward to the next
+            // occurrence after now with a single job at `now`
+            // instead of enqueuing an unbounded catch-up backlog.
+            fireAts.length = 0
+            fireAts.push(now)
+            nextAt = nextCronTime(schedule, new Date(now)).getTime()
+            break
+          }
+          nextAt = nextCronTime(schedule, new Date(nextAt)).getTime()
         }
-        nextAt = nextCronTime(schedule, new Date(nextAt)).getTime()
+        // One job per missed occurrence, each stamped at its own fire time.
+        for (const fireAt of fireAts) {
+          this.#insertJobRow({
+            name: row.name,
+            dataText: row.data,
+            attempts: 0,
+            maxAttempts: options?.maxAttempts ?? 3,
+            backoffMs: options?.backoffMs ?? 1000,
+            runAt: fireAt,
+            enqueuedAt: fireAt,
+          })
+        }
+        this.#db.prepare('UPDATE katalyst_schedules SET next_at = ? WHERE n = ?').run(nextAt, row.n)
       }
-      // One job per missed occurrence, each stamped at its own fire time.
-      for (const fireAt of fireAts) {
-        this.#insertJob({
-          name: row.name,
-          dataText: row.data,
-          attempts: 0,
-          maxAttempts: options?.maxAttempts ?? 3,
-          backoffMs: options?.backoffMs ?? 1000,
-          runAt: fireAt,
-          enqueuedAt: fireAt,
-        })
+      this.#db.exec('COMMIT')
+    } catch (error) {
+      try {
+        this.#db.exec('ROLLBACK')
+      } catch {
+        // No transaction was active (e.g. COMMIT already landed).
       }
-      this.#db.prepare('UPDATE katalyst_schedules SET next_at = ? WHERE n = ?').run(nextAt, row.n)
+      throw error
     }
   }
 
