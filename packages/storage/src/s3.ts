@@ -81,14 +81,22 @@ function amzDateTime(date: Date): { datetime: string; datestamp: string } {
 }
 
 function xmlUnescape(value: string): string {
-  return value.replace(/&(#x[0-9a-fA-F]+|#\d+|lt|gt|quot|apos|amp);/g, (_m, entity: string) => {
+  return value.replace(/&(#(?:[xX][0-9a-fA-F]+|\d+)|lt|gt|quot|apos|amp);/g, (_m, entity: string) => {
     if (entity === 'lt') return '<'
     if (entity === 'gt') return '>'
     if (entity === 'quot') return '"'
     if (entity === 'apos') return "'"
     if (entity === 'amp') return '&'
-    if (entity.startsWith('#x')) return String.fromCodePoint(Number.parseInt(entity.slice(2), 16))
-    return String.fromCodePoint(Number(entity.slice(1)))
+    // F-8: out-of-range code points are a malformed-response
+    // StorageError, never an uncaught RangeError from fromCodePoint.
+    const codePoint =
+      entity[1] === 'x' || entity[1] === 'X'
+        ? Number.parseInt(entity.slice(2), 16)
+        : Number(entity.slice(1))
+    if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff) {
+      throw new StorageError('s3_error', `S3 list returned an invalid XML entity: &${entity};`)
+    }
+    return String.fromCodePoint(codePoint)
   })
 }
 
@@ -111,7 +119,6 @@ class S3Storage implements StorageAdapter {
   readonly #signer: CapabilitySigner
   readonly #sessionToken: string | undefined
   readonly #pathPrefix: string
-  readonly #host: string
 
   constructor(options: S3StorageOptions) {
     // Derive the endpoint base and canonical path prefix once, from the
@@ -120,7 +127,6 @@ class S3Storage implements StorageAdapter {
     const endpointUrl = new URL(options.endpoint ?? `https://s3.${options.region}.amazonaws.com`)
     const pathPrefix = endpointUrl.pathname.replace(/\/+$/, '')
     this.#pathPrefix = pathPrefix
-    this.#host = endpointUrl.host
     this.#options = {
       bucket: options.bucket,
       region: options.region,
@@ -154,8 +160,12 @@ class S3Storage implements StorageAdapter {
       )
       .map((e) => `${e.encName}=${e.encValue}`)
       .join('&')
-    const url = `${endpoint}${urlPath}${canonicalQuery ? `?${canonicalQuery}` : ''}`
-    const host = this.#host
+    // F-7: sign the host of the exact URL handed to fetch (parsed
+    // once via URL, so userinfo/default-port normalization matches
+    // what platform fetch derives its Host header from).
+    const requestUrl = new URL(`${endpoint}${urlPath}${canonicalQuery ? `?${canonicalQuery}` : ''}`)
+    const url = requestUrl.href
+    const host = requestUrl.host
     const body = options.body ?? new Uint8Array(0)
     const payloadHash = sha256Hex(body)
     const { datetime, datestamp } = amzDateTime(this.#now())

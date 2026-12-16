@@ -370,10 +370,14 @@ class RedisCacheImpl implements RedisCache {
 
   async getOrSet<T>(key: string, factory: () => Promise<T> | T, options?: SetOptions): Promise<T> {
     let countedHit = false
-    const hit = (value: T): T => {
+    // Final-hit path (F-2/F-4): counts exactly one hit for THIS
+    // call and touches LRU once. Polling peeks stay touch:false;
+    // only a value actually returned to this caller touches.
+    const hit = async (value: T): Promise<T> => {
       if (!countedHit) {
-        this.#hits += 1
         countedHit = true
+        this.#hits += 1
+        await this.#touch(key)
       }
       return value
     }
@@ -382,7 +386,9 @@ class RedisCacheImpl implements RedisCache {
     const existing = this.#inflight.get(key)
     if (existing) {
       try {
-        return (await existing) as T
+        // Waiter counts/touches for its own call (F-4), not just
+        // the pending owner's hit closure.
+        return hit((await existing) as T)
       } catch {
         // Leader failed (e.g. lock lost): re-peek, then fall through
         // and retry as leader in this process instead of propagating
@@ -454,11 +460,11 @@ class RedisCacheImpl implements RedisCache {
         }
         try {
           const value = await factory()
-          if (renewTimer !== undefined) {
-            clearInterval(renewTimer)
-            renewTimer = undefined
-          }
-          // Fencing (F-6): never store if renewal failed or the lock token is no longer ours (expired and possibly re-acquired while factory ran).
+          // Fencing (F-3/F-6): keep renewing through the token
+          // check AND the store below — stopping renewal first
+          // let a slow set() (sweep/eviction) outlive the PX and
+          // let a stale leader overwrite a re-acquired lock's
+          // value. The finally clears the timer after the store.
           if (lockLost) {
             throw new Error(`Cache lock for "${key}" was lost while factory ran; refusing to store`)
           }
@@ -467,6 +473,23 @@ class RedisCacheImpl implements RedisCache {
             throw new Error(`Cache lock for "${key}" was lost while factory ran; refusing to store`)
           }
           await this.set(key, value, options)
+          // Re-verify after the store: if the lock was lost while
+          // set() ran, undo only our own value (never a new
+          // leader's different value) and fail instead of
+          // returning a stale store as success.
+          const lostAfterStore =
+            lockLost ||
+            asString(await this.#cmd('GET', lockKey).catch(() => null)) !== token
+          if (lostAfterStore) {
+            const stored = await this.#readRaw(key).catch(() => undefined)
+            const ours =
+              stored !== undefined &&
+              (value === undefined
+                ? stored.u === 1
+                : stored.u !== 1 && stored.v === JSON.stringify(value))
+            if (ours) await this.#remove(key, stored)
+            throw new Error(`Cache lock for "${key}" was lost while factory ran; refusing to store`)
+          }
           return value
         } finally {
           if (renewTimer !== undefined) clearInterval(renewTimer)
@@ -593,12 +616,24 @@ function parseResp(
     return { value: new Error(`Redis error: ${line}`), next: afterLine }
   }
   if (type === ':') {
+    if (!/^-?\d+$/.test(line)) {
+      return { value: new Error(`Redis protocol error: invalid integer: ${line}`), next: afterLine }
+    }
     return { value: Number(line), next: afterLine }
   }
   if (type === '$') {
+    // F-6: only -1 (null) or a non-negative integer length is
+    // valid; anything else is a protocol error on this reply,
+    // not a (misaligned) value.
+    if (!/^-?\d+$/.test(line)) {
+      return { value: new Error(`Redis protocol error: invalid bulk length: ${line}`), next: afterLine }
+    }
     const length = Number(line)
     if (length === -1) {
       return { value: null, next: afterLine }
+    }
+    if (length < -1) {
+      return { value: new Error(`Redis protocol error: invalid bulk length: ${line}`), next: afterLine }
     }
     if (buffer.length < afterLine + length + 2) {
       return null
@@ -612,6 +647,9 @@ function parseResp(
     }
   }
   if (type === '*') {
+    if (!/^-?\d+$/.test(line) || Number(line) < -1) {
+      return { value: new Error(`Redis protocol error: invalid array length: ${line}`), next: afterLine }
+    }
     const count = Number(line)
     if (count === -1) {
       return { value: null, next: afterLine }
@@ -772,7 +810,10 @@ class TcpRedisExecutor implements RedisExecutor {
         socket.destroy()
         throw error
       }
-      if (this.#closed) {
+      // F-5: publish only if still the current generation — close()
+      // clears #connectingSocket/#closed, so a setup racing close
+      // must never cache a destroyed socket. Check+assign together.
+      if (this.#closed || socket.destroyed || this.#connectingSocket !== socket) {
         socket.destroy()
         throw new Error('Redis executor is closed')
       }
@@ -782,10 +823,11 @@ class TcpRedisExecutor implements RedisExecutor {
       this.#maybeUnref(socket)
       return socket
     })()
+    const connecting = this.#connecting
     try {
-      return await this.#connecting
+      return await connecting
     } catch (error) {
-      this.#connecting = undefined
+      if (this.#connecting === connecting) this.#connecting = undefined
       throw error
     }
   }

@@ -179,38 +179,40 @@ class MemoryCache implements Cache {
   }
 
   async getOrSet<T>(key: string, factory: () => Promise<T> | T, options?: SetOptions): Promise<T> {
-    // Peek at the live entry (not get()'s value) so a cached
-    // `undefined` is a hit, not a recompute.
-    const live = this.#liveTouch(key)
-    if (live !== undefined) {
-      this.#hits += 1
-      return live.value as T
-    }
-    const existing = this.#inflight.get(key)
-    if (existing) {
-      try {
-        return (await existing) as T
-      } catch {
-        if (this.#inflight.get(key) === existing) this.#inflight.delete(key)
-        const liveAfter = this.#liveTouch(key)
-        if (liveAfter !== undefined) {
-          this.#hits += 1
-          return liveAfter.value as T
+    // Loop so waiters whose shared leader rejected re-check
+    // #inflight/live before becoming the (single) retry leader:
+    // the check-and-set below is synchronous, so exactly one
+    // waiter creates the retry pending and the rest await it (F-1).
+    for (;;) {
+      // Peek at the live entry (not get()'s value) so a cached
+      // `undefined` is a hit, not a recompute.
+      const live = this.#liveTouch(key)
+      if (live !== undefined) {
+        this.#hits += 1
+        return live.value as T
+      }
+      const existing = this.#inflight.get(key)
+      if (existing) {
+        try {
+          return (await existing) as T
+        } catch {
+          if (this.#inflight.get(key) === existing) this.#inflight.delete(key)
+          continue
         }
       }
-    }
-    this.#misses += 1
-    const pending = (async () => {
-      const value = await factory()
-      await this.set(key, value, options)
-      return value
-    })()
-    this.#inflight.set(key, pending)
-    try {
-      return await pending
-    } finally {
-      if (this.#inflight.get(key) === pending) {
-        this.#inflight.delete(key)
+      this.#misses += 1
+      const pending = (async () => {
+        const value = await factory()
+        await this.set(key, value, options)
+        return value
+      })()
+      this.#inflight.set(key, pending)
+      try {
+        return await pending
+      } finally {
+        if (this.#inflight.get(key) === pending) {
+          this.#inflight.delete(key)
+        }
       }
     }
   }
