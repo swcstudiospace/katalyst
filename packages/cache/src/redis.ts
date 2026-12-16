@@ -123,13 +123,58 @@ class RedisCacheImpl implements RedisCache {
     if (raw === null) {
       return undefined
     }
-    const parsed = JSON.parse(raw) as Partial<Envelope>
-    return {
-      v: parsed.v ?? null,
-      ...(parsed.u === 1 ? { u: 1 as const } : {}),
-      e: parsed.e ?? null,
-      t: Array.isArray(parsed.t) ? parsed.t : [],
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      return undefined
     }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return undefined
+    }
+    const env = parsed as Partial<Envelope>
+    if (
+      (env.v !== undefined && env.v !== null && typeof env.v !== 'string') ||
+      (env.e !== undefined && env.e !== null && typeof env.e !== 'number')
+    ) {
+      return undefined
+    }
+    return {
+      v: typeof env.v === 'string' ? env.v : null,
+      ...(env.u === 1 ? { u: 1 as const } : {}),
+      e: typeof env.e === 'number' ? env.e : null,
+      t: Array.isArray(env.t) ? env.t.filter((tag) => typeof tag === 'string') : [],
+    }
+  }
+
+  /** Best-effort removal of orphan LRU/expiry/tag membership for a missing entry. */
+  async #purgeStaleMembership(key: string): Promise<void> {
+    await this.#cmd('ZREM', this.#lruKey, key)
+    await this.#cmd('ZREM', this.#expKey, key)
+    try {
+      let cursor = '0'
+      do {
+        const result = await this.#cmd(
+          'SCAN',
+          cursor,
+          'MATCH',
+          `${this.#prefix}t:*`,
+          'COUNT',
+          '100',
+        )
+        if (!Array.isArray(result)) {
+          break
+        }
+        cursor = asString(result[0]) ?? '0'
+        for (const tagKey of asArray(result[1])) {
+          await this.#cmd('SREM', tagKey, key)
+        }
+      } while (cursor !== '0')
+    } catch {
+      // Tag-set cleanup via SCAN is best-effort; invalidateTag also
+      // guards against stale members by checking the live envelope.
+    }
+    this.#keys.delete(key)
   }
 
   async #remove(key: string, envelope?: Envelope): Promise<boolean> {
@@ -149,6 +194,10 @@ class RedisCacheImpl implements RedisCache {
     const env = await this.#readRaw(key)
     if (env === undefined) {
       this.#keys.delete(key)
+      // Orphaned index membership (e.g. value expired via PX): drop
+      // LRU/expiry entries so they cannot drive eviction or sweeps.
+      await this.#cmd('ZREM', this.#lruKey, key)
+      await this.#cmd('ZREM', this.#expKey, key)
       return undefined
     }
     if (env.e !== null && env.e <= this.#clock.now()) {
@@ -172,7 +221,7 @@ class RedisCacheImpl implements RedisCache {
         await this.#remove(key, env)
         this.#expirations += 1
       } else if (env === undefined) {
-        await this.#cmd('ZREM', this.#expKey, key)
+        await this.#purgeStaleMembership(key)
       }
     }
   }
@@ -188,12 +237,22 @@ class RedisCacheImpl implements RedisCache {
       this.#misses += 1
       return undefined
     }
-    this.#hits += 1
-    await this.#touch(key)
     if (env.u === 1) {
+      this.#hits += 1
+      await this.#touch(key)
       return undefined
     }
-    return JSON.parse(env.v as string) as T
+    let value: T
+    try {
+      value = JSON.parse(env.v as string) as T
+    } catch {
+      await this.#remove(key, env)
+      this.#misses += 1
+      return undefined
+    }
+    this.#hits += 1
+    await this.#touch(key)
+    return value
   }
 
   async set<T>(key: string, value: T, options?: SetOptions): Promise<void> {
@@ -213,12 +272,28 @@ class RedisCacheImpl implements RedisCache {
       e: expiresAt,
       t: tags,
     }
+    if (ttlMs !== undefined && Math.trunc(ttlMs) <= 0) {
+      // Already dead: never store a persistent string (PX 0 is also
+      // rejected by Redis) and never count it in LRU/expiry indexes.
+      const old = await this.#readRaw(key)
+      await this.#remove(key, old)
+      if (old === undefined) {
+        await this.#purgeStaleMembership(key)
+      }
+      this.#expirations += 1
+      return
+    }
     const old = await this.#readRaw(key)
     for (const tag of old?.t ?? []) {
       await this.#cmd('SREM', this.#tagKey(tag), key)
     }
+    if (old === undefined) {
+      // Value may have expired via PX, leaving orphan tag membership
+      // that the (missing) old envelope cannot name.
+      await this.#purgeStaleMembership(key)
+    }
     const setArgs = ['SET', this.#entryKey(key), JSON.stringify(envelope)]
-    if (ttlMs !== undefined && ttlMs > 0) {
+    if (ttlMs !== undefined) {
       setArgs.push('PX', String(Math.trunc(ttlMs)))
     }
     await this.#cmd(...setArgs)
@@ -285,12 +360,16 @@ class RedisCacheImpl implements RedisCache {
     let removed = 0
     for (const key of keys) {
       const env = await this.#readRaw(key)
-      if (env !== undefined) {
+      if (env !== undefined && env.t.includes(tag)) {
         if (await this.#remove(key, env)) {
           removed += 1
         }
-      } else {
+      } else if (env !== undefined) {
+        // Stale tag membership (entry re-set without this tag, or its
+        // value expired via PX and was replaced): drop only the member.
         await this.#cmd('SREM', this.#tagKey(tag), key)
+      } else {
+        await this.#purgeStaleMembership(key)
       }
     }
     return removed
@@ -473,14 +552,27 @@ class TcpRedisExecutor implements RedisExecutor {
         socket.once('connect', resolve)
         socket.once('error', reject)
       })
+      // Authenticate/select on the local socket first; only publish
+      // it as #socket once ready, so a failure cannot leave an
+      // unauthenticated socket cached for later commands.
+      const raw = (args: ReadonlyArray<string>): Promise<unknown> =>
+        new Promise<unknown>((resolve, reject) => {
+          this.#waiters.push({ resolve, reject })
+          socket.write(encodeCommand(args))
+        })
+      try {
+        const { username, password, database } = this.#connection
+        if (password !== undefined) {
+          await raw(username ? ['AUTH', username, password] : ['AUTH', password])
+        }
+        if (database !== 0) {
+          await raw(['SELECT', String(database)])
+        }
+      } catch (error) {
+        socket.destroy()
+        throw error
+      }
       this.#socket = socket
-      const { username, password, database } = this.#connection
-      if (password !== undefined) {
-        await this.#raw(username ? ['AUTH', username, password] : ['AUTH', password])
-      }
-      if (database !== 0) {
-        await this.#raw(['SELECT', String(database)])
-      }
       return socket
     })()
     try {

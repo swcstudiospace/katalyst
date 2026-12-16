@@ -140,13 +140,17 @@ export function joinedColumns(tables: ReadonlyArray<TableDef>): string {
 
 /**
  * Split one flat joined result row into `{ <table>: row | null }`.
- * A joined table whose columns are all NULL is a left-join miss
- * and maps to `null`.
+ * A left-joined table whose columns are all NULL is a left-join
+ * miss and maps to `null`; base/inner-joined tables keep their
+ * row even when every column is NULL. Without join specs the
+ * legacy all-NULL-to-`null` mapping applies.
  */
 export function unjoinRow(
   tables: ReadonlyArray<TableDef>,
   flat: Record<string, unknown>,
+  joins: ReadonlyArray<JoinSpec> = [],
 ): Record<string, Record<string, unknown> | null> {
+  const kindByName = new Map(joins.map((join) => [join.table.name, join.kind] as const))
   const out: Record<string, Record<string, unknown> | null> = {}
   for (const table of tables) {
     const row: Record<string, unknown> = {}
@@ -158,7 +162,9 @@ export function unjoinRow(
         allNull = false
       }
     }
-    out[table.name] = allNull ? null : row
+    const kind = kindByName.get(table.name)
+    out[table.name] =
+      allNull && (joins.length === 0 || kind === 'left') ? null : row
   }
   return out
 }

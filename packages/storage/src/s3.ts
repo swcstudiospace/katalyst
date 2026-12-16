@@ -185,7 +185,9 @@ class S3Storage implements StorageAdapter {
     options?: S3RequestOptions,
   ): Promise<S3Response> {
     const response = await this.#request(method, key, options)
-    if (!response.ok && response.status !== 404) {
+    // 404 is a per-object outcome (get/stat/delete handle it); a
+    //])), bucket-level request (list, key undefined) must surface it.
+    if (!response.ok && !(response.status === 404 && key !== undefined)) {
       const body = await response.text().catch(() => '')
       throw new StorageError(
         's3_error',
