@@ -136,9 +136,15 @@ const CAS_DEL_SCRIPT =
  * transport/executor errors still propagate instead of being
  * mistaken for corruption (or vice versa).
  */
-class CorruptEntryError extends Error {}
+class CorruptEntryError extends Error {
+  readonly rawValue?: unknown
+  constructor(message: string, rawValue?: unknown) {
+    super(message)
+    this.rawValue = rawValue
+  }
+}
 
-function isCorruptEntryError(error: unknown): boolean {
+function isCorruptEntryError(error: unknown): error is CorruptEntryError {
   return error instanceof CorruptEntryError
 }
 
@@ -247,7 +253,13 @@ class RedisCacheImpl implements RedisCache {
     if (raw === null) {
       return undefined
     }
-    return parseEnvelope(raw, key)
+    try {
+      return parseEnvelope(raw, key)
+    } catch (error) {
+      // Carry the bytes actually read so corrupt-path CAS deletes (F-19) target them, not a re-read.
+      if (isCorruptEntryError(error)) throw new CorruptEntryError(error.message, rawValue)
+      throw error
+    }
   }
 
   /** #readRaw with the one corrupt-tolerant policy shared by every store path: corrupt reads as absent, transport errors propagate. */
@@ -282,7 +294,7 @@ class RedisCacheImpl implements RedisCache {
     }
   }
 
-  async #remove(key: string, envelope?: Envelope): Promise<boolean> {
+  async #remove(key: string, envelope?: Envelope, expectedValue?: unknown): Promise<boolean> {
     // Corrupt-tolerant (F-7): a corrupt envelope must still be
     // DEL-able. Compare-and-delete (F-16): DEL only when the
     // current raw value is still the envelope the caller read, so
@@ -316,7 +328,11 @@ class RedisCacheImpl implements RedisCache {
       }
       expectedRaw = raw
     } else {
-      const rawValue = await this.#cmd('GET', this.#entryKey(key))
+      // CAS against the bytes the caller actually read when supplied (F-19 corrupt paths), not a re-read that could delete a valid re-set.
+      const rawValue =
+        expectedValue !== undefined
+          ? expectedValue
+          : await this.#cmd('GET', this.#entryKey(key))
       const raw = asString(rawValue)
       if (raw === null) {
         await this.#cmd('ZREM', this.#lruKey, key)
@@ -395,7 +411,7 @@ class RedisCacheImpl implements RedisCache {
     } catch (error) {
       if (isCorruptEntryError(error)) {
         if (options?.deleteCorrupt !== false) {
-          await this.#remove(key)
+          await this.#remove(key, undefined, error.rawValue)
         }
         return undefined
       }
@@ -431,7 +447,7 @@ class RedisCacheImpl implements RedisCache {
         env = await this.#readRaw(key)
       } catch (error) {
         if (isCorruptEntryError(error)) {
-          await this.#remove(key)
+          await this.#remove(key, undefined, error.rawValue)
           continue
         }
         throw error
@@ -772,6 +788,11 @@ class RedisCacheImpl implements RedisCache {
         // deadline instead of extending it indefinitely.
         let deadline = this.#clock.now() + 30_000
         let seenLockToken: string | null = null
+        // Baseline envelope before observing any leader (F-17/F-18): a stored
+        // value identical to this predates the leader and is not its commit,
+        // while a tokened value changed since baseline is the leader's commit
+        // even when seenLockToken capture missed/went stale in the release race.
+        const baseline = await this.#readRawTolerant(key)
         // Absolute cap independent of lock liveness, checked before
         // sleeping: token churn must not keep waiters polling forever.
         const absoluteDeadline = this.#clock.now() + 300_000
@@ -827,9 +848,18 @@ class RedisCacheImpl implements RedisCache {
             // Tokened envelopes must bear the captured leader token;
             // legacy tokenless envelopes (plain set()) have no token
             // to mismatch and are the current cached value (F-19).
+            const unchanged =
+              baseline !== undefined &&
+              stored !== undefined &&
+              envelopeEquals(stored, baseline)
+            // F-17: a tokenless stored `undefined` is a miss, never this leader's commit.
+            // F-18: a tokened `undefined` changed since baseline proves the observed
+            // leader committed it even if seenLockToken stayed null/stale.
             const tokenMatches =
               stored !== undefined &&
-              (stored.o === undefined || (seenLockToken !== null && stored.o === seenLockToken))
+              (stored.u === 1
+                ? stored.o !== undefined && (stored.o === seenLockToken || !unchanged)
+                : stored.o === undefined || stored.o === seenLockToken || !unchanged)
             if (
               stored !== undefined &&
               tokenMatches &&
@@ -881,9 +911,15 @@ class RedisCacheImpl implements RedisCache {
             // lock-vanished branch and serve a token-matched stored
             // value (incl. undefined) instead of throwing.
             const stored = await this.#readRawTolerant(key)
+            const unchanged =
+              baseline !== undefined &&
+              stored !== undefined &&
+              envelopeEquals(stored, baseline)
             const tokenMatches =
               stored !== undefined &&
-              (stored.o === undefined || (seenLockToken !== null && stored.o === seenLockToken))
+              (stored.u === 1
+                ? stored.o !== undefined && (stored.o === seenLockToken || !unchanged)
+                : stored.o === undefined || stored.o === seenLockToken || !unchanged)
             if (
               stored !== undefined &&
               tokenMatches &&

@@ -643,8 +643,37 @@ class S3Storage implements StorageAdapter {
       // compromised/buggy endpoint must never be buffered whole. A
       // body reaching the cap is truncated/error, surfaced as such.
       const maxListBytes = 16 * 1024 * 1024
-      const xml = await response.textUpTo(maxListBytes)
-      if (xml === undefined || Buffer.byteLength(xml, 'utf8') >= maxListBytes) {
+      // Bytes-read truncation probe like put() (F-21): a complete body of
+      // exactly maxListBytes is not truncated, and lossy re-encoding of a
+      // truncated over-cap body (stripped BOM, split multibyte) cannot hide it.
+      let xml: string | undefined
+      let listTruncated = false
+      let listTruncationKnown = false
+      if (response.textUpToDetailed) {
+        const detailed = await response.textUpToDetailed(maxListBytes)
+        if (detailed !== undefined) {
+          xml = detailed.text
+          listTruncated = detailed.truncated
+          listTruncationKnown = true
+        }
+      } else {
+        xml = await response.textUpTo(maxListBytes)
+        if (xml !== undefined) {
+          try {
+            const wider = await response.textUpTo(maxListBytes + 4)
+            if (wider !== undefined) {
+              listTruncated = wider !== xml
+              listTruncationKnown = true
+            }
+          } catch {
+            // Fall through to the re-encoded-length heuristic below.
+          }
+        }
+      }
+      if (
+        xml === undefined ||
+        (listTruncationKnown ? listTruncated : Buffer.byteLength(xml, 'utf8') > maxListBytes)
+      ) {
         throw new StorageError('s3_error', 'S3 list failed: response too large')
       }
       if (isS3ErrorDocument(xml)) {

@@ -241,9 +241,10 @@ export function toPostgresPlaceholders(sql: string): string {
       // whose following '?' is a bind operand.
       const trimmedOut = out.trimEnd()
       if (
-        trimmedOut.endsWith('@') &&
-        !trimmedOut.endsWith('@@') &&
-        !trimmedOut.endsWith('<@')
+        trimmedOut.endsWith('#') ||
+        (trimmedOut.endsWith('@') &&
+          !trimmedOut.endsWith('@@') &&
+          !trimmedOut.endsWith('<@'))
       ) {
         out += '?'
         i += 1

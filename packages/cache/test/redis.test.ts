@@ -248,7 +248,8 @@ describe('redis getOrSet cross-instance (F-6)', () => {
     await a.set('tu', undefined)
     const lockKey = `katalyst:cache:lock:${Buffer.from('tu', 'utf8').toString('base64url')}`
     await executor.execute(['DEL', lockKey])
-    await expect(waiter).resolves.toBeUndefined()
+    // F-17: a tokenless stored undefined is a miss, never the leader's commit.
+    await expect(waiter).rejects.toThrow(/failed without storing a value/)
     expect(waiterFactoryCalls).toBe(0)
     releaseFactory()
     await expect(leader).rejects.toThrow()

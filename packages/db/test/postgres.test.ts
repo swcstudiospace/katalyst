@@ -85,6 +85,16 @@ describe('postgres placeholders', () => {
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE a = ? AND data @? ?')).toBe(
       'SELECT * FROM t WHERE a = $1 AND data @? $2',
     )
+    // F-20: '#?' is likewise a literal jsonpath-exists operator.
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data #? ?')).toBe(
+      'SELECT * FROM t WHERE data #? $1',
+    )
+    expect(toPostgresPlaceholders("SELECT * FROM t WHERE data #? '{a}'")).toBe(
+      "SELECT * FROM t WHERE data #? '{a}'",
+    )
+    expect(toPostgresPlaceholders('SELECT * FROM t WHERE data #?? ?')).toBe(
+      'SELECT * FROM t WHERE data #?$1 $2',
+    )
     expect(toPostgresPlaceholders('SELECT * FROM t WHERE a = ? ??| ?')).toBe(
       'SELECT * FROM t WHERE a = $1 ?| $2',
     )
