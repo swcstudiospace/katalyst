@@ -1,10 +1,10 @@
 {
-  "briefHash": "5b11716d2b0e82363f9327f5ab2e8370936662919b6f0d4a17929db58b42e345",
+  "briefHash": "bb8e8abc94648e32ef939cb4444cb1d7a69c2e2bd18e33c9ab600da645428f3b",
   "verdict": {
-    "briefHash": "5b11716d2b0e82363f9327f5ab2e8370936662919b6f0d4a17929db58b42e345",
+    "briefHash": "bb8e8abc94648e32ef939cb4444cb1d7a69c2e2bd18e33c9ab600da645428f3b",
     "repo": "swcstudiospace/katalyst",
     "pr": 37,
-    "headSha": "5b13bbda23131ee208cd7f5774b93e7c25e591f2",
+    "headSha": "6ae32a001a8f2a28357ef5acf9d290a7089e5d30",
     "round": 1,
     "score": {
       "score": 4,
@@ -27,7 +27,7 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "1 parts across 2 files"
+        "detail": "2 parts across 3 files"
       },
       {
         "stage": "ember",
@@ -52,7 +52,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (2 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (3 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -161,8 +161,8 @@
         }
       ]
     },
-    "synthesisAt": 1797402004594,
-    "signature": "834fc491eb2fca4f1479638557cbe095e1731c4dc65ea66c4656e2f875b0e59d"
+    "synthesisAt": 1797402455893,
+    "signature": "6c33957ed9159e2e76ec516eaf592252c3607c71ebf4dcc586ee882705354362"
   },
   "panelScore": {
     "score": 4,
@@ -181,11 +181,11 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 5,
+    "openMajors": 2,
+    "openMinors": 4,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -205,7 +205,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (2 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (3 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -217,16 +217,12 @@
     "agreed": [],
     "panelOnly": [],
     "incumbentOnly": [
-      "packages/scene/src/ShowcaseScene.tsx|correctness|The precision-format probe was removed in favour of relying on WebGLRenderer construction throwing, but the probe guarde",
-      "packages/scene/src/ShowcaseScene.tsx|correctness|onContextRestored repaints with performance.now()/1000, but the frame loop passes (performance.now()-clockStart)/1000 to",
-      "packages/scene/src/scene.ts|correctness|Core thread nodes are parented to rig.root, not to the outer shell, while shells counter-rotate in update(). The 32 node",
-      "packages/scene/src/scene.ts|correctness|SceneCounts contract changed incompatibly: spikes and rotorSegments were removed and replaced with shellVertices/coreNod",
-      "packages/scene/src/scene.ts|correctness|ambient and cubeClock are advanced from successive absolute timeSec differences (dt=timeSec-lastTimeSec). While idle-sle",
-      "packages/scene/src/scene.ts|correctness|applyVertexLoad only writes the first load.length entries of nodeLoad; a shorter array leaves stale values in the tail (",
-      "packages/scene/src/scene.ts|correctness|pickWorldPoint drops the previous null check on ray.intersectPlane(): when the ray does not hit the plane, hit stays (0,",
-      "packages/scene/src/scene.ts|correctness|setCubes multiplies the accumulated cubeClock by the current burst value: (1+burst*1.5). A pointer-down setting burst=1 ",
-      "packages/scene/src/scene.ts|optimisation|Reticle hover calls pickFieldPoint() on every pointermove, and pickWorldPoint allocates a new Raycaster, Vector2, two Ve",
-      "packages/scene/src/scene.ts|runtime|dispose() only calls InstancedMesh.dispose() for the cube field and rig.nodes; the 12 shell beam/node InstancedMeshes ar"
+      "packages/scene/src/ShowcaseScene.tsx|correctness|onContextRestored repaints with activeScene.update(scrubShown, elapsed) but never re-runs projectLabels() or re-applies ",
+      "packages/scene/src/scene.ts|correctness|Degraded-driver guard only probes VERTEX_SHADER/HIGH_FLOAT; a context lacking FRAGMENT_SHADER precision (the original pr",
+      "packages/scene/src/scene.ts|correctness|Reticle hover calls pickFieldPoint() on every pointermove, which runs setFromCamera and matrixWorld-dependent worldToLoc",
+      "packages/scene/src/scene.ts|correctness|SceneCounts contract: spikes/rotorSegments values silently change meaning (32 and 36) while shellVertices/coreNodes are ",
+      "packages/scene/src/scene.ts|correctness|pickWorldPoint reuses a single scratch Vector3 (pickHit) and returns it directly; pickFieldPoint then calls machine.worl",
+      "packages/scene/src/scene.ts|runtime|Dispose traverses the scene and calls child.dispose() on every InstancedMesh, then also explicitly calls cubes.dispose()"
     ]
   },
   "perLens": [
@@ -267,7 +263,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/katalyst-37-5b13bbda2313",
+    "runId": "ci-swcstudiospace/katalyst-37-6ae32a001a8f",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

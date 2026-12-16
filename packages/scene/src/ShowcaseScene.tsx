@@ -278,6 +278,11 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       // the context callbacks (which can fire during the await)
       // never touch a not-yet-initialised binding.
       let activeScene: SceneRig | null = null
+      // Full restored repaint (setCubes + update + projectLabels),
+      // wired once `projectLabels`/`paintStill` exist below; the
+      // context callback fires through this holder so it never
+      // touches a not-yet-initialised binding.
+      let restoredRepaint: (() => void) | null = null
       let contextLost = false
       // Shared clock origin (assigned where the frame loop starts):
       // context-restore repaints must use the same relative base as
@@ -296,7 +301,9 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
             contextLost = false
             setPartial({ status: 'ready' })
             activeScene?.resize()
-            if (activeScene && !reducedMotion) {
+            if (restoredRepaint) {
+              restoredRepaint()
+            } else if (activeScene && !reducedMotion) {
               activeScene.update(scrubShown, (performance.now() - clockStart) / 1000)
             }
           },
@@ -364,6 +371,20 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         field.settle()
         active.setCubes(field.currentState, 0)
         active.update(0.5, 0)
+        projectLabels()
+      }
+
+      // Context restore must repaint cubes + labels, not just
+      // `update`: with beats paused/idle a bare update would leave
+      // pre-loss matrices and DOM labels on the restored canvas.
+      restoredRepaint = (): void => {
+        if (reducedMotion) {
+          paintStill()
+          return
+        }
+        const timeSec = (performance.now() - clockStart) / 1000
+        active.setCubes(field.currentState, timeSec)
+        active.update(scrubShown, timeSec)
         projectLabels()
       }
 

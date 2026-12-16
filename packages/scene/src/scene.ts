@@ -67,6 +67,13 @@ const INK = {
 /** Field state is in physics units; the stage renders it at this scale. */
 export const FIELD_SCALE = 0.9
 
+/**
+ * BREAKING in v0.5.1: `spikes` and `rotorSegments` were repurposed
+ * from the pre-lattice engine (crown pieces / ring count) to lattice
+ * counts when `shellVertices`/`coreNodes` were added. Consumers must
+ * migrate: thread-core nodes → `coreNodes`, shell vertices →
+ * `shellVertices`; no alias preserves the old crown/ring meaning.
+ */
 export interface SceneCounts {
   /** Physics cubes in the field (instanced). */
   cubes: number
@@ -75,13 +82,14 @@ export interface SceneCounts {
   /** Thread-core nodes lit by pool load (outer-shell vertices). */
   coreNodes: number
   /**
-   * Legacy alias (pre-v0.5.1 consumers): the pointed thread-core
-   * nodes on the outer shell.
+   * @deprecated Breaking repurpose in v0.5.1 (was crown pieces):
+   * now the pointed thread-core node count. Use `coreNodes`.
    */
   spikes: number
   /**
-   * Legacy alias (pre-v0.5.1 consumers): rotating lattice segments
-   * (3 shells × 12 edge beams).
+   * @deprecated Breaking repurpose in v0.5.1 (was ring count):
+   * now rotating lattice segments (3 shells × 12 edge beams).
+   * Use `shellVertices`/`coreNodes` for lattice geometry counts.
    */
   rotorSegments: number
 }
@@ -472,8 +480,13 @@ export async function createShowcaseScene(
   // compile. Probe the real context and fail into the mount's
   // static-hero path instead of reaching compile/render unhandled.
   const gl = renderer.getContext()
-  const precisionFormat = gl.getShaderPrecisionFormat(gl.VERTEX_SHADER, gl.HIGH_FLOAT)
-  if (precisionFormat === null || precisionFormat.precision === 0) {
+  const precisionOk = [gl.VERTEX_SHADER, gl.FRAGMENT_SHADER].every((stage) =>
+    [gl.HIGH_FLOAT, gl.MEDIUM_FLOAT].every((tier) => {
+      const format = gl.getShaderPrecisionFormat(stage, tier)
+      return format !== null && format.precision !== 0
+    }),
+  )
+  if (!precisionOk) {
     renderer.dispose()
     renderer.forceContextLoss()
     throw new Error('WebGL shader precision format unavailable')
@@ -649,7 +662,16 @@ export async function createShowcaseScene(
   const pickOrigin = new THREE.Vector3()
   const pickPlane = new THREE.Plane()
   const pickHit = new THREE.Vector3()
+  // Dedicated local scratch: `worldToLocal` mutates its argument in
+  // place, so it must never run on `pickHit` itself — a retained or
+  // racing second pick would then observe corrupted coordinates.
+  const pickLocal = new THREE.Vector3()
   const pickWorldPoint = (nx: number, ny: number): THREE.Vector3 | null => {
+    // Refresh world matrices first: picks run on pointermove between
+    // frames (idle-slept, pre-first-render), where matrixWorld from
+    // the last render — or identity before any render — would drift
+    // from the transforms the cubes are actually shown with.
+    scene.updateMatrixWorld(true)
     pickNdc.set(nx, ny)
     pickRaycaster.setFromCamera(pickNdc, camera)
     // Plane through the field centre, facing the camera.
@@ -790,7 +812,7 @@ export async function createShowcaseScene(
       if (hit === null) {
         return null
       }
-      const local = machine.worldToLocal(hit)
+      const local = machine.worldToLocal(pickLocal.copy(hit))
       return [local.x / FIELD_SCALE, local.y / FIELD_SCALE, local.z / FIELD_SCALE]
     },
     projectAnchors(): SceneAnchorPoint[] {
@@ -903,12 +925,10 @@ export async function createShowcaseScene(
       window.removeEventListener('resize', onDensityChange)
       densityQuery?.removeEventListener('change', onDensityChange)
       // InstancedMesh.dispose() releases the instanceMatrix /
-      // instanceColor GPU buffers (F-23); the traverse below only
-      // disposes geometry/material per mesh, so without this the
-      // per-instance buffers for up to MAX_CUBE_COUNT cubes leak
-      // on every unmount.
-      cubes.dispose()
-      rig.nodes.dispose()
+      // instanceColor GPU buffers (F-23). The traverse below is the
+      // single dispose site for every InstancedMesh (cube field,
+      // thread nodes, shell beams/nodes) — pre-disposing `cubes` /
+      // `rig.nodes` here would double-dispose them.
       scene.traverse((child) => {
         // Every InstancedMesh (cube field, thread nodes, and the 12
         // shell beam/node meshes) must release its instanceMatrix
