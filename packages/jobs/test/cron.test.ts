@@ -61,3 +61,32 @@ describe('nextCronTime', () => {
     expect(nextCronTime('0 0 29 2 *', new Date(2027, 5, 1))).toEqual(new Date(2028, 1, 29, 0, 0))
   })
 })
+
+describe('fix-forward: cron regressions', () => {
+  it('finds a leap day almost a full leap cycle out (F1)', () => {
+    // From just after the 2028 leap day, the next Feb 29 is 2032 —
+    // far beyond the old 366-day search window, which threw.
+    expect(nextCronTime('0 0 29 2 *', new Date(2028, 2, 1))).toEqual(new Date(2032, 1, 29, 0, 0))
+  })
+
+  it('rejects a leading-dash field instead of parsing it as a range from the minimum (F15)', () => {
+    expect(() => parseCron('-5 * * * *')).toThrow(JobError)
+    expect(() => parseCron('5- * * * *')).toThrow(JobError)
+    expect(() => parseCron('* * * * -1')).toThrow(JobError)
+  })
+
+  it('treats */1 as unrestricted for the dom/dow OR rule (F14)', () => {
+    // dom is */1 (every day) but NOT restricted, so the Friday
+    // day-of-week alone decides — the old code counted */1 as
+    // restricted and the OR rule made every day match.
+    const schedule = parseCron('0 0 */1 * 5')
+    // Monday 2026-02-16 — not a Friday.
+    expect(schedule.matches(new Date(2026, 1, 16, 0, 0))).toBe(false)
+    // Friday 2026-02-20.
+    expect(schedule.matches(new Date(2026, 1, 20, 0, 0))).toBe(true)
+    // Mirror image: dow */1 unrestricted, dom decides alone.
+    const byDom = parseCron('0 0 13 * */1')
+    expect(byDom.matches(new Date(2026, 1, 13, 0, 0))).toBe(true)
+    expect(byDom.matches(new Date(2026, 1, 14, 0, 0))).toBe(false)
+  })
+})
