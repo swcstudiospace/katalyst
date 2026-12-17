@@ -115,8 +115,8 @@ export default function HomePage() {
             <code className="mono">{CREATE_COMMAND}</code>
           </p>
           <p className="mkt-hero-cta">
-            <a className="mkt-button" href="/features">
-              Explore the stack
+            <a className="mkt-button mkt-button-primary" href="/features">
+              Explore the stack <span className="mkt-button-arrow" aria-hidden="true">→</span>
             </a>
             <GitHubStats />
           </p>
@@ -137,7 +137,7 @@ export default function HomePage() {
       </div>
 
       <section className="mkt-chapter reveal" aria-labelledby="mkt-stage-title">
-        <p className="mkt-eyebrow">Live proof</p>
+        <p className="mkt-eyebrow">01 — Live proof</p>
         <h2 id="mkt-stage-title" className="mkt-chapter-title">
           The pool, on stage
         </h2>
@@ -160,7 +160,7 @@ export default function HomePage() {
       />
 
       <section className="mkt-chapter reveal" aria-labelledby="mkt-stack-title">
-        <p className="mkt-eyebrow">Full stack</p>
+        <p className="mkt-eyebrow">02 — Full stack</p>
         <h2 id="mkt-stack-title" className="mkt-chapter-title">
           Everything a web app needs, in the box
         </h2>
@@ -186,7 +186,7 @@ export default function HomePage() {
       </p>
 
       <section className="mkt-chapter reveal" aria-labelledby="mkt-numbers-title">
-        <p className="mkt-eyebrow">Benchmarks</p>
+        <p className="mkt-eyebrow">03 — Benchmarks</p>
         <h2 id="mkt-numbers-title" className="mkt-chapter-title">
           Pooled compute, measured
         </h2>
@@ -218,7 +218,7 @@ export default function HomePage() {
       </section>
 
       <section className="mkt-chapter reveal" aria-labelledby="mkt-notify-title">
-        <p className="mkt-eyebrow">Launch list</p>
+        <p className="mkt-eyebrow">04 — Launch list</p>
         <h2 id="mkt-notify-title" className="mkt-chapter-title">
           One email when v1.0 ships
         </h2>
@@ -230,15 +230,16 @@ export default function HomePage() {
       </section>
 
       <section className="mkt-final reveal" aria-labelledby="mkt-final-title">
-        <h2 id="mkt-final-title" className="mkt-chapter-title">
+        <p className="mkt-eyebrow">05 — Scaffold</p>
+        <h2 id="mkt-final-title" className="mkt-final-title">
           Scaffold it and see
         </h2>
         <p className="landing-install">
           <code className="mono">{CREATE_COMMAND}</code>
         </p>
         <p className="mkt-hero-cta">
-          <a className="mkt-button" href={GITHUB_REPO_URL} target="_blank" rel="noreferrer">
-            Katalyst on GitHub
+          <a className="mkt-button mkt-button-primary" href={GITHUB_REPO_URL} target="_blank" rel="noreferrer">
+            Katalyst on GitHub <span className="mkt-button-arrow" aria-hidden="true">→</span>
           </a>
           <a className="mkt-button mkt-button-ghost" href="/docs">
             Read the docs
