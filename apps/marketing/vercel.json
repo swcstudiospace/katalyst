@@ -5,19 +5,40 @@
   "headers": [
     {
       "headers": [
-        { "key": "Cross-Origin-Opener-Policy", "value": "same-origin" },
-        { "key": "Cross-Origin-Embedder-Policy", "value": "require-corp" }
+        {
+          "key": "Cross-Origin-Opener-Policy",
+          "value": "same-origin"
+        },
+        {
+          "key": "Cross-Origin-Embedder-Policy",
+          "value": "require-corp"
+        }
       ],
       "source": "/(.*)"
     },
     {
       "headers": [
-        { "key": "Content-Type", "value": "application/wasm" },
-        { "key": "Cross-Origin-Resource-Policy", "value": "same-origin" }
+        {
+          "key": "Content-Type",
+          "value": "application/wasm"
+        },
+        {
+          "key": "Cross-Origin-Resource-Policy",
+          "value": "same-origin"
+        }
       ],
       "source": "/(.*).wasm"
     }
   ],
   "outputDirectory": "dist",
-  "rewrites": [{ "destination": "/index.html", "source": "/(features|showcase|docs|community)/?" }]
+  "rewrites": [
+    {
+      "destination": "/index.html",
+      "source": "/:route(features|showcase|docs|community)"
+    },
+    {
+      "destination": "/index.html",
+      "source": "/:route(features|showcase|docs|community)/"
+    }
+  ]
 }
