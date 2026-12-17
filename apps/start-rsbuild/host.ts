@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import serverEntry from './dist/server/index.js'
+import { applySecurityHeaders } from './src/security-headers'
 
 // Static-asset + SSR fallthrough handler for the Rsbuild-built TanStack
 // Start app (SPE-46108 fallback; hardened in v0.3 Phase 4). Built client
@@ -50,15 +51,19 @@ export async function fetchHandler(request: Request): Promise<Response> {
   if (asset !== null) {
     try {
       const body = await readFile(asset)
-      return new Response(body, {
-        headers: {
-          'content-type': contentTypes[extname(asset)] ?? 'application/octet-stream',
-          // Rsbuild emits content-hashed filenames under /assets/.
-          'cache-control': 'public, max-age=31536000, immutable',
-        },
+      // Static assets bypass the Start middleware chain, so the
+      // shared security headers (finding 19) are applied here too.
+      const headers = new Headers({
+        'content-type': contentTypes[extname(asset)] ?? 'application/octet-stream',
+        // Rsbuild emits content-hashed filenames under /assets/.
+        'cache-control': 'public, max-age=31536000, immutable',
       })
+      applySecurityHeaders(headers, request)
+      return new Response(body, { headers })
     } catch {
-      return new Response('Not Found', { status: 404 })
+      const headers = new Headers()
+      applySecurityHeaders(headers, request)
+      return new Response('Not Found', { status: 404, headers })
     }
   }
   return serverEntry.fetch(request)
