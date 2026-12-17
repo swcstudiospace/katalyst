@@ -15,8 +15,15 @@
  *    or shader precision → static hero (renderer construction
  *    failure in scene.ts is a second guard);
  * 4. reduced motion → one still frame, no beats, no scrub;
- * 5. no JS → the page's own content (this component renders an
- *    empty stage; the content lives outside it).
+ * 5. no JS → nothing in this component enhances: the static
+ *    stage block (title, neutral stage copy, disabled controls,
+ *    placeholder HUD) is what renders, and the page's own content
+ *    around it stays fully usable.
+ *
+ * Keyboard access: the canvas stage itself is pointer-only (and
+ * aria-hidden); the keyboard equivalent of a canvas click impulse
+ * is the "Impulse" button in the controls bar, which injects the
+ * same impulse at the field centre and is reachable by Tab.
  *
  * Scroll scrubs an anime timeline (`seek`, never play-on-enter)
  * whose progress also drives the formation sequence: as the visitor
@@ -35,7 +42,7 @@
  * timings, drop counters.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   CubeField,
   type CubeTelemetry,
@@ -112,14 +119,24 @@ function webglAvailable(): boolean {
     if (!ctx) {
       return false
     }
-    const precisionOk = [ctx.HIGH_FLOAT, ctx.MEDIUM_FLOAT].some((tier) =>
-      [ctx.VERTEX_SHADER, ctx.FRAGMENT_SHADER].every((stage) => {
-        const format = ctx.getShaderPrecisionFormat(stage, tier)
-        return format !== null && typeof format.precision === 'number'
-      }),
-    )
-    ctx.getExtension('WEBGL_lose_context')?.loseContext()
-    return precisionOk
+    try {
+      return [ctx.HIGH_FLOAT, ctx.MEDIUM_FLOAT].some((tier) =>
+        [ctx.VERTEX_SHADER, ctx.FRAGMENT_SHADER].every((stage) => {
+          const format = ctx.getShaderPrecisionFormat(stage, tier)
+          return format !== null && typeof format.precision === 'number'
+        }),
+      )
+    } finally {
+      // Release the probe context on every path — including a
+      // throw from getShaderPrecisionFormat on a degraded driver,
+      // which previously leaked it against the browser's context
+      // budget.
+      try {
+        ctx.getExtension('WEBGL_lose_context')?.loseContext()
+      } catch {
+        // Already lost / extension unavailable: nothing to release.
+      }
+    }
   } catch {
     return false
   }
@@ -141,11 +158,21 @@ export interface ShowcaseSceneProps {
    * design point (16,000); on low-power device signals the default
    * steps down to `lowPowerCubeCount`. An explicit value is always
    * respected verbatim.
+   *
+   * MOUNT-ONLY: like `formations`, this is read once when the
+   * stage mounts (the field and rig are built at that size).
+   * Changing it after mount has no effect — remount the component
+   * (e.g. via `key`) to apply a new value.
    */
   cubeCount?: number
-  /** Cube count for the low-power step-down (bench tier: 4,000). */
+  /** Cube count for the low-power step-down (bench tier: 4,000). Mount-only, like `cubeCount`. */
   lowPowerCubeCount?: number
-  /** Formation sequence the scroll scrub cycles through. */
+  /**
+   * Formation sequence the scroll scrub cycles through.
+   * MOUNT-ONLY: read once at mount; later prop changes are
+   * ignored (remount to apply). The HUD and the field both read
+   * the mount-time sequence, so they can never disagree.
+   */
   formations?: readonly FormationName[]
   /** Called when the scrub enters a new formation. */
   onFormationChange?: (formation: FormationName, index: number) => void
@@ -188,13 +215,22 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
   const reticleRef = useRef<HTMLDivElement | null>(null)
   const controlsRef = useRef({ backend: 'pool' as FieldBackend, paused: false })
   const formationCallbackRef = useRef(onFormationChange)
-  formationCallbackRef.current = onFormationChange
   // Mount-time configuration, read through a ref so the mount effect
   // below is exhaustive by construction: the field's cube count and
   // formation sequence are stage constants, fixed when the stage
   // mounts, exactly as the v0.2 engine treated its design point.
+  // The refs are written in a layout effect (never during render),
+  // declared before the mount effect so the mount effect reads the
+  // first commit's values.
   const configRef = useRef({ cubeCountProp, lowPowerCubeCount, formations })
-  configRef.current = { cubeCountProp, lowPowerCubeCount, formations }
+  useLayoutEffect(() => {
+    formationCallbackRef.current = onFormationChange
+    configRef.current = { cubeCountProp, lowPowerCubeCount, formations }
+  })
+  // The render path (HUD formation fallback) reads this mount-time
+  // snapshot too, so the HUD can never contradict the field when a
+  // parent re-renders with different props after mount.
+  const [mountFormations] = useState(() => formations)
   const sceneRef = useRef<SceneRig | null>(null)
   const fieldRef = useRef<CubeField | null>(null)
   const [backend, setBackendState] = useState<FieldBackend>('pool')
@@ -233,6 +269,15 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
     // for restoreRaf, reschedule a second frame before bailing).
     let restoreRaf = 0
     let reticleRaf = 0
+    // Scroll-scrub rAF handle (B-2): tracked so cleanup can cancel
+    // a queued applyScrub instead of letting it fire after unmount.
+    let scrubRaf = 0
+    // Early-wake remover (B-6), anime timeline handle (B-7) and
+    // media-query remover (B-9), assigned inside run() and hoisted
+    // here so the effect cleanup can always reach them.
+    let removeEarlyWakeInput: (() => void) | null = null
+    let timelineHandle: { pause: () => void; revert?: () => void } | null = null
+    let removeMediaListeners: (() => void) | null = null
 
     const lowPower = cubeCountProp === undefined && lowPowerDevice()
     // The one shared clamp, resolved once: the field, the scene
@@ -255,9 +300,18 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       const canvas = canvasRef.current
       const section = sectionRef.current
       if (!canvas || !section) {
+        // Refs gone before the run started: a terminal failure
+        // beats leaving the HUD on 'loading' forever.
+        setPartial({
+          status: 'failed',
+          notes: standingNote(
+            emptyHudNotes(),
+            'The stage elements were unavailable — showing the static hero.',
+          ),
+        })
         return
       }
-      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      let reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
       const workerMissing = typeof Worker === 'undefined'
       if (workerMissing) {
         controlsRef.current.backend = 'fallback'
@@ -366,7 +420,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       const onEarlyWakeInput = (): void => {
         lastInputAt = performance.now()
       }
-      const removeEarlyWakeInput = (): void => {
+      removeEarlyWakeInput = (): void => {
         for (const type of EARLY_WAKE_EVENTS) {
           window.removeEventListener(type, onEarlyWakeInput)
         }
@@ -444,7 +498,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
           },
         })
       } catch (error) {
-        removeEarlyWakeInput()
+        removeEarlyWakeInput?.()
         setPartial({
           status: error instanceof SceneWebGLUnavailableError ? 'no-webgl' : 'failed',
         })
@@ -454,23 +508,24 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         return
       }
       if (next === null) {
-        removeEarlyWakeInput()
+        removeEarlyWakeInput?.()
         setPartial({ status: 'failed' })
         pushNotes(
           standingNote(currentNotes, 'WebGL renderer failed to start — showing the static hero.'),
         )
         return
       }
-      removeEarlyWakeInput()
+      removeEarlyWakeInput?.()
+      if (cancelled) {
+        // Unmounted while creation was in flight: dispose the new
+        // scene without ever publishing it to sceneRef, so this
+        // teardown cannot clobber a remount's scene.
+        next.dispose()
+        return
+      }
       scene = next
       activeScene = next
       sceneRef.current = next
-      if (cancelled) {
-        scene.dispose()
-        scene = null
-        sceneRef.current = null
-        return
-      }
       const active = scene
       if (contextLost) {
         // Lost during creation: keep the no-webgl fallback. The
@@ -538,6 +593,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       const scrubState = { v: 0 }
       const timeline = anime.createTimeline({ autoplay: false })
       timeline.add(scrubState, { v: 1, duration: 1000, ease: 'linear' })
+      timelineHandle = timeline as unknown as { pause: () => void; revert?: () => void }
 
       // Layout cached once, re-read on resize — never per frame.
       let top = 0
@@ -589,6 +645,11 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       }
       const applyScrub = (): void => {
         scrubQueued = false
+        if (cancelled) {
+          // Queued before unmount: never touch the field or fire
+          // the parent's onFormationChange after teardown.
+          return
+        }
         refreshCanvasRect()
         if (reducedMotion) {
           // No scrub under reduced motion — but the sequence's
@@ -608,7 +669,10 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         refreshCanvasRect()
         if (!scrubQueued) {
           scrubQueued = true
-          requestAnimationFrame(applyScrub)
+          scrubRaf = requestAnimationFrame(() => {
+            scrubRaf = 0
+            applyScrub()
+          })
         }
       }
       window.addEventListener('scroll', onScroll, { passive: true })
@@ -636,7 +700,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
         }
         return reticleEl !== null && reticleCoordsEl !== null
       }
-      const finePointer =
+      let finePointer =
         !reducedMotion && window.matchMedia('(hover: hover) and (pointer: fine)').matches
       onCanvasEnter = (): void => {
         refreshCanvasRect()
@@ -835,6 +899,25 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       clockStart = performance.now()
       let beatPending = false
       let beatFailureNoted = false
+      // B-5: a throwing frame must not repeat forever under a
+      // 'ready' status. The first render throw demotes the stage
+      // to 'failed' with a HUD note and stops the loop.
+      let renderFailureNoted = false
+      const noteRenderFailure = (error: unknown): void => {
+        if (renderFailureNoted || cancelled) {
+          return
+        }
+        renderFailureNoted = true
+        cancelAnimationFrame(raf)
+        raf = 0
+        pushNotes(
+          failureNote(
+            currentNotes,
+            `Stage render failed (${error instanceof Error ? error.message : String(error)}) — showing the static hero.`,
+          ),
+        )
+        setPartial({ status: 'failed' })
+      }
 
       const pushHud = (): void => {
         // SOTA-04 discipline: the HUD timer must not re-render while
@@ -859,85 +942,93 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
           return
         }
         raf = requestAnimationFrame(frame)
-        // Replay a restore repaint deferred by a raced re-loss:
-        // restoreRaf!==0 while one is already scheduled.
-        if (
-          restorePending &&
-          activeScene &&
-          (restoredRepaint as (() => void) | null) !== null &&
-          restoreRaf === 0
-        ) {
-          scheduleRestoredRepaint()
-        }
-        const controls = controlsRef.current
-        if (controls.paused) {
-          // Frozen: no beats, no ambient advance — render nothing new.
-          return
-        }
-        // Ease the shown scrub toward the scroll target, then
-        // drive timeline + formation from the shown value.
-        scrubShown += (scrubTarget - scrubShown) * 0.12
-        if (Math.abs(scrubTarget - scrubShown) < 0.0005) {
-          scrubShown = scrubTarget
-        }
-        timeline.seek(scrubShown * 1000)
-        applyFormation(scrubShown)
-        scrubState.v = scrubShown
-        const timeSec = (performance.now() - clockStart) / 1000
-        if (!beatPending) {
-          beatPending = true
-          const useBackend = workerMissing ? 'fallback' : controls.backend
-          void field
-            .request(useBackend)
-            .then((beat) => {
-              beatPending = false
-              if (cancelled || beat.backend === 'dropped') {
-                return
-              }
-              // In-flight when sleep/pause/hide/loss began: drop it
-              // rather than render and advance cubeClock while the
-              // stage is supposed to be frozen; the next awake
-              // frame issues a fresh beat.
-              if (
-                asleep ||
-                controlsRef.current.paused ||
-                contextLost ||
-                document.hidden ||
-                !visible
-              ) {
-                return
-              }
-              if (beatFailureNoted) {
-                // A successful beat clears ONLY the failure slot
-                // (F-21) — standing notes (low-power step-down,
-                // Workers unavailable) are still true and stay.
-                beatFailureNoted = false
-                pushNotes(recoveredNotes(currentNotes))
-              }
-              active.setCubes(beat.state, timeSec)
-              active.update(scrubState.v, timeSec)
-              projectLabels()
-            })
-            .catch((error: unknown) => {
-              beatPending = false
-              if (
-                asleep ||
-                controlsRef.current.paused ||
-                contextLost ||
-                document.hidden ||
-                !visible
-              ) {
-                return
-              }
-              beatFailureNoted = true
-              pushNotes(
-                failureNote(
-                  currentNotes,
-                  `Cube beat failed (${error instanceof Error ? error.message : String(error)}) — keeping the last good frame.`,
-                ),
-              )
-              setPartial({ telemetry: field.snapshot() })
-            })
+        try {
+          // Replay a restore repaint deferred by a raced re-loss:
+          // restoreRaf!==0 while one is already scheduled.
+          if (
+            restorePending &&
+            activeScene &&
+            (restoredRepaint as (() => void) | null) !== null &&
+            restoreRaf === 0
+          ) {
+            scheduleRestoredRepaint()
+          }
+          const controls = controlsRef.current
+          if (controls.paused) {
+            // Frozen: no beats, no ambient advance — render nothing new.
+            return
+          }
+          // Ease the shown scrub toward the scroll target, then
+          // drive timeline + formation from the shown value.
+          scrubShown += (scrubTarget - scrubShown) * 0.12
+          if (Math.abs(scrubTarget - scrubShown) < 0.0005) {
+            scrubShown = scrubTarget
+          }
+          timeline.seek(scrubShown * 1000)
+          applyFormation(scrubShown)
+          scrubState.v = scrubShown
+          const timeSec = (performance.now() - clockStart) / 1000
+          if (!beatPending) {
+            beatPending = true
+            const useBackend = workerMissing ? 'fallback' : controls.backend
+            void field
+              .request(useBackend)
+              .then((beat) => {
+                beatPending = false
+                if (cancelled || beat.backend === 'dropped') {
+                  return
+                }
+                // In-flight when sleep/pause/hide/loss began: drop it
+                // rather than render and advance cubeClock while the
+                // stage is supposed to be frozen; the next awake
+                // frame issues a fresh beat.
+                if (
+                  asleep ||
+                  controlsRef.current.paused ||
+                  contextLost ||
+                  document.hidden ||
+                  !visible
+                ) {
+                  return
+                }
+                if (beatFailureNoted) {
+                  // A successful beat clears ONLY the failure slot
+                  // (F-21) — standing notes (low-power step-down,
+                  // Workers unavailable) are still true and stay.
+                  beatFailureNoted = false
+                  pushNotes(recoveredNotes(currentNotes))
+                }
+                try {
+                  active.setCubes(beat.state, timeSec)
+                  active.update(scrubState.v, timeSec)
+                  projectLabels()
+                } catch (error) {
+                  noteRenderFailure(error)
+                }
+              })
+              .catch((error: unknown) => {
+                beatPending = false
+                if (
+                  asleep ||
+                  controlsRef.current.paused ||
+                  contextLost ||
+                  document.hidden ||
+                  !visible
+                ) {
+                  return
+                }
+                beatFailureNoted = true
+                pushNotes(
+                  failureNote(
+                    currentNotes,
+                    `Cube beat failed (${error instanceof Error ? error.message : String(error)}) — keeping the last good frame.`,
+                  ),
+                )
+                setPartial({ telemetry: field.snapshot() })
+              })
+          }
+        } catch (error) {
+          noteRenderFailure(error)
         }
       }
 
@@ -952,6 +1043,38 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       // above (same relative base as the frame loop).
       if (restorePending && !contextLost) {
         scheduleRestoredRepaint()
+      }
+
+      // B-9: live media-query changes. Reduced-motion and
+      // fine-pointer were mount-time samples; subscribe so a
+      // mid-visit change switches between the still and the frame
+      // loop (and re-gates the reticle) instead of being ignored
+      // until remount. (The scene rig's own reduced-motion gate
+      // for bursts/pings stays creation-time; the mount-level
+      // switch governs painting.)
+      const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+      const fineQuery = window.matchMedia('(hover: hover) and (pointer: fine)')
+      const onMediaChange = (): void => {
+        finePointer = !reducedMotion && fineQuery.matches
+        if (reducedQuery.matches === reducedMotion) {
+          return
+        }
+        reducedMotion = reducedQuery.matches
+        finePointer = !reducedMotion && fineQuery.matches
+        setPartial({ reducedMotion })
+        if (reducedMotion) {
+          cancelAnimationFrame(raf)
+          raf = 0
+          paintStill()
+        } else {
+          startFrameLoop?.()
+        }
+      }
+      reducedQuery.addEventListener('change', onMediaChange)
+      fineQuery.addEventListener('change', onMediaChange)
+      removeMediaListeners = (): void => {
+        reducedQuery.removeEventListener('change', onMediaChange)
+        fineQuery.removeEventListener('change', onMediaChange)
       }
 
       if (reducedMotion) {
@@ -995,6 +1118,21 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       cancelAnimationFrame(raf)
       cancelAnimationFrame(restoreRaf)
       cancelAnimationFrame(reticleRaf)
+      cancelAnimationFrame(scrubRaf)
+      removeEarlyWakeInput?.()
+      removeMediaListeners?.()
+      if (timelineHandle) {
+        try {
+          timelineHandle.pause()
+          if (typeof timelineHandle.revert === 'function') {
+            timelineHandle.revert()
+          }
+        } catch {
+          // Timeline already completed/reverted: pause above was
+          // the best-effort stop; nothing else to release.
+        }
+        timelineHandle = null
+      }
       window.clearInterval(hudTimer)
       window.clearInterval(idleTimer)
       observer?.disconnect()
@@ -1031,9 +1169,14 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       if (canvas && onCanvasLeave) {
         canvas.removeEventListener('pointerleave', onCanvasLeave)
       }
+      // Clear the shared ref only if it still points at THIS
+      // effect's scene — a remount may already have published its
+      // own scene there.
+      if (sceneRef.current === scene) {
+        sceneRef.current = null
+      }
       scene?.dispose()
       scene = null
-      sceneRef.current = null
       fieldRef.current = null
     }
   }, [])
@@ -1082,7 +1225,7 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
 
   const telemetry = hud.telemetry
   const stats = telemetry?.poolStats ?? null
-  const formation = telemetry?.formation ?? formations[0] ?? 'orbit'
+  const formation = telemetry?.formation ?? mountFormations[0] ?? 'orbit'
   const morph = telemetry?.morph ?? 1
 
   // Degraded modes (no WebGL, failed start, reduced motion) never
@@ -1118,9 +1261,9 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
                     }}
                     className="stage-label"
                     data-label={label.key}
-                    data-text={label.text}
                   >
                     <i />
+                    {label.text}
                   </span>
                 ))}
               </div>
@@ -1142,7 +1285,9 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
           {hud.status !== 'ready' ? (
             <div className="showcase-static" role="status">
               <p className="showcase-static-title">Katalyst Engine</p>
-              {hud.status === 'loading' ? <p>Preparing the 3D stage…</p> : null}
+              {hud.status === 'loading' ? (
+                <p>The interactive 3D stage appears here when it loads.</p>
+              ) : null}
               {hud.status === 'no-webgl' ? (
                 <p>
                   WebGL is unavailable here — this static hero is the fallback. All content on this
