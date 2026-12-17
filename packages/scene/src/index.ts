@@ -32,6 +32,7 @@ export {
   STEER_GAIN,
   steerTowardTargets,
 } from './cubeField'
+export { clampFinite, finiteOr } from './finite'
 export type { FormationName } from './formations'
 export {
   blendTargets,

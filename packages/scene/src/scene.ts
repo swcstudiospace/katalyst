@@ -45,6 +45,7 @@
 
 import * as THREE from 'three'
 import { clampCubeCount, readShowcasePoolStats } from './cubeField'
+import { finiteOr } from './finite'
 import { makeRng } from './formations'
 
 /** Brand: charcoal stage ground (#1d1e22, packages/ui tokens). */
@@ -147,7 +148,7 @@ export interface ShowcaseScene {
   /**
    * Project the tagged model anchors (catalyst core + one vertex
    * per shell) to canvas CSS pixels, for DOM labels that follow
-   * the model. Cheap: five projections, no allocation beyond the
+   * the model. Cheap: four projections, no allocation beyond the
    * result array.
    */
   projectAnchors: () => SceneAnchorPoint[]
@@ -156,17 +157,14 @@ export interface ShowcaseScene {
 }
 
 interface EngineMaterials {
-  body: THREE.MeshStandardMaterial
   panel: THREE.MeshStandardMaterial
   metal: THREE.MeshStandardMaterial
   green: THREE.MeshStandardMaterial
-  deep: THREE.MeshStandardMaterial
   glass: THREE.MeshStandardMaterial
   crystal: THREE.MeshStandardMaterial
   unit: THREE.MeshStandardMaterial
   vertex: THREE.MeshStandardMaterial
   edge: THREE.LineBasicMaterial
-  ghostSolid: THREE.MeshStandardMaterial
   shadow: THREE.MeshBasicMaterial
 }
 
@@ -181,7 +179,6 @@ function createMaterials(): EngineMaterials {
       ...extra,
     })
   return {
-    body: std(INK.body),
     panel: std(INK.panel),
     metal: std(INK.metal, { metalness: 0.45, roughness: 0.38 }),
     green: std(INK.green, {
@@ -189,7 +186,6 @@ function createMaterials(): EngineMaterials {
       emissive: INK.glow,
       emissiveIntensity: 0.12,
     }),
-    deep: std(INK.deep, { roughness: 0.5 }),
     glass: new THREE.MeshStandardMaterial({
       color: INK.crystal,
       transparent: true,
@@ -211,7 +207,6 @@ function createMaterials(): EngineMaterials {
     unit: std(INK.green, { emissive: INK.glow, emissiveIntensity: 0.3 }),
     vertex: std(INK.crystal, { emissive: INK.glow, emissiveIntensity: 0.2, roughness: 0.3 }),
     edge: new THREE.LineBasicMaterial({ color: INK.edge, transparent: true, opacity: 0.62 }),
-    ghostSolid: std(INK.panel, { opacity: 1 }),
     shadow: new THREE.MeshBasicMaterial({
       map: shadowTexture(),
       transparent: true,
@@ -267,6 +262,10 @@ function instanced(
     mesh.setMatrixAt(n, dummy.matrix)
   }
   mesh.instanceMatrix.needsUpdate = true
+  // Instances move/rescale after the first bounding-sphere compute
+  // (shell spin, per-vertex load scaling), so a computed instanced
+  // sphere can cull live geometry — never cull instanced meshes.
+  mesh.frustumCulled = false
   return mesh
 }
 
@@ -440,22 +439,55 @@ const CHAPTER_POSES: readonly ChapterPose[] = [
   { rotY: Math.PI * 1.15, pitchX: 0.06, dist: 23, shellScale: 1.18, shellTilt: 0.28 },
 ]
 
-function sampleChapterPose(scrub: number): ChapterPose {
+function sampleChapterPose(scrub: number, out: ChapterPose): ChapterPose {
   const segments = CHAPTER_POSES.length - 1
-  const pos = Math.max(0, Math.min(1, scrub)) * segments
+  const pos = Math.max(0, Math.min(1, finiteOr(scrub, 0))) * segments
   const index = Math.min(segments - 1, Math.floor(pos))
   const from = CHAPTER_POSES[index] as ChapterPose
   const to = CHAPTER_POSES[index + 1] as ChapterPose
   const raw = pos - index
   const t = raw * raw * (3 - 2 * raw)
   const lerp = (a: number, b: number): number => a + (b - a) * t
-  return {
-    rotY: lerp(from.rotY, to.rotY),
-    pitchX: lerp(from.pitchX, to.pitchX),
-    dist: lerp(from.dist, to.dist),
-    shellScale: lerp(from.shellScale, to.shellScale),
-    shellTilt: lerp(from.shellTilt, to.shellTilt),
-  }
+  out.rotY = lerp(from.rotY, to.rotY)
+  out.pitchX = lerp(from.pitchX, to.pitchX)
+  out.dist = lerp(from.dist, to.dist)
+  out.shellScale = lerp(from.shellScale, to.shellScale)
+  out.shellTilt = lerp(from.shellTilt, to.shellTilt)
+  return out
+}
+
+/**
+ * Release every GPU resource owned by the scene graph: instanced
+ * buffers, geometries, materials and material textures, each
+ * exactly once (shared materials/geometries are deduped). Used by
+ * `dispose()` and by the creation-failure path, where leaking the
+ * rig built so far would strand GPU memory across remounts.
+ */
+function disposeSceneResources(scene: THREE.Scene): void {
+  const disposedGeometries = new Set<THREE.BufferGeometry>()
+  const disposedMaterials = new Set<THREE.Material>()
+  scene.traverse((child) => {
+    // Every InstancedMesh (cube field, thread nodes, and the 12
+    // shell beam/node meshes) must release its instanceMatrix
+    // buffer; geometry/material disposal alone leaks them.
+    if (child instanceof THREE.InstancedMesh) {
+      child.dispose()
+    }
+    const mesh = child as THREE.Mesh
+    if (mesh.geometry && !disposedGeometries.has(mesh.geometry)) {
+      disposedGeometries.add(mesh.geometry)
+      mesh.geometry.dispose()
+    }
+    const mat = mesh.material as THREE.Material | THREE.Material[] | undefined
+    for (const m of Array.isArray(mat) ? mat : mat ? [mat] : []) {
+      if (!disposedMaterials.has(m)) {
+        disposedMaterials.add(m)
+        const textured = m as THREE.MeshBasicMaterial
+        textured.map?.dispose()
+        m.dispose()
+      }
+    }
+  })
 }
 
 export interface ShowcaseSceneOptions {
@@ -571,6 +603,12 @@ export async function createShowcaseScene(
   // pending flag with the listeners and never forwards it.
   let creationSettled = false
   let pendingContextLost = false
+  // Set once a post-settle loss has actually been forwarded to the
+  // mount: the restored-during-creation recompile below runs with
+  // creationSettled already true, so a loss landing in that window
+  // is forwarded by the listener itself and must not be forwarded
+  // a second time from the pending flag.
+  let contextLostDelivered = false
   // A restore that landed mid-compileAsync: GPU resources created
   // before the loss are invalid on the restored context, so after
   // settling we must force a recompile/repaint (below) instead of
@@ -582,6 +620,7 @@ export async function createShowcaseScene(
       pendingContextLost = true
       return
     }
+    contextLostDelivered = true
     options.onContextLost?.()
   }
   const onContextRestored = (): void => {
@@ -590,156 +629,131 @@ export async function createShowcaseScene(
       restoredDuringCreation = true
       return
     }
+    contextLostDelivered = false
     options.onContextRestored?.()
   }
   canvas.addEventListener('webglcontextlost', onContextLost)
   canvas.addEventListener('webglcontextrestored', onContextRestored)
 
-  const scene = new THREE.Scene()
-  scene.background = new THREE.Color(CHARCOAL)
-  scene.fog = new THREE.Fog(CHARCOAL, 18, 46)
-
-  // Camera rig (motion-playbook 06): orbit → drift → pitch →
-  // dolly → camera. Each group owns exactly one job, so scroll
-  // chapters (orbit/pitch), the intro settle (dolly), chapter
-  // distance (camera.z) and pointer lean (drift) never compete
-  // for the same property.
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 120)
-  camera.position.set(0, 2.0, 20)
-  const orbit = new THREE.Group()
-  orbit.position.y = 0.4
-  const drift = new THREE.Group()
-  const pitch = new THREE.Group()
-  const dolly = new THREE.Group()
-  dolly.position.z = 7
-  orbit.add(drift)
-  drift.add(pitch)
-  pitch.add(dolly)
-  dolly.add(camera)
-  scene.add(orbit)
-  const syncAspect = (): void => {
-    const w = canvas.clientWidth || 1
-    const h = canvas.clientHeight || 1
-    camera.aspect = w / h
-    camera.updateProjectionMatrix()
-  }
-  syncAspect()
-
-  let densityQuery: MediaQueryList | null = null
-  function onDensityChange(): void {
-    applySize()
-    syncAspect()
-    armDensityQuery()
-  }
-  function armDensityQuery(): void {
-    densityQuery?.removeEventListener('change', onDensityChange)
-    densityQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
-    densityQuery.addEventListener('change', onDensityChange)
-  }
-  armDensityQuery()
-  window.addEventListener('resize', onDensityChange)
-
-  scene.add(new THREE.AmbientLight(0xffffff, 0.55))
-  const key = new THREE.DirectionalLight(0xffffff, 1.6)
-  key.position.set(6, 10, 8)
-  scene.add(key)
-
-  // The lattice is centred on the stage's visual centre; the
-  // machine group carries only the gentle ambient yaw, shells
-  // counter-rotate inside it on the scrub.
-  const machine = new THREE.Group()
-  const rig = buildLatticeRig()
-  machine.add(rig.root)
-  scene.add(machine)
-
-  // Cube field: ONE instanced draw call. Per-cube tumble axes,
-  // rates and phases are precomputed once (deterministic); a frame
-  // only writes matrices from the physics state.
-  const cubes = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(0.13, 0.13, 0.13),
-    rig.materials.unit,
-    cubeCount,
-  )
-  cubes.frustumCulled = false
-  machine.add(cubes)
-  const rng = makeRng(0xc0be)
-  const axes = new Float32Array(cubeCount * 3)
-  const rates = new Float32Array(cubeCount)
-  const phases = new Float32Array(cubeCount)
-  for (let i = 0; i < cubeCount; i++) {
-    let ax = rng() * 2 - 1
-    let ay = rng() * 2 - 1
-    let az = rng() * 2 - 1
-    const len = Math.hypot(ax, ay, az) || 1
-    ax /= len
-    ay /= len
-    az /= len
-    axes[i * 3] = ax
-    axes[i * 3 + 1] = ay
-    axes[i * 3 + 2] = az
-    rates[i] = 0.25 + rng() * 0.75
-    phases[i] = rng() * Math.PI * 2
-  }
-  const dummy = new THREE.Object3D()
-  const axis = new THREE.Vector3()
-
-  // Click ping: an expanding camera-facing ring dropped at the
-  // picked field point. Compiles during prewarm (visible, fully
-  // transparent), then hides until the first pointer-down.
-  const pingMaterial = new THREE.MeshBasicMaterial({
-    color: GREEN_ACCENT,
-    transparent: true,
-    opacity: 0,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  })
-  const ping = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.5, 48), pingMaterial)
-  ping.visible = true
-  scene.add(ping)
-
-  // compileAsync + prewarm: no half-built first frame.
+  // Creation-failure cleanup (A-M2/A-M3): everything built below
+  // sits inside one try; any throw between listener-arming and the
+  // settled return runs this closure — armed once the scene and
+  // density listener exist, refreshed before the return — which
+  // removes every listener, traverses-disposes the rig built so
+  // far and disposes the renderer, instead of leaking all three.
+  let creationCleanup: (() => void) | null = null
   try {
-    try {
-      await renderer.compileAsync(scene, camera)
-    } catch {
-      renderer.compile(scene, camera)
+    const scene = new THREE.Scene()
+    scene.background = new THREE.Color(CHARCOAL)
+    scene.fog = new THREE.Fog(CHARCOAL, 18, 46)
+
+    // Camera rig (motion-playbook 06): orbit → drift → pitch →
+    // dolly → camera. Each group owns exactly one job, so scroll
+    // chapters (orbit/pitch), the intro settle (dolly), chapter
+    // distance (camera.z) and pointer lean (drift) never compete
+    // for the same property.
+    const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 120)
+    camera.position.set(0, 2.0, 20)
+    const orbit = new THREE.Group()
+    orbit.position.y = 0.4
+    const drift = new THREE.Group()
+    const pitch = new THREE.Group()
+    const dolly = new THREE.Group()
+    dolly.position.z = 7
+    orbit.add(drift)
+    drift.add(pitch)
+    pitch.add(dolly)
+    dolly.add(camera)
+    scene.add(orbit)
+    const syncAspect = (): void => {
+      const w = canvas.clientWidth || 1
+      const h = canvas.clientHeight || 1
+      camera.aspect = w / h
+      camera.updateProjectionMatrix()
     }
-    renderer.render(scene, camera)
-  } catch (error) {
-    // Creation failed after the listeners below were armed
-    // (context + density): remove them and dispose the renderer
-    // so no live listener bound to the mount leaks on remount.
-    // A pending context loss is dropped, never forwarded: no
-    // rig exists for the mount to fall back from.
-    pendingContextLost = false
-    canvas.removeEventListener('webglcontextlost', onContextLost)
-    canvas.removeEventListener('webglcontextrestored', onContextRestored)
-    window.removeEventListener('resize', onDensityChange)
-    ;(densityQuery as MediaQueryList | null)?.removeEventListener('change', onDensityChange)
-    // A degraded precision format surfaces here as three's own
-    // TypeError dereferencing `getShaderPrecisionFormat(...)`
-    // during compile — the exact failure the probe exists to
-    // pre-empt. Re-probe before disposing (dispose keeps the
-    // context alive) and classify it no-webgl; anything else
-    // keeps its original error and the mount's 'failed' path.
-    const precisionStillUsable = hasUsablePrecision(gl)
-    renderer.dispose()
-    if (!precisionStillUsable) {
-      throw new SceneWebGLUnavailableError('WebGL shader precision format unavailable')
+    syncAspect()
+
+    let densityQuery: MediaQueryList | null = null
+    function onDensityChange(): void {
+      applySize()
+      syncAspect()
+      armDensityQuery()
     }
-    throw error
-  }
-  // Creation settled: forward a loss that landed during the
-  // await (and is still in effect) exactly once, now that the
-  // rig exists. A loss that already restored needs no notice —
-  // the mount never heard about it.
-  creationSettled = true
-  if (restoredDuringCreation && !gl.isContextLost()) {
-    // Context came back mid-compile: pre-loss programs/textures
-    // are invalid on it. Force a fresh compile + prewarm render on
-    // the restored context, then forward the restore so the mount
-    // repaints cubes/labels instead of trusting this first frame.
-    restoredDuringCreation = false
+    function armDensityQuery(): void {
+      densityQuery?.removeEventListener('change', onDensityChange)
+      densityQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
+      densityQuery.addEventListener('change', onDensityChange)
+    }
+    armDensityQuery()
+    window.addEventListener('resize', onDensityChange)
+    creationCleanup = (): void => {
+      canvas.removeEventListener('webglcontextlost', onContextLost)
+      canvas.removeEventListener('webglcontextrestored', onContextRestored)
+      window.removeEventListener('resize', onDensityChange)
+      densityQuery?.removeEventListener('change', onDensityChange)
+      disposeSceneResources(scene)
+      renderer.dispose()
+    }
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.55))
+    const key = new THREE.DirectionalLight(0xffffff, 1.6)
+    key.position.set(6, 10, 8)
+    scene.add(key)
+
+    // The lattice is centred on the stage's visual centre; the
+    // machine group carries only the gentle ambient yaw, shells
+    // counter-rotate inside it on the scrub.
+    const machine = new THREE.Group()
+    const rig = buildLatticeRig()
+    machine.add(rig.root)
+    scene.add(machine)
+
+    // Cube field: ONE instanced draw call. Per-cube tumble axes,
+    // rates and phases are precomputed once (deterministic); a frame
+    // only writes matrices from the physics state.
+    const cubes = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.13, 0.13, 0.13),
+      rig.materials.unit,
+      cubeCount,
+    )
+    cubes.frustumCulled = false
+    machine.add(cubes)
+    const rng = makeRng(0xc0be)
+    const axes = new Float32Array(cubeCount * 3)
+    const rates = new Float32Array(cubeCount)
+    const phases = new Float32Array(cubeCount)
+    for (let i = 0; i < cubeCount; i++) {
+      let ax = rng() * 2 - 1
+      let ay = rng() * 2 - 1
+      let az = rng() * 2 - 1
+      const len = Math.hypot(ax, ay, az) || 1
+      ax /= len
+      ay /= len
+      az /= len
+      axes[i * 3] = ax
+      axes[i * 3 + 1] = ay
+      axes[i * 3 + 2] = az
+      rates[i] = 0.25 + rng() * 0.75
+      phases[i] = rng() * Math.PI * 2
+    }
+    const dummy = new THREE.Object3D()
+    const axis = new THREE.Vector3()
+
+    // Click ping: an expanding camera-facing ring dropped at the
+    // picked field point. Compiles during prewarm (visible, fully
+    // transparent), then hides until the first pointer-down.
+    const pingMaterial = new THREE.MeshBasicMaterial({
+      color: GREEN_ACCENT,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+    const ping = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.5, 48), pingMaterial)
+    ping.visible = true
+    scene.add(ping)
+
+    // compileAsync + prewarm: no half-built first frame.
     try {
       try {
         await renderer.compileAsync(scene, camera)
@@ -747,421 +761,502 @@ export async function createShowcaseScene(
         renderer.compile(scene, camera)
       }
       renderer.render(scene, camera)
-    } catch {
-      // Best effort: the forwarded restore below makes the mount
-      // repaint; a still-broken context surfaces on next render.
+    } catch (error) {
+      // Compile/prewarm failed. Cleanup (listeners + traverse
+      // dispose + renderer dispose) runs in the outer creation
+      // catch; here we only classify. A pending context loss is
+      // dropped, never forwarded: no rig exists for the mount to
+      // fall back from.
+      pendingContextLost = false
+      // A degraded precision format surfaces here as three's own
+      // TypeError dereferencing `getShaderPrecisionFormat(...)`
+      // during compile — the exact failure the probe exists to
+      // pre-empt. Re-probe (before the outer catch disposes) and
+      // classify it no-webgl; anything else keeps its original
+      // error and the mount's 'failed' path.
+      const precisionStillUsable = hasUsablePrecision(gl)
+      if (!precisionStillUsable) {
+        throw new SceneWebGLUnavailableError('WebGL shader precision format unavailable')
+      }
+      throw error
     }
-    if (!gl.isContextLost()) {
-      options.onContextRestored?.()
-    } else {
+    // Creation settled: forward a loss that landed during the
+    // await (and is still in effect) exactly once, now that the
+    // rig exists. A loss that already restored needs no notice —
+    // the mount never heard about it.
+    creationSettled = true
+    if (restoredDuringCreation && !gl.isContextLost()) {
+      // Context came back mid-compile: pre-loss programs/textures
+      // are invalid on it. Force a fresh compile + prewarm render on
+      // the restored context, then forward the restore so the mount
+      // repaints cubes/labels instead of trusting this first frame.
+      restoredDuringCreation = false
+      try {
+        try {
+          await renderer.compileAsync(scene, camera)
+        } catch {
+          renderer.compile(scene, camera)
+        }
+        renderer.render(scene, camera)
+      } catch {
+        // Best effort: the forwarded restore below makes the mount
+        // repaint; a still-broken context surfaces on next render.
+      }
+      if (!gl.isContextLost()) {
+        contextLostDelivered = false
+        options.onContextRestored?.()
+      } else if (!contextLostDelivered) {
+        // Not already forwarded by the listener during the recompile
+        // await (creationSettled was set before it) — queue the one
+        // pending forward below instead of duplicating it.
+        pendingContextLost = true
+      }
+    } else if (restoredDuringCreation) {
+      restoredDuringCreation = false
       pendingContextLost = true
     }
-  } else if (restoredDuringCreation) {
-    restoredDuringCreation = false
-    pendingContextLost = true
-  }
-  if (pendingContextLost) {
-    pendingContextLost = false
-    if (gl.isContextLost()) {
-      options.onContextLost?.()
-    }
-  }
-  ping.visible = false
-
-  const pointer = { x: 0, y: 0, tx: 0, ty: 0 }
-  let disposed = false
-  // Catalyst burst envelope: 0 at rest, set to 1 by a canvas
-  // pointer-down or an explicit pulse(), decays exponentially
-  // in update() off the ambient clock. Rapid repeats just pin
-  // it back to 1 — no queue, no stuck state.
-  let burst = 0
-  // Largest single-frame ambient step: deltas beyond this are a
-  // wake-from-sleep/hidden gap, not elapsed motion — clamp so the
-  // stage resumes where it stopped instead of jumping by the gap.
-  const MAX_DT = 0.1
-  let lastTimeSec: number | undefined
-  // Accumulated ambient clock: integrates only while update()
-  // runs, so idle sleep / pause resume motion where it stopped
-  // (playbook 08) instead of chasing absolute wall time.
-  let ambient = 0
-  const shellSpin: number[] = rig.shells.map(() => 0)
-  const shellSpinX: number[] = rig.shells.map(() => 0)
-  let crystalSpin = 0
-  // Same discipline for the cube tumble clock in setCubes.
-  let cubeClock = 0
-  let lastCubeTimeSec: number | undefined
-  let pingStartAmbient = -10
-  const anchorScratch = new THREE.Vector3()
-  const camDirScratch = new THREE.Vector3()
-  const camPosScratch = new THREE.Vector3()
-  const toAnchorScratch = new THREE.Vector3()
-  const pingQuatScratch = new THREE.Quaternion()
-  // Scratch pick objects reused across calls: picking runs on the
-  // pointermove hot path. `pickHit` itself never escapes
-  // `pickWorldPoint` (which returns a fresh copy), so callers may
-  // safely retain the returned vector across later picks.
-  const pickRaycaster = new THREE.Raycaster()
-  const pickNdc = new THREE.Vector2()
-  const pickNormal = new THREE.Vector3()
-  const pickOrigin = new THREE.Vector3()
-  const pickPlane = new THREE.Plane()
-  const pickHit = new THREE.Vector3()
-  // Dedicated local scratch: `worldToLocal` mutates its argument in
-  // place, so it must never run on `pickHit` itself — a retained or
-  // racing second pick would then observe corrupted coordinates.
-  const pickLocal = new THREE.Vector3()
-  const pickWorldPoint = (nx: number, ny: number): THREE.Vector3 | null => {
-    // Refresh the whole graph first: `update()` mutates orbit,
-    // drift, pitch, dolly and machine.rotation every frame, and
-    // picks run from pointer events between renders.
-    // `getWorldDirection`/`worldToLocal` refresh only their own
-    // ancestor chains, so without this the ray, plane and
-    // local-space conversion disagree about the current pose.
-    // Picks are coalesced to one per frame by callers (reticle
-    // rAF / click), so the traversal is bounded.
-    scene.updateMatrixWorld(true)
-    pickNdc.set(nx, ny)
-    pickRaycaster.setFromCamera(pickNdc, camera)
-    // Plane through the field centre (the machine group's world
-    // position, not a hard-coded origin), facing the camera.
-    camera.getWorldDirection(pickNormal)
-    machine.getWorldPosition(pickOrigin)
-    pickPlane.setFromNormalAndCoplanarPoint(pickNormal, pickOrigin)
-    const hit = pickRaycaster.ray.intersectPlane(pickPlane, pickHit)
-    // Fresh copy: returning the shared `pickHit` scratch would let
-    // a retained reference be corrupted by the next pick.
-    return hit === null ? null : hit.clone()
-  }
-  const onCanvasPointer = (event: PointerEvent): void => {
-    if (prefersReducedMotion) {
-      return
-    }
-    burst = 1
-    const rect = canvas.getBoundingClientRect()
-    if (rect.width === 0 || rect.height === 0) {
-      return
-    }
-    const nx = ((event.clientX - rect.left) / rect.width) * 2 - 1
-    const ny = -(((event.clientY - rect.top) / rect.height) * 2 - 1)
-    const hit = pickWorldPoint(nx, ny)
-    if (hit === null) {
-      return
-    }
-    ping.position.copy(hit)
-    pingStartAmbient = ambient
-  }
-  // No listener at all under reduced motion: pointer-down can
-  // neither set burst nor drop a ping into a still repaint.
-  if (!prefersReducedMotion) {
-    canvas.addEventListener('pointerdown', onCanvasPointer)
-  }
-  const nodeDummy = new THREE.Object3D()
-  // NaN seed: the first apply always counts as changed (see below).
-  const nodeLoad = new Float32Array(CORE_NODE_POSITIONS.length).fill(Number.NaN)
-  const scratchLoad: number[] = new Array(CORE_NODE_POSITIONS.length).fill(0)
-
-  // Set once an external caller drives load via setVertexLoad():
-  // update()'s measured load must not overwrite it next frame.
-  let vertexLoadOverride = false
-  const applyVertexLoad = (load: ReadonlyArray<number>): void => {
-    const n = Math.min(load.length, CORE_NODE_POSITIONS.length)
-    // Skip the 32 matrix writes + GPU re-upload when nothing
-    // changed (idle/static frames call this every update): the
-    // instanceMatrix CPU data and emissive already match `load`.
-    let changed = false
-    for (let i = 0; i < n; i++) {
-      const v = Math.max(0, Math.min(1, load[i] ?? 0))
-      if (nodeLoad[i] !== v) {
-        changed = true
-        nodeLoad[i] = v
+    if (pendingContextLost) {
+      pendingContextLost = false
+      if (gl.isContextLost() && !contextLostDelivered) {
+        contextLostDelivered = true
+        options.onContextLost?.()
       }
     }
-    // A shorter array covers fewer nodes: clear the stale tail so
-    // uncovered nodes (and the mean below) read as unloaded.
-    for (let i = n; i < CORE_NODE_POSITIONS.length; i++) {
-      if (nodeLoad[i] !== 0) {
-        changed = true
-        nodeLoad[i] = 0
-      }
-    }
-    if (!changed) {
-      return
-    }
-    for (let i = 0; i < CORE_NODE_POSITIONS.length; i++) {
-      const [x, y, z] = CORE_NODE_POSITIONS[i] as readonly [number, number, number]
-      const scale = 0.7 + (nodeLoad[i] as number) * 0.9
-      nodeDummy.position.set(x, y, z)
-      nodeDummy.rotation.set(0, 0, 0)
-      nodeDummy.scale.set(scale, scale, scale)
-      nodeDummy.updateMatrix()
-      rig.nodes.setMatrixAt(i, nodeDummy.matrix)
-    }
-    rig.nodes.instanceMatrix.needsUpdate = true
-    // Mean over the covered nodes only: a short array at full
-    // load must read 1.0 (uncovered nodes are cleared/dim above),
-    // not diluted by the full 32-node pool size.
-    const mean = n === 0 ? 0 : nodeLoad.reduce((sum, v) => sum + v, 0) / n
-    rig.materials.vertex.emissiveIntensity = 0.2 + mean * 1.6
-  }
+    ping.visible = false
 
-  /**
-   * Measured thread load from the pool's own counters: busy
-   * threads (index < active) light their node block at full, the
-   * next thread's block carries the queue pressure, the rest
-   * idle dim. Threads map proportionally onto the 32 nodes
-   * (thread = floor(node * threads / 32); identity at 32
-   * threads, so thread i lights node i there) — not `i % threads`,
-   * which would light every `threads`-th node per busy thread.
-   * No stats (fallback backend) → a calm idle baseline.
-   */
-  const measuredVertexLoad = (): ReadonlyArray<number> => {
-    const stats = readShowcasePoolStats()
-    const threads = Math.max(1, stats?.threads ?? 1)
-    const active = stats?.active ?? 0
-    const queued = stats?.queueDepth ?? 0
-    for (let i = 0; i < scratchLoad.length; i++) {
-      const thread = Math.floor((i * threads) / scratchLoad.length)
-      scratchLoad[i] =
-        thread < active ? 1 : thread === active && queued > 0 ? 0.5 : stats === null ? 0.12 : 0.18
+    const pointer = { x: 0, y: 0, tx: 0, ty: 0 }
+    // Scratch chapter pose: update() samples into this object
+    // instead of allocating a fresh pose per frame.
+    const poseScratch: ChapterPose = { rotY: 0, pitchX: 0, dist: 0, shellScale: 1, shellTilt: 0 }
+    let disposed = false
+    // Catalyst burst envelope: 0 at rest, set to 1 by a canvas
+    // pointer-down or an explicit pulse(), decays exponentially
+    // in update() off the ambient clock. Rapid repeats just pin
+    // it back to 1 — no queue, no stuck state.
+    let burst = 0
+    // Largest single-frame ambient step: deltas beyond this are a
+    // wake-from-sleep/hidden gap, not elapsed motion — clamp so the
+    // stage resumes where it stopped instead of jumping by the gap.
+    const MAX_DT = 0.1
+    let lastTimeSec: number | undefined
+    // Accumulated ambient clock: integrates only while update()
+    // runs, so idle sleep / pause resume motion where it stopped
+    // (playbook 08) instead of chasing absolute wall time.
+    let ambient = 0
+    const shellSpin: number[] = rig.shells.map(() => 0)
+    const shellSpinX: number[] = rig.shells.map(() => 0)
+    let crystalSpin = 0
+    // Same discipline for the cube tumble clock in setCubes.
+    let cubeClock = 0
+    let lastCubeTimeSec: number | undefined
+    let pingStartAmbient = -10
+    const anchorScratch = new THREE.Vector3()
+    const camDirScratch = new THREE.Vector3()
+    const camPosScratch = new THREE.Vector3()
+    const toAnchorScratch = new THREE.Vector3()
+    const pingQuatScratch = new THREE.Quaternion()
+    // Scratch pick objects reused across calls: picking runs on the
+    // pointermove hot path. `pickHit` itself never escapes
+    // `pickWorldPoint` (which returns a fresh copy), so callers may
+    // safely retain the returned vector across later picks.
+    const pickRaycaster = new THREE.Raycaster()
+    const pickNdc = new THREE.Vector2()
+    const pickNormal = new THREE.Vector3()
+    const pickOrigin = new THREE.Vector3()
+    const pickPlane = new THREE.Plane()
+    const pickHit = new THREE.Vector3()
+    // Dedicated local scratch: `worldToLocal` mutates its argument in
+    // place, so it must never run on `pickHit` itself — a retained or
+    // racing second pick would then observe corrupted coordinates.
+    const pickLocal = new THREE.Vector3()
+    const pickWorldPoint = (nx: number, ny: number): THREE.Vector3 | null => {
+      // Refresh the whole graph first: `update()` mutates orbit,
+      // drift, pitch, dolly and machine.rotation every frame, and
+      // picks run from pointer events between renders.
+      // `getWorldDirection`/`worldToLocal` refresh only their own
+      // ancestor chains, so without this the ray, plane and
+      // local-space conversion disagree about the current pose.
+      // Picks are coalesced to one per frame by callers (reticle
+      // rAF / click), so the traversal is bounded.
+      scene.updateMatrixWorld(true)
+      pickNdc.set(nx, ny)
+      pickRaycaster.setFromCamera(pickNdc, camera)
+      // Plane through the field centre (the machine group's world
+      // position, not a hard-coded origin), facing the camera.
+      camera.getWorldDirection(pickNormal)
+      machine.getWorldPosition(pickOrigin)
+      pickPlane.setFromNormalAndCoplanarPoint(pickNormal, pickOrigin)
+      const hit = pickRaycaster.ray.intersectPlane(pickPlane, pickHit)
+      // Fresh copy: returning the shared `pickHit` scratch would let
+      // a retained reference be corrupted by the next pick.
+      return hit === null ? null : hit.clone()
     }
-    return scratchLoad
-  }
-
-  const counts: SceneCounts = {
-    cubes: cubeCount,
-    shellVertices: rig.shells.length * 8,
-    coreNodes: CORE_NODE_POSITIONS.length,
-    // Runtime shim at the legacy pre-lattice values (see above):
-    // spikes was 19 crown fins+assembly, rotorSegments was 3 rotors.
-    spikes: 19,
-    rotorSegments: 3,
-  }
-
-  return {
-    counts,
-    setCubes(state: Float64Array, timeSec: number): void {
-      // Clamp the delta: while idle-slept/hidden/off-screen this is
-      // not called, so the next delta would otherwise include the
-      // whole gap and jump the tumble instead of resuming in place.
-      const cubeDt =
-        lastCubeTimeSec === undefined ? 0 : Math.min(MAX_DT, Math.max(0, timeSec - lastCubeTimeSec))
-      lastCubeTimeSec = timeSec
-      // Burst integrates into the clock incrementally (like
-      // shellSpin): it speeds the clock going forward instead of
-      // rescaling the accumulated tumble history.
-      cubeClock += cubeDt * (1 + burst * 1.5)
-      const n = Math.min(cubeCount, Math.floor(state.length / 6))
-      for (let i = 0; i < n; i++) {
-        dummy.position.set(
-          (state[i * 6] as number) * FIELD_SCALE,
-          (state[i * 6 + 1] as number) * FIELD_SCALE,
-          (state[i * 6 + 2] as number) * FIELD_SCALE,
-        )
-        axis.set(axes[i * 3] as number, axes[i * 3 + 1] as number, axes[i * 3 + 2] as number)
-        dummy.quaternion.setFromAxisAngle(
-          axis,
-          (phases[i] as number) + cubeClock * (rates[i] as number),
-        )
-        dummy.scale.set(1, 1, 1)
-        dummy.updateMatrix()
-        cubes.setMatrixAt(i, dummy.matrix)
-      }
-      // Render exactly the instances just written: if a state ever
-      // arrives shorter than the allocation, the tail must not keep
-      // stale matrices on screen.
-      cubes.count = n
-      cubes.instanceMatrix.needsUpdate = true
-    },
-    setPointer(nx: number, ny: number): void {
-      pointer.tx = Math.max(-1, Math.min(1, nx))
-      pointer.ty = Math.max(-1, Math.min(1, ny))
-    },
-    setVertexLoad(load: ReadonlyArray<number>): void {
-      vertexLoadOverride = true
-      applyVertexLoad(load)
-    },
-    pulse(): void {
+    const onCanvasPointer = (event: PointerEvent): void => {
       if (prefersReducedMotion) {
         return
       }
       burst = 1
-    },
-    pickFieldPoint(nx: number, ny: number): [number, number, number] | null {
-      // Cubes render at state × FIELD_SCALE as children of the
-      // machine group, whose yaw is animated every update — so
-      // field space is the hit point run back through the group's
-      // world transform (its matrixWorld from the last render is
-      // the frame the cubes are actually shown in), with the
-      // render scale undone.
-      const hit = pickWorldPoint(nx, ny)
-      if (hit === null) {
-        return null
-      }
-      const local = machine.worldToLocal(pickLocal.copy(hit))
-      return [local.x / FIELD_SCALE, local.y / FIELD_SCALE, local.z / FIELD_SCALE]
-    },
-    projectAnchors(): SceneAnchorPoint[] {
-      const w = canvas.clientWidth || 1
-      const h = canvas.clientHeight || 1
-      const points: SceneAnchorPoint[] = []
-      const push = (key: string, target: THREE.Object3D): void => {
-        camera.updateMatrixWorld()
-        target.getWorldPosition(anchorScratch)
-        // `project` divides by w, so behind-camera points can
-        // mirror x/y yet still report z<1. Front is decided by
-        // the anchor lying along the camera's forward direction.
-        camera.getWorldPosition(camPosScratch)
-        camera.getWorldDirection(camDirScratch)
-        const front =
-          toAnchorScratch.subVectors(anchorScratch, camPosScratch).dot(camDirScratch) > 0
-        anchorScratch.project(camera)
-        points.push({
-          key,
-          x: (anchorScratch.x * 0.5 + 0.5) * w,
-          y: (-anchorScratch.y * 0.5 + 0.5) * h,
-          front: front && anchorScratch.z < 1,
-        })
-      }
-      push('core', rig.anchors.core)
-      rig.anchors.shells.forEach((shellAnchor, i) => {
-        push(`shell-${i}`, shellAnchor)
-      })
-      return points
-    },
-    update(scrub: number, timeSec: number): void {
-      if (disposed || document.hidden) {
+      const rect = canvas.getBoundingClientRect()
+      if (rect.width === 0 || rect.height === 0) {
         return
       }
-      const dt =
-        lastTimeSec === undefined ? 0 : Math.min(MAX_DT, Math.max(0, timeSec - lastTimeSec))
-      lastTimeSec = timeSec
-      ambient += dt
-      burst *= Math.exp(-dt * 2.2)
-      if (burst < 0.001) {
-        burst = 0
+      const nx = ((event.clientX - rect.left) / rect.width) * 2 - 1
+      const ny = -(((event.clientY - rect.top) / rect.height) * 2 - 1)
+      const hit = pickWorldPoint(nx, ny)
+      if (hit === null) {
+        return
       }
+      ping.position.copy(hit)
+      pingStartAmbient = ambient
+    }
+    // No listener at all under reduced motion: pointer-down can
+    // neither set burst nor drop a ping into a still repaint.
+    if (!prefersReducedMotion) {
+      canvas.addEventListener('pointerdown', onCanvasPointer)
+    }
+    const nodeDummy = new THREE.Object3D()
+    // NaN seed: the first apply always counts as changed (see below).
+    const nodeLoad = new Float32Array(CORE_NODE_POSITIONS.length).fill(Number.NaN)
+    const scratchLoad: number[] = new Array(CORE_NODE_POSITIONS.length).fill(0)
 
-      // Chapter pose sampled from the scrub (tracks, not tweens):
-      // orbit/pitch/dist steer the camera rig, scale/tilt pose
-      // the lattice itself. Scrubbing back reverses all of it.
-      const clamped = Math.max(0, Math.min(1, scrub))
-      const pose = sampleChapterPose(clamped)
-      orbit.rotation.y = pose.rotY
-      pitch.rotation.x = pose.pitchX
-      camera.position.z = pose.dist
-      rig.root.scale.setScalar(pose.shellScale)
-      rig.root.rotation.x = pose.shellTilt
-
-      // Scrubbed spine: shells counter-rotate on the scrub (the
-      // burst adds a decaying spin-up), integrated on the ambient
-      // clock so clicks and idle wakes never jump the geometry.
-      for (let s = 0; s < rig.shells.length; s++) {
-        const shell = rig.shells[s]
-        if (shell) {
-          const dir = s % 2 === 0 ? 1 : -1
-          shellSpin[s] = (shellSpin[s] as number) + dt * (0.12 + s * 0.05 + burst * 2.4)
-          shellSpinX[s] = (shellSpinX[s] as number) + dt * (0.05 + burst * 0.8)
-          shell.rotation.y = dir * (clamped * Math.PI * 2 + (shellSpin[s] as number))
-          shell.rotation.x = dir * (clamped * Math.PI * 0.75 + (shellSpinX[s] as number))
+    // Set once an external caller drives load via setVertexLoad():
+    // update()'s measured load must not overwrite it next frame.
+    let vertexLoadOverride = false
+    const applyVertexLoad = (load: ReadonlyArray<number>): void => {
+      const n = Math.min(load.length, CORE_NODE_POSITIONS.length)
+      // Skip the 32 matrix writes + GPU re-upload when nothing
+      // changed (idle/static frames call this every update): the
+      // instanceMatrix CPU data and emissive already match `load`.
+      let changed = false
+      for (let i = 0; i < n; i++) {
+        const v = Math.max(0, Math.min(1, finiteOr(load[i] ?? 0, 0)))
+        if (nodeLoad[i] !== v) {
+          changed = true
+          nodeLoad[i] = v
         }
       }
-      const pulseWave = 0.5 + 0.5 * Math.sin(ambient * 1.4)
-      crystalSpin += dt * (0.6 + burst * 3)
-      rig.crystal.rotation.y = crystalSpin
-      rig.crystal.scale.setScalar(1 + burst * 0.35 + pulseWave * 0.04)
-      rig.coreLight.intensity = 5 + pulseWave * 4 + burst * 26
-      rig.materials.crystal.emissiveIntensity = 1.1 + burst * 2.2
-      machine.rotation.y = Math.sin(ambient * 0.1) * 0.06
-      if (!vertexLoadOverride) {
-        applyVertexLoad(measuredVertexLoad())
+      // A shorter array covers fewer nodes: clear the stale tail so
+      // uncovered nodes (and the mean below) read as unloaded.
+      for (let i = n; i < CORE_NODE_POSITIONS.length; i++) {
+        if (nodeLoad[i] !== 0) {
+          changed = true
+          nodeLoad[i] = 0
+        }
       }
-
-      // Intro settle: dolly eases from +7 to the chapter distance
-      // on the ambient clock — deterministic, idle-safe.
-      dolly.position.z = 7 * Math.exp(-ambient * 0.5)
-
-      // Pointer lean, smoothed inline — no per-move animation
-      // objects. Drift owns it; chapters own orbit/pitch.
-      pointer.x += (pointer.tx - pointer.x) * 0.06
-      pointer.y += (pointer.ty - pointer.y) * 0.06
-      drift.rotation.y = pointer.x * 0.08
-      drift.rotation.x = -pointer.y * 0.05
-      camera.lookAt(0, 0.4, 0)
-
-      // Ping ring: expand + fade over ~0.9s of ambient time,
-      // billboarded to the camera, then hidden again.
-      const pingAge = pingStartAmbient < 0 ? 2 : (ambient - pingStartAmbient) / 0.9
-      if (pingAge < 1) {
-        ping.visible = true
-        const scale = 0.7 + pingAge * 2.8
-        ping.scale.set(scale, scale, scale)
-        camera.getWorldQuaternion(pingQuatScratch)
-        ping.quaternion.copy(pingQuatScratch)
-        pingMaterial.opacity = (1 - pingAge) * 0.85
-      } else if (ping.visible) {
-        ping.visible = false
+      if (!changed) {
+        return
       }
+      for (let i = 0; i < CORE_NODE_POSITIONS.length; i++) {
+        const [x, y, z] = CORE_NODE_POSITIONS[i] as readonly [number, number, number]
+        const scale = 0.7 + (nodeLoad[i] as number) * 0.9
+        nodeDummy.position.set(x, y, z)
+        nodeDummy.rotation.set(0, 0, 0)
+        nodeDummy.scale.set(scale, scale, scale)
+        nodeDummy.updateMatrix()
+        rig.nodes.setMatrixAt(i, nodeDummy.matrix)
+      }
+      rig.nodes.instanceMatrix.needsUpdate = true
+      // Mean over the covered nodes only: a short array at full
+      // load must read 1.0 (uncovered nodes are cleared/dim above),
+      // not diluted by the full 32-node pool size.
+      const mean = n === 0 ? 0 : nodeLoad.reduce((sum, v) => sum + v, 0) / n
+      rig.materials.vertex.emissiveIntensity = 0.2 + mean * 1.6
+    }
 
-      renderer.render(scene, camera)
-    },
-    settleIntro(): void {
-      ambient = Math.max(ambient, 12)
-      // Reset both clocks to "no previous sample" (next update /
-      // setCubes sees dt=0) instead of 0: a later update(t) with
-      // t=page-age would otherwise derive dt=t-0 clamped to
-      // MAX_DT and spuriously advance ambient/cubeClock. Keeps
-      // settleIntro idempotent at any call time.
-      lastTimeSec = undefined
-      lastCubeTimeSec = undefined
-      dolly.position.z = 7 * Math.exp(-ambient * 0.5)
-    },
-    resize(): void {
-      applySize()
-      syncAspect()
-    },
-    dispose(): void {
-      disposed = true
-      // Listeners off first: the context teardown below must not
-      // flip the mount to its fallback on the way out.
+    /**
+     * Measured thread load from the pool's own counters: busy
+     * threads (index < active) light their node block at full, the
+     * next thread's block carries the queue pressure, the rest
+     * idle dim. Threads map proportionally onto the 32 nodes
+     * (thread = floor(node * threads / 32); identity at 32
+     * threads, so thread i lights node i there) — not `i % threads`,
+     * which would light every `threads`-th node per busy thread.
+     * No stats (fallback backend) → a calm idle baseline.
+     */
+    // Pool stats change on beat cadence, not frame cadence: cache
+    // the snapshot and re-read at most every ~250ms of ambient time
+    // (load lighting does not need 60Hz stats).
+    let statsCacheAt = -1
+    let statsCache: ReturnType<typeof readShowcasePoolStats> = null
+    const measuredVertexLoad = (): ReadonlyArray<number> => {
+      if (statsCacheAt < 0 || ambient - statsCacheAt >= 0.25) {
+        statsCache = readShowcasePoolStats()
+        statsCacheAt = ambient
+      }
+      const stats = statsCache
+      const threads = Math.max(1, stats?.threads ?? 1)
+      const active = stats?.active ?? 0
+      const queued = stats?.queueDepth ?? 0
+      for (let i = 0; i < scratchLoad.length; i++) {
+        const thread = Math.floor((i * threads) / scratchLoad.length)
+        scratchLoad[i] =
+          thread < active ? 1 : thread === active && queued > 0 ? 0.5 : stats === null ? 0.12 : 0.18
+      }
+      return scratchLoad
+    }
+
+    const counts: SceneCounts = {
+      cubes: cubeCount,
+      shellVertices: rig.shells.length * 8,
+      coreNodes: CORE_NODE_POSITIONS.length,
+      // Runtime shim at the legacy pre-lattice values (see above):
+      // spikes was 19 crown fins+assembly, rotorSegments was 3 rotors.
+      spikes: 19,
+      rotorSegments: 3,
+    }
+
+    // Refresh the creation-failure cleanup now that every listener
+    // (including the canvas pointer listener) exists.
+    creationCleanup = (): void => {
       canvas.removeEventListener('pointerdown', onCanvasPointer)
       canvas.removeEventListener('webglcontextlost', onContextLost)
       canvas.removeEventListener('webglcontextrestored', onContextRestored)
       window.removeEventListener('resize', onDensityChange)
       densityQuery?.removeEventListener('change', onDensityChange)
-      // InstancedMesh.dispose() releases the instanceMatrix /
-      // instanceColor GPU buffers (F-23). The traverse below is the
-      // single dispose site for every InstancedMesh (cube field,
-      // thread nodes, shell beams/nodes) — pre-disposing `cubes` /
-      // `rig.nodes` here would double-dispose them.
-      // Shared materials/geometries (e.g. the one edge material on
-      // every solid's EdgesGeometry lines) dispose exactly once.
-      const disposedGeometries = new Set<THREE.BufferGeometry>()
-      const disposedMaterials = new Set<THREE.Material>()
-      scene.traverse((child) => {
-        // Every InstancedMesh (cube field, thread nodes, and the 12
-        // shell beam/node meshes) must release its instanceMatrix
-        // buffer; geometry/material disposal alone leaks them.
-        if (child instanceof THREE.InstancedMesh) {
-          child.dispose()
+      disposeSceneResources(scene)
+      renderer.dispose()
+    }
+
+    return {
+      counts,
+      setCubes(state: Float64Array, timeSec: number): void {
+        if (disposed) {
+          return
         }
-        const mesh = child as THREE.Mesh
-        if (mesh.geometry && !disposedGeometries.has(mesh.geometry)) {
-          disposedGeometries.add(mesh.geometry)
-          mesh.geometry.dispose()
+        // Clamp the delta: while idle-slept/hidden/off-screen this is
+        // not called, so the next delta would otherwise include the
+        // whole gap and jump the tumble instead of resuming in place.
+        // A non-finite timeSec yields dt=0 and leaves the last good
+        // sample in place, so one bad timestamp cannot poison the
+        // tumble clock for every later frame.
+        const cubeDt =
+          lastCubeTimeSec === undefined || !Number.isFinite(timeSec)
+            ? 0
+            : Math.min(MAX_DT, Math.max(0, timeSec - lastCubeTimeSec))
+        if (Number.isFinite(timeSec)) {
+          lastCubeTimeSec = timeSec
         }
-        const mat = mesh.material as THREE.Material | THREE.Material[] | undefined
-        for (const m of Array.isArray(mat) ? mat : mat ? [mat] : []) {
-          if (!disposedMaterials.has(m)) {
-            disposedMaterials.add(m)
-            m.dispose()
+        // Burst integrates into the clock incrementally (like
+        // shellSpin): it speeds the clock going forward instead of
+        // rescaling the accumulated tumble history.
+        cubeClock += cubeDt * (1 + burst * 1.5)
+        const n = Math.min(cubeCount, Math.floor(state.length / 6))
+        for (let i = 0; i < n; i++) {
+          dummy.position.set(
+            finiteOr(state[i * 6] as number, 0) * FIELD_SCALE,
+            finiteOr(state[i * 6 + 1] as number, 0) * FIELD_SCALE,
+            finiteOr(state[i * 6 + 2] as number, 0) * FIELD_SCALE,
+          )
+          axis.set(axes[i * 3] as number, axes[i * 3 + 1] as number, axes[i * 3 + 2] as number)
+          dummy.quaternion.setFromAxisAngle(
+            axis,
+            (phases[i] as number) + cubeClock * (rates[i] as number),
+          )
+          dummy.scale.set(1, 1, 1)
+          dummy.updateMatrix()
+          cubes.setMatrixAt(i, dummy.matrix)
+        }
+        // Render exactly the instances just written: if a state ever
+        // arrives shorter than the allocation, the tail must not keep
+        // stale matrices on screen.
+        cubes.count = n
+        cubes.instanceMatrix.needsUpdate = true
+      },
+      setPointer(nx: number, ny: number): void {
+        if (disposed) {
+          return
+        }
+        // Non-finite input keeps the last good target: a single NaN
+        // pointer event must not poison the lean for the whole visit.
+        pointer.tx = Math.max(-1, Math.min(1, finiteOr(nx, pointer.tx)))
+        pointer.ty = Math.max(-1, Math.min(1, finiteOr(ny, pointer.ty)))
+      },
+      setVertexLoad(load: ReadonlyArray<number>): void {
+        if (disposed) {
+          return
+        }
+        vertexLoadOverride = true
+        applyVertexLoad(load)
+      },
+      pulse(): void {
+        if (disposed || prefersReducedMotion) {
+          return
+        }
+        burst = 1
+      },
+      pickFieldPoint(nx: number, ny: number): [number, number, number] | null {
+        if (disposed) {
+          return null
+        }
+        // Cubes render at state × FIELD_SCALE as children of the
+        // machine group, whose yaw is animated every update — so
+        // field space is the hit point run back through the group's
+        // world transform (its matrixWorld from the last render is
+        // the frame the cubes are actually shown in), with the
+        // render scale undone.
+        const hit = pickWorldPoint(nx, ny)
+        if (hit === null) {
+          return null
+        }
+        const local = machine.worldToLocal(pickLocal.copy(hit))
+        return [local.x / FIELD_SCALE, local.y / FIELD_SCALE, local.z / FIELD_SCALE]
+      },
+      projectAnchors(): SceneAnchorPoint[] {
+        if (disposed) {
+          return []
+        }
+        const w = canvas.clientWidth || 1
+        const h = canvas.clientHeight || 1
+        const points: SceneAnchorPoint[] = []
+        const push = (key: string, target: THREE.Object3D): void => {
+          camera.updateMatrixWorld()
+          target.getWorldPosition(anchorScratch)
+          // `project` divides by w, so behind-camera points can
+          // mirror x/y yet still report z<1. Front is decided by
+          // the anchor lying along the camera's forward direction.
+          camera.getWorldPosition(camPosScratch)
+          camera.getWorldDirection(camDirScratch)
+          const front =
+            toAnchorScratch.subVectors(anchorScratch, camPosScratch).dot(camDirScratch) > 0
+          anchorScratch.project(camera)
+          points.push({
+            key,
+            x: (anchorScratch.x * 0.5 + 0.5) * w,
+            y: (-anchorScratch.y * 0.5 + 0.5) * h,
+            front: front && anchorScratch.z < 1,
+          })
+        }
+        push('core', rig.anchors.core)
+        rig.anchors.shells.forEach((shellAnchor, i) => {
+          push(`shell-${i}`, shellAnchor)
+        })
+        return points
+      },
+      update(scrub: number, timeSec: number): void {
+        if (disposed || document.hidden) {
+          return
+        }
+        // A non-finite timeSec yields dt=0 and leaves the last good
+        // sample in place: one bad timestamp must not poison the
+        // ambient/burst/spin accumulators for every later frame.
+        const dt =
+          lastTimeSec === undefined || !Number.isFinite(timeSec)
+            ? 0
+            : Math.min(MAX_DT, Math.max(0, timeSec - lastTimeSec))
+        if (Number.isFinite(timeSec)) {
+          lastTimeSec = timeSec
+        }
+        ambient += dt
+        burst *= Math.exp(-dt * 2.2)
+        if (burst < 0.001) {
+          burst = 0
+        }
+
+        // Chapter pose sampled from the scrub (tracks, not tweens):
+        // orbit/pitch/dist steer the camera rig, scale/tilt pose
+        // the lattice itself. Scrubbing back reverses all of it.
+        const clamped = Math.max(0, Math.min(1, finiteOr(scrub, 0)))
+        const pose = sampleChapterPose(clamped, poseScratch)
+        orbit.rotation.y = pose.rotY
+        pitch.rotation.x = pose.pitchX
+        camera.position.z = pose.dist
+        rig.root.scale.setScalar(pose.shellScale)
+        rig.root.rotation.x = pose.shellTilt
+
+        // Scrubbed spine: shells counter-rotate on the scrub (the
+        // burst adds a decaying spin-up), integrated on the ambient
+        // clock so clicks and idle wakes never jump the geometry.
+        for (let s = 0; s < rig.shells.length; s++) {
+          const shell = rig.shells[s]
+          if (shell) {
+            const dir = s % 2 === 0 ? 1 : -1
+            shellSpin[s] = (shellSpin[s] as number) + dt * (0.12 + s * 0.05 + burst * 2.4)
+            shellSpinX[s] = (shellSpinX[s] as number) + dt * (0.05 + burst * 0.8)
+            shell.rotation.y = dir * (clamped * Math.PI * 2 + (shellSpin[s] as number))
+            shell.rotation.x = dir * (clamped * Math.PI * 0.75 + (shellSpinX[s] as number))
           }
         }
-      })
-      rig.materials.shadow.map?.dispose()
-      renderer.dispose()
-      // Never forceContextLoss() here: the canvas may be reused by a
-      // remount (React StrictMode mount-cleanup-mount), and a lost
-      // context would poison the next renderer over the same node.
-    },
+        const pulseWave = 0.5 + 0.5 * Math.sin(ambient * 1.4)
+        crystalSpin += dt * (0.6 + burst * 3)
+        rig.crystal.rotation.y = crystalSpin
+        rig.crystal.scale.setScalar(1 + burst * 0.35 + pulseWave * 0.04)
+        rig.coreLight.intensity = 5 + pulseWave * 4 + burst * 26
+        rig.materials.crystal.emissiveIntensity = 1.1 + burst * 2.2
+        machine.rotation.y = Math.sin(ambient * 0.1) * 0.06
+        if (!vertexLoadOverride) {
+          applyVertexLoad(measuredVertexLoad())
+        }
+
+        // Intro settle: dolly eases from +7 to the chapter distance
+        // on the ambient clock — deterministic, idle-safe.
+        dolly.position.z = 7 * Math.exp(-ambient * 0.5)
+
+        // Pointer lean, smoothed inline — no per-move animation
+        // objects. Drift owns it; chapters own orbit/pitch.
+        pointer.x += (pointer.tx - pointer.x) * 0.06
+        pointer.y += (pointer.ty - pointer.y) * 0.06
+        drift.rotation.y = pointer.x * 0.08
+        drift.rotation.x = -pointer.y * 0.05
+        camera.lookAt(0, 0.4, 0)
+
+        // Ping ring: expand + fade over ~0.9s of ambient time,
+        // billboarded to the camera, then hidden again.
+        const pingAge = pingStartAmbient < 0 ? 2 : (ambient - pingStartAmbient) / 0.9
+        if (pingAge < 1) {
+          ping.visible = true
+          const scale = 0.7 + pingAge * 2.8
+          ping.scale.set(scale, scale, scale)
+          camera.getWorldQuaternion(pingQuatScratch)
+          ping.quaternion.copy(pingQuatScratch)
+          pingMaterial.opacity = (1 - pingAge) * 0.85
+        } else if (ping.visible) {
+          ping.visible = false
+        }
+
+        renderer.render(scene, camera)
+      },
+      settleIntro(): void {
+        ambient = Math.max(ambient, 12)
+        // Reset both clocks to "no previous sample" (next update /
+        // setCubes sees dt=0) instead of 0: a later update(t) with
+        // t=page-age would otherwise derive dt=t-0 clamped to
+        // MAX_DT and spuriously advance ambient/cubeClock. Keeps
+        // settleIntro idempotent at any call time.
+        lastTimeSec = undefined
+        lastCubeTimeSec = undefined
+        dolly.position.z = 7 * Math.exp(-ambient * 0.5)
+      },
+      resize(): void {
+        applySize()
+        syncAspect()
+      },
+      dispose(): void {
+        disposed = true
+        // Listeners off first: the context teardown below must not
+        // flip the mount to its fallback on the way out.
+        canvas.removeEventListener('pointerdown', onCanvasPointer)
+        canvas.removeEventListener('webglcontextlost', onContextLost)
+        canvas.removeEventListener('webglcontextrestored', onContextRestored)
+        window.removeEventListener('resize', onDensityChange)
+        densityQuery?.removeEventListener('change', onDensityChange)
+        // The traverse is the single dispose site for every
+        // InstancedMesh (cube field, thread nodes, shell beams/nodes)
+        // and every geometry/material/texture — see
+        // disposeSceneResources. (Pre-disposing `cubes` / `rig.nodes`
+        // here would double-dispose them.)
+        disposeSceneResources(scene)
+        renderer.dispose()
+        // Never forceContextLoss() here: the canvas may be reused by a
+        // remount (React StrictMode mount-cleanup-mount), and a lost
+        // context would poison the next renderer over the same node.
+      },
+    }
+  } catch (error) {
+    // Creation failed somewhere after the renderer was built:
+    // run the armed cleanup (listeners + rig + renderer) exactly
+    // once and let the original error reach the mount.
+    pendingContextLost = false
+    creationCleanup?.()
+    throw error
   }
 }
