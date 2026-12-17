@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from '@rstest/core'
 import { createSqliteJobQueue } from '../src/index'
+import { createFakeClock, describeJobsContract } from './contract'
 
 /**
  * Persistent queue (v0.5.0): identical JobQueue semantics to
@@ -361,5 +362,207 @@ describe('persistent queue', () => {
     await reopened.drain()
     expect(seen).toEqual([1])
     reopened.dispose()
+  })
+})
+
+// F16: the shared contract suite runs against the persistent
+// adapter too, not only the in-process one.
+describeJobsContract('persistent sqlite queue', () => {
+  const clock = createFakeClock()
+  return { queue: createSqliteJobQueue(':memory:', { clock }), clock }
+})
+
+describe('fix-forward: persistent regressions', () => {
+  it('enqueue() rejects (never throws synchronously) on DB errors (F3)', async () => {
+    const path = tempDbPath()
+    const queue = createSqliteJobQueue(path)
+    queue.register('work', () => undefined)
+    const raw = new DatabaseSync(path)
+    raw.exec('DROP TABLE katalyst_jobs')
+    raw.close()
+    // A synchronous throw here would fail the test before the
+    // expect() is ever reached.
+    const pending = queue.enqueue('work', {})
+    await expect(pending).rejects.toThrow()
+    queue.dispose()
+  })
+
+  it('rejects invalid enqueue options (F4)', async () => {
+    const queue = createSqliteJobQueue(':memory:')
+    queue.register('work', () => undefined)
+    await expect(queue.enqueue('work', {}, { maxAttempts: 0 })).rejects.toMatchObject({
+      code: 'invalid_options',
+    })
+    await expect(queue.enqueue('work', {}, { delayMs: Number.NaN })).rejects.toMatchObject({
+      code: 'invalid_options',
+    })
+    await expect(queue.enqueue('work', {}, { backoffMs: -1 })).rejects.toMatchObject({
+      code: 'invalid_options',
+    })
+    queue.dispose()
+  })
+
+  it('schedule() is idempotent across restarts for an identical registration (F5)', async () => {
+    const path = tempDbPath()
+    let now = new Date('2026-12-14T10:00:30').getTime()
+    const clock = { now: () => now }
+    const first = createSqliteJobQueue(path, { clock })
+    first.register('tick', () => undefined)
+    first.schedule('tick', '* * * * *', { tick: 'tock' })
+    first.dispose()
+
+    const reopened = createSqliteJobQueue(path, { clock })
+    const seen: Array<string> = []
+    reopened.register<{ tick: string }>('tick', (data) => {
+      seen.push(data.tick)
+    })
+    // The restart path re-registers the same schedule: must not
+    // accumulate a duplicate row that double-fires.
+    reopened.schedule('tick', '* * * * *', { tick: 'tock' })
+    now = new Date('2026-12-14T10:01:00').getTime()
+    await reopened.drain()
+    expect(seen).toEqual(['tock'])
+    reopened.dispose()
+  })
+
+  it('a throwing onDeadLetter callback does not break the drain (F6)', async () => {
+    const queue = createSqliteJobQueue(':memory:', {
+      onDeadLetter: () => {
+        throw new Error('host callback boom')
+      },
+    })
+    const seen: Array<string> = []
+    queue.register('doomed', () => {
+      throw new Error('always fails')
+    })
+    queue.register('after', () => {
+      seen.push('after')
+    })
+    await queue.enqueue('doomed', {}, { maxAttempts: 1 })
+    await queue.enqueue('after', {})
+    await expect(queue.drain()).resolves.toBeUndefined()
+    expect(queue.deadLetters()).toHaveLength(1)
+    expect(seen).toEqual(['after'])
+    queue.dispose()
+  })
+
+  it('an outcome-recording failure neither retries nor dead-letters a succeeded job (F2/F13)', async () => {
+    const path = tempDbPath()
+    let now = new Date('2026-12-14T10:00:00').getTime()
+    const clock = { now: () => now }
+    const queue = createSqliteJobQueue(path, { clock })
+    let runs = 0
+    queue.register('work', () => {
+      runs += 1
+    })
+    // Sabotage outcome recording: every DELETE on the jobs table
+    // aborts, so the success outcome (delete + counter) cannot
+    // commit even though the handler succeeds.
+    const raw = new DatabaseSync(path)
+    raw.exec(
+      "CREATE TRIGGER fail_job_delete BEFORE DELETE ON katalyst_jobs BEGIN SELECT RAISE(ABORT, 'sabotaged delete'); END",
+    )
+    raw.close()
+    await queue.enqueue('work', {}, { maxAttempts: 1 })
+    await expect(queue.drain()).resolves.toBeUndefined()
+    expect(runs).toBe(1)
+    // The old shape conflated the recording error with handler
+    // failure and dead-lettered the succeeded job (maxAttempts 1).
+    expect(queue.deadLetters()).toHaveLength(0)
+    expect(queue.stats()).toMatchObject({ completed: 0, deadLettered: 0 })
+
+    // With the sabotage gone and the claim lease lapsed, the job
+    // resurfaces and its outcome records cleanly (at-least-once).
+    const repair = new DatabaseSync(path)
+    repair.exec('DROP TRIGGER fail_job_delete')
+    repair.close()
+    now += 30_001
+    await queue.drain()
+    expect(runs).toBe(2)
+    expect(queue.stats()).toMatchObject({ completed: 1, deadLettered: 0 })
+    queue.dispose()
+  })
+
+  it('a Feb-29 schedule does not poison the drain after it fires (F1)', async () => {
+    let now = new Date('2028-02-28T23:59:30').getTime()
+    const queue = createSqliteJobQueue(':memory:', { clock: { now: () => now } })
+    const seen: Array<string> = []
+    queue.register('leap', () => {
+      seen.push('leap')
+    })
+    queue.schedule('leap', '0 0 29 2 *', {})
+    now = new Date('2028-02-29T00:00:30').getTime()
+    await queue.drain()
+    expect(seen).toEqual(['leap'])
+    // Advancing past the firing must not throw no_next_time from
+    // inside the firing transaction on every subsequent drain.
+    now = new Date('2028-03-01T00:00:30').getTime()
+    await expect(queue.drain()).resolves.toBeUndefined()
+    expect(seen).toEqual(['leap'])
+    queue.dispose()
+  })
+
+  it('close() releases the SQLite handle (F9)', async () => {
+    const path = tempDbPath()
+    const queue = createSqliteJobQueue(path)
+    queue.register('work', () => undefined)
+    await queue.enqueue('work', {})
+    await queue.close()
+    // Handle released: the queue now behaves as disposed.
+    expect(() => queue.stats()).toThrow(expect.objectContaining({ code: 'queue_closed' }))
+    // And the file can be reopened with the completed work intact.
+    const reopened = createSqliteJobQueue(path)
+    expect(reopened.stats()).toMatchObject({ completed: 1 })
+    reopened.dispose()
+  })
+
+  it('creates the due-scan indexes (F10)', () => {
+    const path = tempDbPath()
+    const queue = createSqliteJobQueue(path)
+    queue.dispose()
+    const raw = new DatabaseSync(path)
+    const rows = raw.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as Array<{
+      name: string
+    }>
+    raw.close()
+    const names = rows.map((row) => row.name)
+    expect(names).toContain('idx_jobs_due')
+    expect(names).toContain('idx_jobs_name_due')
+    expect(names).toContain('idx_schedules_next')
+  })
+
+  it('an idle drain does not take a write transaction (F11)', async () => {
+    const path = tempDbPath()
+    const queue = createSqliteJobQueue(path)
+    queue.register('work', () => undefined)
+    // Hold the write lock from a second connection: an idle drain
+    // that opened BEGIN IMMEDIATE would block for the full
+    // busy_timeout and then throw; a read-only probe resolves.
+    const raw = new DatabaseSync(path)
+    raw.exec('BEGIN IMMEDIATE')
+    const started = Date.now()
+    await expect(queue.drain()).resolves.toBeUndefined()
+    expect(Date.now() - started).toBeLessThan(4000)
+    raw.exec('ROLLBACK')
+    raw.close()
+    queue.dispose()
+  })
+
+  it('stats() does not double-count a leased in-flight job (F13)', async () => {
+    const queue = createSqliteJobQueue(':memory:')
+    let release: (() => void) | undefined
+    queue.register('slow', async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve
+      })
+    })
+    await queue.enqueue('slow', {})
+    const draining = queue.drain()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(queue.stats()).toMatchObject({ active: 1, waiting: 0, due: 0 })
+    release?.()
+    await draining
+    expect(queue.stats()).toMatchObject({ active: 0, completed: 1 })
+    queue.dispose()
   })
 })

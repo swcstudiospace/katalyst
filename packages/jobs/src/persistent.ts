@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { type CronSchedule, nextCronTime, parseCron } from './cron'
 import { JobError } from './errors'
 import type {
@@ -9,6 +9,7 @@ import type {
   JobQueueOptions,
   QueueStats,
 } from './index'
+import { validateEnqueueOptions } from './index'
 
 /**
  * Persistent queue (v0.5.0): the same `JobQueue` surface and
@@ -22,6 +23,11 @@ import type {
  * JSON boundary. Data must be JSON-serialisable (enqueue
  * rejects with `unserializable_data` otherwise) and handlers
  * receive a parsed copy, never the caller's reference.
+ *
+ * Claiming is a lease (a visibility timeout), not a delete: the
+ * Durability: file-backed queues run WAL with
+ * `PRAGMA synchronous = FULL`, so a committed enqueue survives an
+ * OS crash, not just a process crash.
  *
  * Claiming is a lease (a visibility timeout), not a delete: the
  * claimed row stays in the table, stamped invisible until
@@ -147,6 +153,9 @@ class SqliteJobQueue implements PersistentJobQueue {
   readonly #clock: { now(): number }
   readonly #pollMs: number
   readonly #onDeadLetter: ((letter: DeadLetter) => void) | undefined
+  readonly #onError: ((error: unknown) => void) | undefined
+  readonly #statements = new Map<string, StatementSync>()
+  readonly #inFlight = new Set<string>()
   #active = 0
   #timer: ReturnType<typeof setInterval> | undefined
   #pumping: Promise<void> | undefined
@@ -158,6 +167,10 @@ class SqliteJobQueue implements PersistentJobQueue {
     this.#db = new DatabaseSync(path)
     this.#db.exec('PRAGMA foreign_keys = ON')
     this.#db.exec('PRAGMA busy_timeout = 5000')
+    // WAL's default synchronous=NORMAL can lose the last committed
+    // transactions in an OS crash; FULL fsyncs on commit so the
+    // durability this adapter advertises actually holds (F12).
+    this.#db.exec('PRAGMA synchronous = FULL')
     if (path !== ':memory:') {
       this.#db.exec('PRAGMA journal_mode = WAL')
     }
@@ -180,23 +193,39 @@ class SqliteJobQueue implements PersistentJobQueue {
     this.#db.exec(
       `INSERT OR IGNORE INTO katalyst_counters (name, value) VALUES ('seq', 0), ('counter', 0), ('completed', 0)`,
     )
+    // Claim/stats scans filter and order by run_at; schedules scan
+    // by next_at. Without indexes every pump tick is a full scan.
+    this.#db.exec('CREATE INDEX IF NOT EXISTS idx_jobs_due ON katalyst_jobs (run_at, seq)')
+    this.#db.exec('CREATE INDEX IF NOT EXISTS idx_jobs_name_due ON katalyst_jobs (name, run_at)')
+    this.#db.exec('CREATE INDEX IF NOT EXISTS idx_schedules_next ON katalyst_schedules (next_at)')
     this.#clock = options.clock ?? { now: () => Date.now() }
     this.#pollMs = options.pollMs ?? 250
     this.#onDeadLetter = options.onDeadLetter
+    this.#onError = options.onError
+  }
+
+  /** Prepared statements are cached and reused (F10). */
+  #prepare(sql: string): StatementSync {
+    let statement = this.#statements.get(sql)
+    if (statement === undefined) {
+      statement = this.#db.prepare(sql)
+      this.#statements.set(sql, statement)
+    }
+    return statement
   }
 
   #nextCounter(name: 'seq' | 'counter' | 'completed'): number {
     // Single-statement UPDATE ... RETURNING: increment-and-read is
     // atomic, so two processes sharing the file cannot both read
     // back the same incremented value (duplicate job ids/seq).
-    const row = this.#db
-      .prepare('UPDATE katalyst_counters SET value = value + 1 WHERE name = ? RETURNING value')
-      .get(name) as { value: number } | undefined
+    const row = this.#prepare(
+      'UPDATE katalyst_counters SET value = value + 1 WHERE name = ? RETURNING value',
+    ).get(name) as { value: number } | undefined
     return Number(row?.value ?? 0)
   }
 
   #counter(name: 'completed'): number {
-    const row = this.#db.prepare('SELECT value FROM katalyst_counters WHERE name = ?').get(name) as
+    const row = this.#prepare('SELECT value FROM katalyst_counters WHERE name = ?').get(name) as
       | { value: number }
       | undefined
     return Number(row?.value ?? 0)
@@ -245,21 +274,19 @@ class SqliteJobQueue implements PersistentJobQueue {
   }): string {
     const id = fields.id ?? `job-${this.#nextCounter('counter')}`
     const seq = fields.seq ?? this.#nextCounter('seq')
-    this.#db
-      .prepare(
-        'INSERT INTO katalyst_jobs (id, name, data, attempts, max_attempts, backoff_ms, run_at, seq, enqueued_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      )
-      .run(
-        id,
-        fields.name,
-        fields.dataText,
-        fields.attempts,
-        fields.maxAttempts,
-        fields.backoffMs,
-        fields.runAt,
-        seq,
-        fields.enqueuedAt,
-      )
+    this.#prepare(
+      'INSERT INTO katalyst_jobs (id, name, data, attempts, max_attempts, backoff_ms, run_at, seq, enqueued_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(
+      id,
+      fields.name,
+      fields.dataText,
+      fields.attempts,
+      fields.maxAttempts,
+      fields.backoffMs,
+      fields.runAt,
+      seq,
+      fields.enqueuedAt,
+    )
     return id
   }
 
@@ -279,21 +306,29 @@ class SqliteJobQueue implements PersistentJobQueue {
     }
     let dataText: string
     try {
+      validateEnqueueOptions(options)
       dataText = serialize(data, name)
     } catch (error) {
       return Promise.reject(error as Error)
     }
     const now = this.#clock.now()
-    const id = this.#insertJob({
-      name,
-      dataText,
-      attempts: 0,
-      maxAttempts: options?.maxAttempts ?? 3,
-      backoffMs: options?.backoffMs ?? 1000,
-      runAt: now + (options?.delayMs ?? 0),
-      enqueuedAt: now,
-    })
-    return Promise.resolve(id)
+    try {
+      const id = this.#insertJob({
+        name,
+        dataText,
+        attempts: 0,
+        maxAttempts: options?.maxAttempts ?? 3,
+        backoffMs: options?.backoffMs ?? 1000,
+        runAt: now + (options?.delayMs ?? 0),
+        enqueuedAt: now,
+      })
+      return Promise.resolve(id)
+    } catch (error) {
+      // enqueue() is async by contract: a DB failure (read-only
+      // file, disk full) must surface as a rejection, not a
+      // synchronous throw callers cannot .catch().
+      return Promise.reject(error as Error)
+    }
   }
 
   schedule<TData>(
@@ -308,19 +343,27 @@ class SqliteJobQueue implements PersistentJobQueue {
     if (!this.#handlers.has(name)) {
       throw new JobError('unknown_job', `No handler registered for job "${name}"`)
     }
+    validateEnqueueOptions(options)
     const parsed = typeof expression === 'string' ? parseCron(expression) : expression
     const dataText = serialize(data, name)
-    this.#db
-      .prepare(
-        'INSERT INTO katalyst_schedules (name, expression, data, options, next_at) VALUES (?, ?, ?, ?, ?)',
-      )
-      .run(
-        name,
-        parsed.expression,
-        dataText,
-        options === undefined ? null : JSON.stringify(options),
-        nextCronTime(parsed, new Date(this.#clock.now())).getTime(),
-      )
+    // Idempotent: re-registering the identical schedule on restart
+    // must not accumulate a duplicate row that double-fires.
+    const optionsText = options === undefined ? null : JSON.stringify(options)
+    const existing = this.#prepare(
+      'SELECT COUNT(*) AS n FROM katalyst_schedules WHERE name = ? AND expression = ? AND data = ? AND options IS ?',
+    ).get(name, parsed.expression, dataText, optionsText) as { n: number }
+    if (Number(existing.n) > 0) {
+      return
+    }
+    this.#prepare(
+      'INSERT INTO katalyst_schedules (name, expression, data, options, next_at) VALUES (?, ?, ?, ?, ?)',
+    ).run(
+      name,
+      parsed.expression,
+      dataText,
+      options === undefined ? null : JSON.stringify(options),
+      nextCronTime(parsed, new Date(this.#clock.now())).getTime(),
+    )
   }
 
   async drain(): Promise<void> {
@@ -343,9 +386,15 @@ class SqliteJobQueue implements PersistentJobQueue {
       return
     }
     this.#timer = setInterval(() => {
-      void this.drain().catch(() => {
+      void this.drain().catch((error: unknown) => {
         // The pump records failures on the jobs themselves; a
-        // timer tick has nowhere useful to throw to.
+        // timer tick has nowhere useful to throw to. Pump-level
+        // failures go to the host's onError signal when provided.
+        try {
+          this.#onError?.(error)
+        } catch {
+          // A throwing error handler must not kill the timer.
+        }
       })
     }, this.#pollMs)
     this.#timer.unref?.()
@@ -386,11 +435,9 @@ class SqliteJobQueue implements PersistentJobQueue {
         let dueCount = 0
         if (names.length > 0) {
           const placeholders = names.map(() => '?').join(', ')
-          const due = this.#db
-            .prepare(
-              `SELECT COUNT(*) AS n FROM katalyst_jobs WHERE run_at <= ? AND name IN (${placeholders})`,
-            )
-            .get(this.#clock.now(), ...names) as { n: number }
+          const due = this.#prepare(
+            `SELECT COUNT(*) AS n FROM katalyst_jobs WHERE run_at <= ? AND name IN (${placeholders})`,
+          ).get(this.#clock.now(), ...names) as { n: number }
           dueCount = Number(due.n)
         }
         if (this.#active === 0 && dueCount === 0) {
@@ -403,6 +450,18 @@ class SqliteJobQueue implements PersistentJobQueue {
       }
     } finally {
       this.#closing = false
+      // close() is the graceful-shutdown path: release the SQLite
+      // handle here too, not only in dispose() — a host that only
+      // ever calls close() otherwise leaks the file handle (and
+      // the WAL files stay pinned). dispose() stays idempotent.
+      if (!this.#disposed) {
+        this.#disposed = true
+        try {
+          this.#db.close()
+        } catch {
+          // Already closed by a racing dispose().
+        }
+      }
     }
   }
 
@@ -410,11 +469,9 @@ class SqliteJobQueue implements PersistentJobQueue {
     if (this.#disposed) {
       throw new JobError('queue_closed', 'The queue is closed')
     }
-    const rows = this.#db
-      .prepare(
-        'SELECT id, name, data, attempts, error_name, error_message, enqueued_at, failed_at FROM katalyst_dead_letters ORDER BY n',
-      )
-      .all() as Array<{
+    const rows = this.#prepare(
+      'SELECT id, name, data, attempts, error_name, error_message, enqueued_at, failed_at FROM katalyst_dead_letters ORDER BY n',
+    ).all() as Array<{
       id: string
       name: string
       data: string
@@ -440,12 +497,16 @@ class SqliteJobQueue implements PersistentJobQueue {
       throw new JobError('queue_closed', 'The queue is closed')
     }
     const now = this.#clock.now()
-    const counts = this.#db
-      .prepare(
-        'SELECT COALESCE(SUM(CASE WHEN run_at <= ? THEN 1 ELSE 0 END), 0) AS due, COALESCE(SUM(CASE WHEN run_at > ? THEN 1 ELSE 0 END), 0) AS waiting FROM katalyst_jobs',
-      )
-      .get(now, now) as { due: number; waiting: number }
-    const dead = this.#db.prepare('SELECT COUNT(*) AS n FROM katalyst_dead_letters').get() as {
+    // A leased in-flight row still sits in the table (stamped with
+    // its lease expiry) and would be counted a second time as
+    // waiting/due on top of `active` — exclude claimed rows.
+    const inFlight = [...this.#inFlight]
+    const exclusion =
+      inFlight.length > 0 ? ` WHERE id NOT IN (${inFlight.map(() => '?').join(', ')})` : ''
+    const counts = this.#prepare(
+      `SELECT COALESCE(SUM(CASE WHEN run_at <= ? THEN 1 ELSE 0 END), 0) AS due, COALESCE(SUM(CASE WHEN run_at > ? THEN 1 ELSE 0 END), 0) AS waiting FROM katalyst_jobs${exclusion}`,
+    ).get(now, now, ...inFlight) as { due: number; waiting: number }
+    const dead = this.#prepare('SELECT COUNT(*) AS n FROM katalyst_dead_letters').get() as {
       n: number
     }
     return {
@@ -474,6 +535,15 @@ class SqliteJobQueue implements PersistentJobQueue {
       return
     }
     const now = this.#clock.now()
+    // Cheap read-only probe first: an idle tick must not take a
+    // BEGIN IMMEDIATE write transaction (it serialises against
+    // every other process sharing the file for nothing).
+    const dueSchedules = this.#prepare(
+      'SELECT COUNT(*) AS n FROM katalyst_schedules WHERE next_at <= ?',
+    ).get(now) as { n: number }
+    if (Number(dueSchedules.n) === 0) {
+      return
+    }
     // The whole pass is one immediate transaction: due-schedule read,
     // job inserts, and next_at advance commit or roll back together.
     // A second process sharing the file blocks on the write lock
@@ -483,11 +553,9 @@ class SqliteJobQueue implements PersistentJobQueue {
     // next pass.
     this.#db.exec('BEGIN IMMEDIATE')
     try {
-      const rows = this.#db
-        .prepare(
-          'SELECT n, name, expression, data, options, next_at FROM katalyst_schedules WHERE next_at <= ? ORDER BY n',
-        )
-        .all(now) as unknown as Array<ScheduleRow>
+      const rows = this.#prepare(
+        'SELECT n, name, expression, data, options, next_at FROM katalyst_schedules WHERE next_at <= ? ORDER BY n',
+      ).all(now) as unknown as Array<ScheduleRow>
       for (const row of rows) {
         // No handler in this process: leave next_at untouched so no
         // orphan jobs accumulate; a later registration coalesces misses.
@@ -530,7 +598,7 @@ class SqliteJobQueue implements PersistentJobQueue {
             enqueuedAt: fireAt,
           })
         }
-        this.#db.prepare('UPDATE katalyst_schedules SET next_at = ? WHERE n = ?').run(nextAt, row.n)
+        this.#prepare('UPDATE katalyst_schedules SET next_at = ? WHERE n = ?').run(nextAt, row.n)
       }
       this.#db.exec('COMMIT')
     } catch (error) {
@@ -559,6 +627,15 @@ class SqliteJobQueue implements PersistentJobQueue {
         return
       }
       const placeholders = names.map(() => '?').join(', ')
+      // Read-only probe before the write transaction, same reason
+      // as in #fireSchedules: idle ticks stay lock-free. The claim
+      // transaction below re-checks authoritatively.
+      const dueJobs = this.#prepare(
+        `SELECT COUNT(*) AS n FROM katalyst_jobs WHERE run_at <= ? AND name IN (${placeholders})`,
+      ).get(now, ...names) as { n: number }
+      if (Number(dueJobs.n) === 0) {
+        return
+      }
       // Transactional claim: SELECT + DELETE under BEGIN IMMEDIATE
       // so two processes sharing the file cannot both select the
       // same row and execute it twice (a plain SELECT then DELETE
@@ -566,11 +643,9 @@ class SqliteJobQueue implements PersistentJobQueue {
       this.#db.exec('BEGIN IMMEDIATE')
       let row: JobRow | undefined
       try {
-        row = this.#db
-          .prepare(
-            `SELECT id, name, data, attempts, max_attempts, backoff_ms, run_at, seq, enqueued_at FROM katalyst_jobs WHERE run_at <= ? AND name IN (${placeholders}) ORDER BY run_at, seq LIMIT 1`,
-          )
-          .get(now, ...names) as unknown as JobRow | undefined
+        row = this.#prepare(
+          `SELECT id, name, data, attempts, max_attempts, backoff_ms, run_at, seq, enqueued_at FROM katalyst_jobs WHERE run_at <= ? AND name IN (${placeholders}) ORDER BY run_at, seq LIMIT 1`,
+        ).get(now, ...names) as unknown as JobRow | undefined
         if (row === undefined) {
           this.#db.exec('COMMIT')
           return
@@ -585,9 +660,10 @@ class SqliteJobQueue implements PersistentJobQueue {
         }
         // Lease, not delete: stamp the row invisible-until so a
         // crash before the outcome is recorded cannot lose it.
-        this.#db
-          .prepare('UPDATE katalyst_jobs SET run_at = ? WHERE id = ?')
-          .run(now + CLAIM_LEASE_MS, row.id)
+        this.#prepare('UPDATE katalyst_jobs SET run_at = ? WHERE id = ?').run(
+          now + CLAIM_LEASE_MS,
+          row.id,
+        )
         this.#db.exec('COMMIT')
       } catch (error) {
         if (error instanceof JobError) {
@@ -600,7 +676,12 @@ class SqliteJobQueue implements PersistentJobQueue {
         }
         throw error
       }
-      await this.#execute(row)
+      this.#inFlight.add(row.id)
+      try {
+        await this.#execute(row)
+      } finally {
+        this.#inFlight.delete(row.id)
+      }
     }
   }
 
@@ -610,11 +691,19 @@ class SqliteJobQueue implements PersistentJobQueue {
       // The claim only selects registered names, so this is a
       // belt-and-braces path: release the lease by restoring the
       // original due time and leave the row for a future claimant.
-      this.#db.prepare('UPDATE katalyst_jobs SET run_at = ? WHERE id = ?').run(row.run_at, row.id)
+      this.#prepare('UPDATE katalyst_jobs SET run_at = ? WHERE id = ?').run(row.run_at, row.id)
       return
     }
     const attempt = row.attempts + 1
     this.#active += 1
+    // The handler outcome and the outcome RECORDING are separate
+    // steps with separate failure handling: a recording error
+    // (storage fault while deleting/counting) must not be read as
+    // a handler failure — the old shape dead-lettered or retried
+    // jobs whose handlers had SUCCEEDED whenever the completed
+    // counter write threw.
+    let handlerError: unknown
+    let handlerFailed = false
     try {
       await handler(JSON.parse(row.data) as unknown, {
         id: row.id,
@@ -622,50 +711,23 @@ class SqliteJobQueue implements PersistentJobQueue {
         attempt,
         scheduledFor: row.run_at,
       })
-      // dispose() during the handler closed the DB: skip the
-      // completed-counter write instead of throwing on it and
-      // falling into the failure path with a dead handle.
-      if (this.#disposed) {
-        return
-      }
-      this.#db.prepare('DELETE FROM katalyst_jobs WHERE id = ?').run(row.id)
-      this.#nextCounter('completed')
     } catch (error) {
+      handlerFailed = true
+      handlerError = error
+    }
+    try {
+      // dispose() during the handler closed the DB: skip outcome
+      // recording instead of throwing on a dead handle.
       if (this.#disposed) {
         return
       }
-      if (attempt >= row.max_attempts) {
-        const letter: DeadLetter = {
-          id: row.id,
-          name: row.name,
-          data: JSON.parse(row.data) as unknown,
-          attempts: attempt,
-          error: {
-            name: error instanceof Error ? error.name : 'Error',
-            message: error instanceof Error ? error.message : String(error),
-          },
-          enqueuedAt: row.enqueued_at,
-          failedAt: this.#clock.now(),
-        }
-        // Letter insert + row delete commit together: a crash
-        // between them must neither lose nor duplicate the letter.
+      if (!handlerFailed) {
+        // Success outcome is atomic: row delete + completed
+        // counter commit in one transaction, or neither does.
         this.#db.exec('BEGIN IMMEDIATE')
         try {
-          this.#db
-            .prepare(
-              'INSERT INTO katalyst_dead_letters (id, name, data, attempts, error_name, error_message, enqueued_at, failed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            )
-            .run(
-              letter.id,
-              letter.name,
-              row.data,
-              letter.attempts,
-              letter.error.name,
-              letter.error.message,
-              letter.enqueuedAt,
-              letter.failedAt,
-            )
-          this.#db.prepare('DELETE FROM katalyst_jobs WHERE id = ?').run(row.id)
+          this.#prepare('DELETE FROM katalyst_jobs WHERE id = ?').run(row.id)
+          this.#nextCounter('completed')
           this.#db.exec('COMMIT')
         } catch (error) {
           try {
@@ -675,14 +737,65 @@ class SqliteJobQueue implements PersistentJobQueue {
           }
           throw error
         }
-        this.#onDeadLetter?.(letter)
+      } else if (attempt >= row.max_attempts) {
+        const letter: DeadLetter = {
+          id: row.id,
+          name: row.name,
+          data: JSON.parse(row.data) as unknown,
+          attempts: attempt,
+          error: {
+            name: handlerError instanceof Error ? handlerError.name : 'Error',
+            message: handlerError instanceof Error ? handlerError.message : String(handlerError),
+          },
+          enqueuedAt: row.enqueued_at,
+          failedAt: this.#clock.now(),
+        }
+        // Letter insert + row delete commit together: a crash
+        // between them must neither lose nor duplicate the letter.
+        this.#db.exec('BEGIN IMMEDIATE')
+        try {
+          this.#prepare(
+            'INSERT INTO katalyst_dead_letters (id, name, data, attempts, error_name, error_message, enqueued_at, failed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          ).run(
+            letter.id,
+            letter.name,
+            row.data,
+            letter.attempts,
+            letter.error.name,
+            letter.error.message,
+            letter.enqueuedAt,
+            letter.failedAt,
+          )
+          this.#prepare('DELETE FROM katalyst_jobs WHERE id = ?').run(row.id)
+          this.#db.exec('COMMIT')
+        } catch (error) {
+          try {
+            this.#db.exec('ROLLBACK')
+          } catch {
+            // No transaction was active (e.g. COMMIT already landed).
+          }
+          throw error
+        }
+        try {
+          this.#onDeadLetter?.(letter)
+        } catch {
+          // The letter is durably recorded above; a throwing host
+          // callback must not break the drain.
+        }
       } else {
         // Reschedule the leased row in place: same id and seq,
         // bumped attempt count, backoff from now.
-        this.#db
-          .prepare('UPDATE katalyst_jobs SET attempts = ?, run_at = ? WHERE id = ?')
-          .run(attempt, this.#clock.now() + row.backoff_ms * 2 ** (attempt - 1), row.id)
+        this.#prepare('UPDATE katalyst_jobs SET attempts = ?, run_at = ? WHERE id = ?').run(
+          attempt,
+          this.#clock.now() + row.backoff_ms * 2 ** (attempt - 1),
+          row.id,
+        )
       }
+    } catch {
+      // Outcome-recording failure: the row stays leased and
+      // resurfaces when the lease lapses (at-least-once), rather
+      // than the job being retried as a failed attempt or
+      // dead-lettered despite its handler's actual outcome.
     } finally {
       this.#active -= 1
     }

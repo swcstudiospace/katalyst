@@ -74,6 +74,43 @@ export interface JobQueueOptions {
   /** Timer-mode pump interval. Default 250ms. */
   pollMs?: number
   onDeadLetter?: (letter: DeadLetter) => void
+  /**
+   * Timer-mode error signal: called when a timer-driven pump fails
+   * at the pump level (a cron firing pass, a storage error, the
+   * drain limit) — failures a job's own retry/dead-letter path does
+   * not record. Without it, timer ticks swallow such errors by
+   * design (there is nowhere to throw to); with it, the host can
+   * log/alert. Never called for individual job failures.
+   */
+  onError?: (error: unknown) => void
+}
+
+/**
+ * Validate enqueue options at the boundary: a NaN/negative delay
+ * or backoff, or a non-positive attempt budget, otherwise poisons
+ * the job silently (NaN run_at binds NULL in SQLite; maxAttempts 0
+ * dead-letters on the first failure without ever being a budget).
+ */
+export function validateEnqueueOptions(options: EnqueueOptions | undefined): void {
+  if (options === undefined) {
+    return
+  }
+  const { delayMs, maxAttempts, backoffMs } = options
+  if (maxAttempts !== undefined && (!Number.isInteger(maxAttempts) || maxAttempts < 1)) {
+    throw new JobError(
+      'invalid_options',
+      `maxAttempts must be a positive integer, got ${maxAttempts}`,
+    )
+  }
+  if (backoffMs !== undefined && (!Number.isFinite(backoffMs) || backoffMs < 0)) {
+    throw new JobError(
+      'invalid_options',
+      `backoffMs must be a finite number >= 0, got ${backoffMs}`,
+    )
+  }
+  if (delayMs !== undefined && (!Number.isFinite(delayMs) || delayMs < 0)) {
+    throw new JobError('invalid_options', `delayMs must be a finite number >= 0, got ${delayMs}`)
+  }
 }
 
 export interface JobQueue {
@@ -135,6 +172,7 @@ class InProcessJobQueue implements JobQueue {
   readonly #clock: Clock
   readonly #pollMs: number
   readonly #onDeadLetter: ((letter: DeadLetter) => void) | undefined
+  readonly #onError: ((error: unknown) => void) | undefined
   #seq = 0
   #counter = 0
   #active = 0
@@ -148,6 +186,7 @@ class InProcessJobQueue implements JobQueue {
     this.#clock = options.clock ?? systemClock
     this.#pollMs = options.pollMs ?? 250
     this.#onDeadLetter = options.onDeadLetter
+    this.#onError = options.onError
   }
 
   register<TData>(name: string, handler: JobHandler<TData>): void {
@@ -163,6 +202,11 @@ class InProcessJobQueue implements JobQueue {
     }
     if (!this.#handlers.has(name)) {
       return Promise.reject(new JobError('unknown_job', `No handler registered for job "${name}"`))
+    }
+    try {
+      validateEnqueueOptions(options)
+    } catch (error) {
+      return Promise.reject(error as Error)
     }
     const now = this.#clock.now()
     this.#counter += 1
@@ -188,10 +232,36 @@ class InProcessJobQueue implements JobQueue {
     data: TData,
     options?: EnqueueOptions,
   ): void {
+    if (this.#closed) {
+      throw new JobError('queue_closed', 'The queue is closed')
+    }
     if (!this.#handlers.has(name)) {
       throw new JobError('unknown_job', `No handler registered for job "${name}"`)
     }
+    validateEnqueueOptions(options)
     const parsed = typeof expression === 'string' ? parseCron(expression) : expression
+    // Idempotent: re-registering the identical schedule (same name,
+    // expression, data and options — the restart path) is a no-op
+    // instead of accumulating a duplicate that double-fires.
+    const optionsKey = JSON.stringify(options ?? null)
+    let dataKey: string | undefined
+    try {
+      dataKey = JSON.stringify(data ?? null)
+    } catch {
+      dataKey = undefined
+    }
+    const duplicate = this.#schedules.some(
+      (entry) =>
+        entry.name === name &&
+        entry.schedule.expression === parsed.expression &&
+        JSON.stringify(entry.options ?? null) === optionsKey &&
+        (dataKey === undefined
+          ? entry.data === data
+          : JSON.stringify(entry.data ?? null) === dataKey),
+    )
+    if (duplicate) {
+      return
+    }
     this.#schedules.push({
       name,
       schedule: parsed,
@@ -221,9 +291,15 @@ class InProcessJobQueue implements JobQueue {
       return
     }
     this.#timer = setInterval(() => {
-      void this.drain().catch(() => {
+      void this.drain().catch((error: unknown) => {
         // The pump records failures on the jobs themselves; a
-        // timer tick has nowhere useful to throw to.
+        // timer tick has nowhere useful to throw to. Pump-level
+        // failures go to the host's onError signal when provided.
+        try {
+          this.#onError?.(error)
+        } catch {
+          // A throwing error handler must not kill the timer.
+        }
       })
     }, this.#pollMs)
     this.#timer.unref?.()
@@ -376,7 +452,12 @@ class InProcessJobQueue implements JobQueue {
           failedAt: this.#clock.now(),
         }
         this.#dead.push(letter)
-        this.#onDeadLetter?.(letter)
+        try {
+          this.#onDeadLetter?.(letter)
+        } catch {
+          // The letter is durably recorded above; a throwing host
+          // callback must not break the drain or requeue the job.
+        }
       } else {
         entry.runAt = this.#clock.now() + entry.backoffMs * 2 ** (entry.attempts - 1)
         this.#seq += 1
