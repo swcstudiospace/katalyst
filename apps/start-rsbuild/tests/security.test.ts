@@ -1,9 +1,9 @@
 import { describe, expect, it } from '@rstest/core'
 import { getAuthService } from '../src/auth'
 import {
+  authenticatedSessionKey,
   csrf,
   csrfRequestAllowed,
-  csrfSessionKey,
   mintAnonymousVisitor,
   rateLimitKey,
 } from '../src/security'
@@ -31,11 +31,6 @@ const VISITOR = `katalyst-anon=${VISITOR_ID}`
 const VISITOR_KEY = mintedVisitor.key
 
 describe('csrf session binding', () => {
-  it('derives the session key from the session id half of the token', () => {
-    expect(csrfSessionKey(request({ cookie: SESSION }))).toBe('session-123')
-    expect(csrfSessionKey(request())).toBeNull()
-  })
-
   it('challenges session-cookie mutations without a matching token pair', async () => {
     // SESSION is not an authenticated session, so the minting key
     // is this visitor's anonymous key — the key csrfMiddleware
@@ -126,6 +121,14 @@ describe('csrf session binding', () => {
         request({ method: 'POST', cookie: `${SESSION}; ${csrf.cookieName}=%E0%A4%A` }),
       ),
     ).toBe(false)
+  })
+})
+
+describe('authenticated session key robustness', () => {
+  it('resolves null instead of rejecting on a malformed percent-escape session cookie', async () => {
+    await expect(
+      authenticatedSessionKey(request({ cookie: 'katalyst_session=%E0%A4%A' })),
+    ).resolves.toBeNull()
   })
 })
 

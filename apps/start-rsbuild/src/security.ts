@@ -6,6 +6,7 @@ import {
   readCookie,
 } from '@swcstudio/auth'
 import { createObservability } from '@swcstudio/observability'
+import { loadServerEnvSync } from '../env'
 import { getAuthService, readSessionToken } from './auth'
 
 const { logger } = createObservability()
@@ -26,31 +27,42 @@ const { logger } = createObservability()
 /* paths listed in CSRF_EXEMPT_PATHS. Missing `katalyst_session`     */
 /* alone never exempts a request.                                    */
 /*                                                                    */
-/* Rate limiting applies to `/api/*` only, keyed by the session id   */
-/* only after the token authenticates against the session store     */
-/* (a forged or spoofed cookie prefix never earns its own bucket),   */
-/* else the leftmost entry recorded by the trusted proxies when      */
-/* TRUSTED_PROXY_HOPS >= 1 (the header is ignored entirely at 0),    */
-/* else the per-visitor anonymous key, else the shared anonymous     */
-/* bucket — which is additionally capped by a global anonymous       */
-/* limiter so rotating cookies/headers cannot mint unlimited         */
-/* attempts. Secrets/limits come from the env contract               */
-/* (CSRF_SECRET, RATE_LIMIT_PER_MINUTE in ../env.ts); an unset         */
-/* CSRF secret means a per-boot random one (development posture,      */
+/* Rate limiting applies to `/api`, `/api/*` and server-function     */
+/* POSTs, keyed by the session id only after the token authenticates  */
+/* against the session store (a forged or spoofed cookie prefix never */
+/* earns its own bucket), else the entry at parts.length -            */
+/* TRUSTED_PROXY_HOPS recorded by the outermost trusted proxy when    */
+/* TRUSTED_PROXY_HOPS >= 1 (the header is ignored entirely at 0),     */
+/* else the per-visitor anonymous key, else the shared anonymous      */
+/* bucket — which is additionally capped by a global anonymous        */
+/* limiter so rotating cookies/headers cannot mint unlimited          */
+/* attempts. Secrets/limits come from the env contract                */
+/* (CSRF_SECRET, RATE_LIMIT_PER_MINUTE in ../env.ts); an unset        */
+/* CSRF secret means a per-boot random one (development posture,       */
 /* logged loudly) so the template runs unconfigured without ever      */
-/* shipping a baked-in secret.                                        */
+/* shipping a baked-in secret. In production the env contract         */
+/* requires CSRF_SECRET and module load fails without it.             */
 /* ------------------------------------------------------------------ */
 
-const csrfSecret = process.env.CSRF_SECRET || randomBytes(32).toString('base64url')
-if (!process.env.CSRF_SECRET) {
+// Env values come from the validated contract in ../env.ts, never
+// raw process.env reads with silent coercions (finding 17). This
+// module evaluates at import time, before loadServerEnv() runs in
+// server.ts, so it uses the synchronous loader over the same schema.
+// The loader also enforces the production CSRF assertion (finding
+// 18): NODE_ENV=production without CSRF_SECRET throws EnvConfigError
+// here, at module load — fail closed, never a silent random fallback.
+const bootEnv = loadServerEnvSync()
+const csrfSecret = bootEnv.CSRF_SECRET ?? randomBytes(32).toString('base64url')
+if (bootEnv.CSRF_SECRET === undefined) {
   logger.warn(
     'CSRF_SECRET not set — using a per-boot random CSRF secret (set CSRF_SECRET in production)',
   )
 }
 export const csrf = createCsrfProtection({ secret: csrfSecret })
 
-const perMinuteRaw = Number(process.env.RATE_LIMIT_PER_MINUTE ?? '120')
-const perMinute = Number.isInteger(perMinuteRaw) && perMinuteRaw > 0 ? perMinuteRaw : 120
+// The schema guarantees a positive-integer string, so Number() here
+// cannot coerce garbage into a silent default.
+const perMinute = Number(bootEnv.RATE_LIMIT_PER_MINUTE)
 export const apiRateLimiter = createRateLimiter({
   limit: perMinute,
   windowMs: 60_000,
@@ -70,26 +82,6 @@ export const anonymousGlobalRateLimiter = createRateLimiter({
   limit: perMinute * 10,
   windowMs: 60_000,
 })
-
-/** CSRF session key: the session id half of the opaque session token. */
-export function csrfSessionKey(request: Request): string | null {
-  const token = readSessionToken(request)
-  if (token === null) {
-    return null
-  }
-  const dot = token.indexOf('.')
-  return dot > 0 ? token.slice(0, dot) : token
-}
-
-/** True when the request must present a CSRF token (any mutating request not explicitly exempt). */
-export function csrfChallengeApplies(request: Request): boolean {
-  return (
-    request.method.toUpperCase() !== 'GET' &&
-    request.method.toUpperCase() !== 'HEAD' &&
-    request.method.toUpperCase() !== 'OPTIONS' &&
-    !isCsrfExempt(request)
-  )
-}
 
 /** Explicit per-route CSRF exemptions. Empty by default: add a path here only as a deliberate decision. */
 export const CSRF_EXEMPT_PATHS: ReadonlySet<string> = new Set<string>()
@@ -113,12 +105,17 @@ export function anonymousVisitorKey(request: Request): string | null {
   if (match === null) {
     return null
   }
-  const expected = Buffer.from(signVisitorId(match[1]!), 'utf8')
-  const provided = Buffer.from(match[2]!, 'utf8')
+  const rawId = match[1]
+  const signature = match[2]
+  if (rawId === undefined || signature === undefined) {
+    return null
+  }
+  const expected = Buffer.from(signVisitorId(rawId), 'utf8')
+  const provided = Buffer.from(signature, 'utf8')
   if (expected.length !== provided.length || !timingSafeEqual(expected, provided)) {
     return null
   }
-  return `anon:${match[1]}`
+  return `anon:${rawId}`
 }
 
 /** Mint a fresh per-visitor anonymous identity; `id` is the signed cookie value. */
@@ -178,7 +175,7 @@ export async function csrfRequestAllowed(request: Request): Promise<boolean> {
   // key. A session-less caller with no visitor cookie has no key
   // any minted token can verify against — it must fetch one (and
   // its visitor cookie) on a safe request first. The unverified
-  // cookie prefix (csrfSessionKey) must never be used here — for
+  // cookie prefix must never be used here — for
   // an expired/forged cookie it diverges from the issued key and
   // the client could never recover.
   const sessionKey = (await authenticatedSessionKey(request)) ?? anonymousVisitorKey(request)
@@ -209,18 +206,25 @@ export function authenticatedSessionKey(request: Request): Promise<string | null
     return cached
   }
   const pending = (async (): Promise<string | null> => {
-    const token = readSessionToken(request)
-    if (token === null) {
-      return null
-    }
     try {
+      // readSessionToken throws on malformed percent-escapes in the
+      // cookie (decodeURIComponent), so it lives inside the try: a
+      // hostile or corrupt cookie resolves to null, never a rejection
+      // (finding 20). Failures are logged, not swallowed silently.
+      const token = readSessionToken(request)
+      if (token === null) {
+        return null
+      }
       const auth = await getAuthService()
       if (auth === null) {
         return null
       }
       const resolved = await auth.authenticate(token)
       return resolved === null ? null : resolved.session.id
-    } catch {
+    } catch (error) {
+      logger.warn('authenticated session lookup failed; treating request as anonymous', {
+        error: error instanceof Error ? error.message : String(error),
+      })
       return null
     }
   })()
@@ -230,13 +234,20 @@ export function authenticatedSessionKey(request: Request): Promise<string | null
 
 /** Trusted proxy hops from the right of X-Forwarded-For (0 = header untrusted). */
 function trustedProxyHops(): number {
-  const parsed = Number(process.env.TRUSTED_PROXY_HOPS ?? '0')
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : 0
+  try {
+    // Re-validated per call through the env contract, so a runtime
+    // env change is honoured and a malformed value fails closed to
+    // 0 (header untrusted) instead of being silently coerced.
+    return Number(loadServerEnvSync().TRUSTED_PROXY_HOPS)
+  } catch {
+    return 0
+  }
 }
 
 /**
- * Rate-limit identity: session first, else the leftmost entry the
- * trusted proxies recorded. Each appending trusted proxy adds one
+ * Rate-limit identity: session first, else the entry at
+ * `parts.length - hops` recorded by the outermost trusted proxy.
+ * Each appending trusted proxy adds one
  * trustworthy entry (the peer it saw) at the right, so with `hops`
  * trusted proxies the client is at `parts.length - hops` — entries
  * left of it are client-supplied spoofing. X-Forwarded-For is ignored
