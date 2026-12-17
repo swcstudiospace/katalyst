@@ -48,9 +48,9 @@ function extractBlocks(source: string): Array<{ language: string; code: string }
   return blocks
 }
 
-const manifest = JSON.parse(
-  readFileSync(join(repoRoot, 'docs/docs-manifest.json'), 'utf8'),
-) as { pages: ManifestPage[] }
+const manifest = JSON.parse(readFileSync(join(repoRoot, 'docs/docs-manifest.json'), 'utf8')) as {
+  pages: ManifestPage[]
+}
 
 describe('feature-area examples (docs guard)', () => {
   it('every example names a real feature area, at most one per area', () => {
@@ -69,9 +69,7 @@ describe('feature-area examples (docs guard)', () => {
       const page = manifest.pages.find((entry) => entry.path === example.sourcePage)
       expect(page, example.sourcePage).toBeDefined()
       const record = page?.blocks.find((block) => block.index === example.blockIndex)
-      expect(record?.status, `${example.sourcePage} block ${example.blockIndex}`).toBe(
-        'verified',
-      )
+      expect(record?.status, `${example.sourcePage} block ${example.blockIndex}`).toBe('verified')
       const source = readFileSync(join(repoRoot, example.sourcePage), 'utf8')
       const blocks = extractBlocks(source)
       const block = blocks[example.blockIndex]

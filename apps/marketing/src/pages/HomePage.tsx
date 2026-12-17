@@ -116,7 +116,10 @@ export default function HomePage() {
           </p>
           <p className="mkt-hero-cta">
             <a className="mkt-button mkt-button-primary" href="/features">
-              Explore the stack <span className="mkt-button-arrow" aria-hidden="true">→</span>
+              Explore the stack{' '}
+              <span className="mkt-button-arrow" aria-hidden="true">
+                →
+              </span>
             </a>
             <GitHubStats />
           </p>
@@ -238,8 +241,16 @@ export default function HomePage() {
           <code className="mono">{CREATE_COMMAND}</code>
         </p>
         <p className="mkt-hero-cta">
-          <a className="mkt-button mkt-button-primary" href={GITHUB_REPO_URL} target="_blank" rel="noreferrer">
-            Katalyst on GitHub <span className="mkt-button-arrow" aria-hidden="true">→</span>
+          <a
+            className="mkt-button mkt-button-primary"
+            href={GITHUB_REPO_URL}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Katalyst on GitHub{' '}
+            <span className="mkt-button-arrow" aria-hidden="true">
+              →
+            </span>
           </a>
           <a className="mkt-button mkt-button-ghost" href="/docs">
             Read the docs

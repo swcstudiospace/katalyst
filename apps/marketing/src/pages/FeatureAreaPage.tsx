@@ -11,7 +11,7 @@
 
 import { Link } from '@tanstack/react-router'
 import FinalCta from '../components/FinalCta'
-import { FEATURE_AREAS, areaBySlug } from '../data/areas'
+import { areaBySlug, FEATURE_AREAS } from '../data/areas'
 import { CAPABILITY_GROUPS, type Capability } from '../data/capabilities'
 import { exampleForArea } from '../data/examples'
 import { CUBE_FIELD, ENGINE_BENCH, PARITY_CONTRACT_TESTS } from '../data/numbers'
@@ -75,8 +75,8 @@ function LiveProof({ slug }: { slug: string }) {
         <div className="mkt-stat">
           <p className="mkt-stat-value">{CUBE_FIELD.marketingTier.cubes.toLocaleString()}</p>
           <p className="mkt-stat-label">
-            cubes on this site’s stage — the cube-field bench’s marketing tier, stepped by the
-            pool at ≈{CUBE_FIELD.marketingTier.wasmKernelMs} ms per beat against ≈
+            cubes on this site’s stage — the cube-field bench’s marketing tier, stepped by the pool
+            at ≈{CUBE_FIELD.marketingTier.wasmKernelMs} ms per beat against ≈
             {CUBE_FIELD.marketingTier.fallbackMs} ms on the fallback
           </p>
         </div>
@@ -149,11 +149,7 @@ export default function FeatureAreaPage({ slug }: { slug: string }) {
         <p className="mkt-chapter-lede">{area.intro}</p>
       </section>
 
-      <section
-        className="mkt-chapter mkt-chapter-band"
-        aria-label="Capabilities"
-        data-anime-reveal
-      >
+      <section className="mkt-chapter mkt-chapter-band" aria-label="Capabilities" data-anime-reveal>
         <p className="mkt-eyebrow">{nextChapter()} — Capabilities</p>
         <h2 className="mkt-chapter-title" data-words-rise>
           The capabilities
@@ -179,8 +175,8 @@ export default function FeatureAreaPage({ slug }: { slug: string }) {
             Worked example
           </h2>
           <p className="mkt-chapter-lede">
-            Copied verbatim from the documentation — the same snippet the docs verification
-            suite checks.
+            Copied verbatim from the documentation — the same snippet the docs verification suite
+            checks.
           </p>
           <pre className="mkt-code">
             <code>{example.code}</code>
@@ -193,11 +189,7 @@ export default function FeatureAreaPage({ slug }: { slug: string }) {
       ) : null}
 
       {hasLiveProof ? (
-        <section
-          className="mkt-chapter mkt-chapter-band"
-          aria-label="Live proof"
-          data-anime-reveal
-        >
+        <section className="mkt-chapter mkt-chapter-band" aria-label="Live proof" data-anime-reveal>
           <p className="mkt-eyebrow">{nextChapter()} — Live proof</p>
           <h2 className="mkt-chapter-title" data-words-rise>
             Measured, not asserted
@@ -209,9 +201,7 @@ export default function FeatureAreaPage({ slug }: { slug: string }) {
       <nav className="mkt-next" aria-label="Next feature area" data-anime-reveal>
         {nextArea ? (
           <a href={`/features/${nextArea.slug}`} className="mkt-index-row">
-            <span className="mkt-index-num mono">
-              {String(areaIndex + 2).padStart(2, '0')}
-            </span>
+            <span className="mkt-index-num mono">{String(areaIndex + 2).padStart(2, '0')}</span>
             <span className="mkt-index-name">Next: {nextArea.title}</span>
             <span className="mkt-index-meta mono">
               {nextArea.capabilityNames.length}{' '}

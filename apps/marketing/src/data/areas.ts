@@ -50,7 +50,8 @@ export const FEATURE_AREAS: ReadonlyArray<FeatureArea> = [
   {
     slug: 'data-interface',
     title: 'Data & Interface',
-    summary: 'The TanStack layer: Query, Router, Table, Virtual and Form, wired through @swcstudio/react.',
+    summary:
+      'The TanStack layer: Query, Router, Table, Virtual and Form, wired through @swcstudio/react.',
     intro:
       'For data and interface Katalyst adopts the TanStack suite as-is and wires it through @swcstudio/react: query cache keys tie to pool payloads, routing is type-safe and code-based, tables and lists virtualise, and form state validates through the shared validator. This site is itself an EMP app running those routes.',
     capabilityNames: ['Data fetching', 'Routing', 'Tables & virtualised lists', 'Forms'],
@@ -74,7 +75,8 @@ export const FEATURE_AREAS: ReadonlyArray<FeatureArea> = [
   {
     slug: 'validation-dx',
     title: 'Validation & DX',
-    summary: 'One schema surface for validation, env and SEO — plus observability, scaffolding and AI.',
+    summary:
+      'One schema surface for validation, env and SEO — plus observability, scaffolding and AI.',
     intro:
       'A single Standard Schema surface validates on client, server and Deno; the same validation package types environment configuration, returning errors that carry issue paths and messages only — never values. Around it sit the developer-experience pieces: SEO descriptors rendered identically on client and server, structured observability with deep secret redaction, a scaffolder that generates a workspace app from the dogfooded template, and the AI wrapper package apps consume.',
     capabilityNames: [

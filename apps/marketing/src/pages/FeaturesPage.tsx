@@ -32,9 +32,9 @@ export default function FeaturesPage() {
           Everything a web app needs, in the box
         </h1>
         <p className="landing-tagline">
-          Six areas, one per page — each renders its slice of the framework’s committed
-          capability inventory in visitor language, with the shipped package and the suite
-          that proves it. If a capability is not in the inventory, it is not claimed here.
+          Six areas, one per page — each renders its slice of the framework’s committed capability
+          inventory in visitor language, with the shipped package and the suite that proves it. If a
+          capability is not in the inventory, it is not claimed here.
         </p>
       </header>
 
@@ -86,9 +86,9 @@ export default function FeaturesPage() {
           </div>
         ))}
         <p className="mkt-more">
-          The source of truth is <code className="mono">docs/FULL-STACK-INVENTORY.md</code> in
-          the repo — dispositions, spike evidence and the capabilities deliberately not
-          adopted are all recorded there.
+          The source of truth is <code className="mono">docs/FULL-STACK-INVENTORY.md</code> in the
+          repo — dispositions, spike evidence and the capabilities deliberately not adopted are all
+          recorded there.
         </p>
       </section>
 

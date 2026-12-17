@@ -24,10 +24,16 @@ export default function FinalCta() {
           target="_blank"
           rel="noreferrer"
         >
-          Katalyst on GitHub <span className="mkt-button-arrow" aria-hidden="true">→</span>
+          Katalyst on GitHub{' '}
+          <span className="mkt-button-arrow" aria-hidden="true">
+            →
+          </span>
         </a>
         <a className="mkt-button mkt-button-ghost" href="/docs">
-          Read the docs <span className="mkt-button-arrow" aria-hidden="true">→</span>
+          Read the docs{' '}
+          <span className="mkt-button-arrow" aria-hidden="true">
+            →
+          </span>
         </a>
       </p>
     </section>

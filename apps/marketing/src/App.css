@@ -903,7 +903,8 @@ code,
   opacity: 0.65;
   padding: 0.35rem 0.85rem;
   text-decoration: none;
-  transition: opacity var(--transition-duration-micro) var(--ease-arrival),
+  transition:
+    opacity var(--transition-duration-micro) var(--ease-arrival),
     background var(--transition-duration-micro) var(--ease-arrival);
 }
 
@@ -928,7 +929,8 @@ code,
 .mkt-button {
   position: relative;
   overflow: hidden;
-  transition: transform var(--transition-duration-micro) var(--ease-arrival),
+  transition:
+    transform var(--transition-duration-micro) var(--ease-arrival),
     box-shadow var(--transition-duration-micro) var(--ease-arrival);
 }
 
@@ -1159,13 +1161,16 @@ code,
   transition: padding var(--transition-duration-micro) var(--ease-arrival);
 }
 
-.mkt-index-rows li:last-child .mkt-index-row,
 .mkt-next .mkt-index-row {
   border-bottom: 1px solid rgba(28, 192, 93, 0.3);
 }
 
 .mkt-index-row:hover {
   padding-left: 0.9rem;
+}
+
+.mkt-index-rows li:last-child .mkt-index-row {
+  border-bottom: 1px solid rgba(28, 192, 93, 0.3);
 }
 
 .mkt-index-num {
@@ -1227,7 +1232,7 @@ code,
   font-size: clamp(44px, 6vw, 100px);
   font-weight: 700;
   letter-spacing: -0.02em;
-  line-height: 1.0;
+  line-height: 1;
   margin: 0 0 0.75rem;
 }
 
@@ -1238,28 +1243,32 @@ code,
 .showcase-stage {
   background-image:
     radial-gradient(rgba(28, 192, 93, 0.16) 1px, transparent 1.4px),
-    linear-gradient(#1cc05d, #1cc05d),
-    linear-gradient(#1cc05d, #1cc05d),
-    linear-gradient(#1cc05d, #1cc05d),
-    linear-gradient(#1cc05d, #1cc05d),
-    linear-gradient(#1cc05d, #1cc05d),
-    linear-gradient(#1cc05d, #1cc05d),
-    linear-gradient(#1cc05d, #1cc05d),
-    linear-gradient(#1cc05d, #1cc05d);
+    linear-gradient(#1cc05d, #1cc05d), linear-gradient(#1cc05d, #1cc05d),
+    linear-gradient(#1cc05d, #1cc05d), linear-gradient(#1cc05d, #1cc05d),
+    linear-gradient(#1cc05d, #1cc05d), linear-gradient(#1cc05d, #1cc05d),
+    linear-gradient(#1cc05d, #1cc05d), linear-gradient(#1cc05d, #1cc05d);
   background-position:
     0 0,
-    0.6rem 0.6rem, 0.6rem 0.6rem,
-    right 0.6rem top 0.6rem, right 0.6rem top 0.6rem,
-    0.6rem bottom 0.6rem, 0.6rem bottom 0.6rem,
-    right 0.6rem bottom 0.6rem, right 0.6rem bottom 0.6rem;
-  background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat,
-    no-repeat, no-repeat;
+    0.6rem 0.6rem,
+    0.6rem 0.6rem,
+    right 0.6rem top 0.6rem,
+    right 0.6rem top 0.6rem,
+    0.6rem bottom 0.6rem,
+    0.6rem bottom 0.6rem,
+    right 0.6rem bottom 0.6rem,
+    right 0.6rem bottom 0.6rem;
+  background-repeat:
+    repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
   background-size:
     22px 22px,
-    26px 2px, 2px 26px,
-    26px 2px, 2px 26px,
-    26px 2px, 2px 26px,
-    26px 2px, 2px 26px;
+    26px 2px,
+    2px 26px,
+    26px 2px,
+    2px 26px,
+    26px 2px,
+    2px 26px,
+    26px 2px,
+    2px 26px;
 }
 
 .showcase-sticky::before {
