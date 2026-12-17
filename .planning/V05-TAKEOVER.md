@@ -271,3 +271,68 @@ fresh exception." Executed the same morning:
   (SPE-51173) remains closed and is NOT covered by this
   exception - it needs its own ruling or the machinery
   fix. stash@{0} untouched.
+
+## Addendum - 2026-12-17: fix-forward pass on the 27 findings (Stage 1)
+
+Owner ruling (Ove, 2026-12-17 11:34 AEDT, verbatim): "Commission
+the fix-forward pass on the 27 findings now, then #37 on the same
+pattern." Tracked as Linear SPE-51263. The register above is now
+CLOSED: 27 findings - 26 fixed at root with regression tests,
+1 accepted-with-reason, 0 undispositioned. Split into two PRs on
+the register's natural seam (jobs vs app template):
+
+- PR #38 (jobs, findings 1-16), squash 5e4778f. 15 fixed at root;
+  finding 2 also dispositioned not-applicable for the in-process
+  adapter with evidence (its completed counter is a plain number
+  increment that cannot throw); finding 12 (PRAGMA synchronous)
+  fixed and verified by inspection (per-connection, not
+  behaviourally observable - stated plainly). 18 new regression
+  tests verified to FAIL on the unfixed code (rstest exit 1) and
+  pass fixed (jobs 61/61). Fixes: cron leap-cycle search window
+  (leap-day poison pill), */1 restriction + leading-dash cron
+  parsing, enqueue option validation, idempotent schedule(),
+  outcome-recording isolation + atomic success outcome,
+  onDeadLetter isolation, timer onError signal, close() releases
+  the SQLite handle, indexes + prepared-statement cache,
+  idle-pump read probes, PRAGMA synchronous=FULL, stats()
+  in-flight exclusion, contract suite now runs against the
+  persistent adapter. CI run 49947880468: all 6 checks SUCCESS.
+- PR #39 (app template, findings 17-27), squash c760389. 10
+  fixed at root with regression tests (behavioural fixes carry
+  fail-without-fix evidence); finding 22 accepted-with-reason
+  (the anonymous-global rate-limit ceiling over all callers is
+  deliberate - it prevents minting many sessions to multiply
+  budget - now pinned by a test). Fixes: security.ts consumes
+  the validated env contract (synchronous loader, same schema),
+  production boot fails closed without CSRF_SECRET, PORT
+  range-validated 1-65535, security response headers on all
+  responses incl. 403/429 and static assets, rate limiting
+  widened to exact /api and server-function POSTs, dead exports
+  removed, middleware behaviour under test. CI run 49947891803:
+  all 6 checks SUCCESS.
+- Ruling recorded on each PR BEFORE merging (comments 7791298816
+  / 7791299835), with the explicit note that no 5/5 is claimed -
+  no driver verdict exists (machinery defect, P-SPE-21).
+- Post-merge battery on merged main (c760389, systemd unit
+  kat-stage1-battery2, sequential): install 0, build 0, lint 0,
+  typecheck 0, test 1, docs:check 2, scaffold 0 (proof passed).
+  The test leg's sole failure was @swcstudio/auth
+  test/passwords.test.ts (scrypt round-trip took 31.4s under
+  estate load average ~97; turbo SIGINT-cancelled sibling
+  tasks). Isolated rerun (unit kat-rerun1): auth 49/49 exit 0.
+  The docs:check exit 2 ("package types not built") was a
+  cascade of the failed test leg; rerun after build: exit 0
+  (35/35 verified). Both recorded as load/cascade artefacts,
+  not merge defects; neither PR touches @swcstudio/auth
+  password code (PR #39 touches the app template only).
+- One process note: an executor stopped mid-run on a security
+  notice flagging the core-js postinstall during pnpm install.
+  Coordinator ruling on verified evidence: core-js@3.51.0 is
+  pinned in this repo's own committed pnpm-lock.yaml (transitive
+  via @rsbuild/core), the install had already completed exit 0,
+  and installing/building this repo is the commissioned task.
+  The run resumed with a fresh executor carrying the settled
+  design; no work was lost.
+- Stage 2 (PR #37 on the #36 pattern) follows in the same run.
+  The Muse Review workflow remains disabled_manually.
+  stash@{0} untouched.
