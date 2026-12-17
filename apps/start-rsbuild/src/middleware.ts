@@ -1,5 +1,6 @@
 import { createObservability } from '@swcstudio/observability'
 import { createMiddleware } from '@tanstack/react-start'
+import { applySecurityHeaders } from './security-headers'
 
 const { logger } = createObservability()
 
@@ -30,6 +31,60 @@ export const requestContextMiddleware = createMiddleware({ type: 'request' }).se
   },
 )
 
+/**
+ * Security response headers (finding 19): applies the shared header
+ * set from ./security-headers to every response. Ordered inside
+ * requestContextMiddleware and outside the rate-limit/CSRF
+ * middleware in src/start.ts, so short-circuited 403/429 responses
+ * carry the headers too.
+ */
+export const securityHeadersMiddleware = createMiddleware({ type: 'request' }).server(
+  async ({ next, request }) => {
+    const result = await next()
+    applySecurityHeaders(result.response.headers, request)
+    return result
+  },
+)
+
+/**
+ * Pure minting predicate (extracted for tests, finding 24): CSRF and
+ * visitor cookies are minted only on successful (2xx) safe-method
+ * responses to non-Bearer callers.
+ */
+export function shouldMintCsrfCookies(input: {
+  method: string
+  status: number
+  isBearer: boolean
+}): boolean {
+  const method = input.method.toUpperCase()
+  return (
+    (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') &&
+    input.status >= 200 &&
+    input.status < 300 &&
+    !input.isBearer
+  )
+}
+
+/**
+ * Pure rate-limit scope predicate (extracted for tests, finding 24;
+ * widened per finding 23): `/api` exactly and `/api/*`, plus
+ * server-function calls under `/_serverFn/` (the base confirmed in
+ * @tanstack/start-server-core's createStartHandler) with a
+ * state-changing method. Previously only the `/api/` prefix matched,
+ * leaving exact `/api` and server-function POSTs unthrottled.
+ */
+export function rateLimitApplies(request: Request): boolean {
+  const { pathname } = new URL(request.url)
+  if (pathname === '/api' || pathname.startsWith('/api/')) {
+    return true
+  }
+  if (pathname.startsWith('/_serverFn/')) {
+    const method = request.method.toUpperCase()
+    return method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS'
+  }
+  return false
+}
+
 // Security middleware (v0.5.0): policy lives in ./security, loaded lazily so
 // server-only imports never enter the client bundle.
 export const csrfMiddleware = createMiddleware({ type: 'request' }).server(
@@ -59,14 +114,11 @@ export const csrfMiddleware = createMiddleware({ type: 'request' }).server(
         (
           result.response.headers as Headers & { getSetCookie?: () => Array<string> }
         ).getSetCookie?.() ?? []
-      ).map((cookie) => cookie.split('=', 1)[0]!.trim()),
+      )
+        .map((cookie) => cookie.split('=', 1)[0]?.trim())
+        .filter((name): name is string => name !== undefined),
     )
-    if (
-      (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') &&
-      result.response.status >= 200 &&
-      result.response.status < 300 &&
-      !isBearer
-    ) {
+    if (shouldMintCsrfCookies({ method, status: result.response.status, isBearer })) {
       const { sessionKey, visitorCookieId } = await csrfSessionKeyForMint(request)
       const secure =
         new URL(request.url).protocol === 'https:' || process.env.NODE_ENV === 'production'
@@ -95,8 +147,7 @@ export const csrfMiddleware = createMiddleware({ type: 'request' }).server(
 export const rateLimitMiddleware = createMiddleware({ type: 'request' }).server(
   async ({ next, request }) => {
     const { checkApiRateLimit, rateLimitHeaders } = await import('./security')
-    const path = new URL(request.url).pathname
-    if (!path.startsWith('/api/')) {
+    if (!rateLimitApplies(request)) {
       return next()
     }
     const result = await checkApiRateLimit(request)
