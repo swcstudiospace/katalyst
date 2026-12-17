@@ -111,3 +111,95 @@ describe('timer mode', () => {
     await queue.close()
   })
 })
+
+describe('fix-forward: in-process regressions', () => {
+  it('rejects invalid enqueue options instead of poisoning the job (F4)', async () => {
+    const queue = createJobQueue({ clock: createFakeClock() })
+    queue.register('known', () => {})
+    await expect(queue.enqueue('known', {}, { maxAttempts: 0 })).rejects.toMatchObject({
+      code: 'invalid_options',
+    })
+    await expect(queue.enqueue('known', {}, { maxAttempts: Number.NaN })).rejects.toMatchObject({
+      code: 'invalid_options',
+    })
+    await expect(queue.enqueue('known', {}, { delayMs: Number.NaN })).rejects.toMatchObject({
+      code: 'invalid_options',
+    })
+    await expect(queue.enqueue('known', {}, { delayMs: -1 })).rejects.toMatchObject({
+      code: 'invalid_options',
+    })
+    await expect(queue.enqueue('known', {}, { backoffMs: -5 })).rejects.toMatchObject({
+      code: 'invalid_options',
+    })
+    expect(() => queue.schedule('known', '* * * * *', {}, { maxAttempts: 0 })).toThrow(JobError)
+    await queue.close()
+  })
+
+  it('schedule() is idempotent for an identical registration (F5)', async () => {
+    const clock = createFakeClock(new Date(2026, 0, 5, 10, 0, 30).getTime())
+    const queue = createJobQueue({ clock })
+    const seen: Array<string> = []
+    queue.register('tick', () => {
+      seen.push('tick')
+    })
+    queue.schedule('tick', '* * * * *', {})
+    queue.schedule('tick', '* * * * *', {})
+    clock.advance(60_000)
+    await queue.drain()
+    expect(seen).toEqual(['tick'])
+    await queue.close()
+  })
+
+  it('a throwing onDeadLetter callback does not break the drain (F6)', async () => {
+    const queue = createJobQueue({
+      clock: createFakeClock(),
+      onDeadLetter: () => {
+        throw new Error('host callback boom')
+      },
+    })
+    const seen: Array<string> = []
+    queue.register('doomed', () => {
+      throw new Error('always fails')
+    })
+    queue.register('after', () => {
+      seen.push('after')
+    })
+    await queue.enqueue('doomed', {}, { maxAttempts: 1 })
+    await queue.enqueue('after', {})
+    await expect(queue.drain()).resolves.toBeUndefined()
+    expect(queue.deadLetters()).toHaveLength(1)
+    expect(seen).toEqual(['after'])
+    await queue.close()
+  })
+
+  it('schedule() after close throws queue_closed like the persistent adapter (F7)', async () => {
+    const queue = createJobQueue({ clock: createFakeClock() })
+    queue.register('known', () => {})
+    await queue.close()
+    expect(() => queue.schedule('known', '* * * * *', {})).toThrow(
+      expect.objectContaining({ code: 'queue_closed' }),
+    )
+  })
+
+  it('timer mode reports pump-level failures through onError (F8)', async () => {
+    const errors: Array<unknown> = []
+    const queue = createJobQueue({
+      pollMs: 10,
+      onError: (error) => {
+        errors.push(error)
+      },
+    })
+    queue.register('loop', async () => {
+      await queue.enqueue('loop', {})
+    })
+    await queue.enqueue('loop', {})
+    queue.start()
+    const deadline = Date.now() + 8000
+    while (errors.length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    await queue.close()
+    expect(errors.length).toBeGreaterThan(0)
+    expect(errors[0]).toMatchObject({ code: 'drain_limit_exceeded' })
+  })
+})
