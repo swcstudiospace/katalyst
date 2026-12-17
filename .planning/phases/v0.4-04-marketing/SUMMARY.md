@@ -180,3 +180,28 @@ unblocked.
   outputs. Sequential, all green.
 - **Tracking:** SPE-47617, SPE-47637, SPE-47638 → Done.
   SPE-47639 stays In Progress, blocked on the billing fix.
+
+## Deploy close-out (2026-12-17, SPE-47639 / SPE-51271)
+
+- **Deploy landed.** The billing block is gone with the retired
+  swcstudiospace account; the site is live at
+  https://katalyst-marketing.vercel.app (project
+  `katalyst-marketing`, team spectrumwebco1). Full record:
+  `DEPLOY-RECORD.md` in this directory. SPE-47639 → Done.
+- **Endpoint defect found live, fixed under SPE-51271.**
+  `POST /api/subscribe` returned 500 on the live deployment:
+  `api/subscribe.ts` imported the shared schema extensionless
+  (`../src/lib/subscribeSchema`), which Node ESM cannot resolve.
+  The app typecheck never saw it: the app tsconfig inherits the
+  EMP base config's `moduleResolution: Bundler`, under which the
+  extensionless specifier is legal, while the `api/` directory
+  is compiled and run by Vercel as Node ESM — never bundled.
+  Fix: the explicit `.js` specifier, plus a NodeNext compile
+  gate for the api directory (`apps/marketing/tsconfig.api.json`)
+  wired into the package `typecheck` script, so CI now compiles
+  the function under the resolution rules it actually runs
+  under. The held `vercel.json` rewrite-syntax fix (already live
+  in the deployment) is committed in the same PR.
+- **Remaining from the runbook:** the Vercel WAF rate-limit
+  rule for /api/subscribe and the LIVE_URL browser-proof run,
+  both at the SPE-51271 redeploy.

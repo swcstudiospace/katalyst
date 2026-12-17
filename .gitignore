@@ -26,3 +26,5 @@ apps/reference/.uploads/
 
 # Generated review artifacts: never track (stale verdict replay risk)
 .muse-review-artifacts/
+.vercel
+.env*
