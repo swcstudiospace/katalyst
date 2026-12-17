@@ -140,3 +140,134 @@ exception." Executed the same morning:
   defect is unchanged and still belongs to P-SPE-21. PRs #36
   and #37 remain closed with NO owner exception. stash@{0}
   untouched.
+
+## Addendum - 2026-12-17: PR #36 merged under fresh owner exception
+
+Owner ruling (Ove, 2026-12-17 09:34 AEDT, verbatim): "Run the
+independent review pass on #36, then merge on receipts under a
+fresh exception." Executed the same morning:
+
+- Reopen + rebase: GitHub refused to reopen the PR while its
+  head branch had been force-pushed (REST 422); the branch was
+  reset to the recorded head e97d482, force-pushed, the PR
+  reopened, then reset to the rebased head and force-pushed
+  while open. Rebase onto d941514 + 00ee070 was clean - zero
+  conflicts, 12 commits replayed. Pre-existing Omp-era review
+  threads on #36: none (no reviews, no inline threads; only
+  the owner's serialisation comment) - the register below is
+  the first findings disposition on record for this PR.
+- Independent review pass (coordinator full-diff pass plus
+  independent subagent reviewers: an auth-security reviewer
+  for packages/auth, and jobs/app reviewers for
+  packages/jobs + apps/start-rsbuild). Register posted as PR
+  comment 7789681664. 16 findings dispositioned BEFORE the
+  merge: 15 fixed at root with regression tests, 1 contested
+  and accepted with reason (A-9, rate-limiter LRU-eviction
+  default - documented trade-off, secure mode enabled in the
+  app template for session keys), 0 undispositioned. The two
+  High findings were in the SQLite persistent queue: cron
+  firing not atomic across processes (fixed 7fa0584: whole
+  firing pass in one BEGIN IMMEDIATE) and delete-on-claim
+  silently losing jobs whose outcome was never recorded
+  (fixed cf48f75: claim is now a 30s lease, row deleted only
+  when its outcome is recorded). Both regression tests were
+  verified to fail on the unfixed code. Auth hardening in
+  afc804f: OIDC nonce support, typ check, https-only issuer/
+  jwks (localhost excepted), required iat, static error
+  messages + token size bound, CSRF 16-char secret minimum,
+  RBAC fail-closed on unregistered resource types, principal
+  roles copied, plus ES256/HS256 and tamper-path test pins.
+  Format + tracked-scratch cleanup in 94d86b8.
+- Final head cf48f75. Local battery (separate sequential
+  turbo invocations, systemd unit): build 0, lint 0,
+  typecheck 0, test 0 (@swcstudio/auth 49/49,
+  @swcstudio/jobs 36/36). CI run 49933049836: all 6 checks
+  SUCCESS. Open review threads: 0 (GraphQL). PR state
+  MERGEABLE / CLEAN.
+- Fresh exception recorded BEFORE merging: PR comment
+  7789696083 and Linear SPE-51172 comment
+  2287db54-ac8c-4890-8a9e-f6580f5c4ef8 (ruling verbatim,
+  register link, receipts, explicit no-5/5; scope = PR #36
+  only). MERGED: squash commit
+  29524fb (2026-12-16T23:52:48Z). Receipt comments: merge
+  7789740179, post-merge battery 7790435645.
+- Post-merge battery on merged main (29524fb, systemd units
+  katalyst-v05-pm36 / -pm36b / -react-rerun): install 0,
+  build 0, lint 0, typecheck 0, docs:check 0 (35/35),
+  scaffold proof 0. Test leg: cached run exit 0; forced
+  uncached run exit 1 with ONE failure -
+  @swcstudio/react tests/multithreading.test.tsx (Suspense
+  error-boundary case timed out waiting for a WASM kernel
+  failure to surface). Assessed as a pre-existing timing
+  flake, same family as the pool.test.ts:124 flake recorded
+  for PR #35: the merge diff touches 0 files in
+  packages/react and packages/multithreading, CI ran this
+  suite green on the code-identical branch tree, and
+  isolated reruns on identical merged-main code went
+  1 fail / 1 pass. Recorded, not fixed forward.
+- Late-arriving reviewer reports (owed a follow-up pass):
+  the full written reports of the jobs/app reviewers reached
+  the coordinator only after the merge executed (runtime
+  delivery delay; their High findings HAD arrived in time
+  and are B-1/B-2 above). The full reports contain further
+  Medium/Low findings that were NOT dispositioned in the
+  pre-merge register and are NOT fixed. They are recorded
+  here so nothing is silently dropped; a follow-up
+  disposition pass (fix-forward PR) is owed, at Ove's
+  direction: (1) cron leap-day poison pill - nextCronTime's
+  366-day search throws no_next_time inside the firing
+  transaction, so after a Feb-29 schedule fires, every
+  drain throws and timer mode swallows it silently;
+  schedule() itself throws for a Feb-29 expression created
+  >366 days before a leap day. (2) #execute conflates
+  outcome-recording errors with handler failure (success
+  DELETE + completed counter in one try; a counter throw
+  retries/dead-letters a succeeded job). (3) enqueue()
+  throws synchronously on #insertJob DB errors instead of
+  rejecting. (4) EnqueueOptions unvalidated (NaN/0/negative
+  maxAttempts, backoffMs, delayMs; NaN run_at binds NULL).
+  (5) schedule() not idempotent - duplicate schedule rows
+  accumulate across restarts (coordinator note: both
+  adapters' contracts allow duplicate names; persistence
+  makes it cumulative). (6) A throwing onDeadLetter
+  callback breaks the drain. (7) In-process schedule()
+  lacks the persistent adapter's queue_closed check.
+  (8) Timer mode swallows pump-level errors with no signal.
+  (9) close() never releases the SQLite handle (only
+  dispose() does). (10) No indexes on jobs/schedules and
+  no prepared-statement reuse. (11) Idle pumps take
+  BEGIN IMMEDIATE write transactions every tick.
+  (12) PRAGMA synchronous never set (WAL NORMAL durability
+  caveat vs the header's framing). (13) Success outcome
+  not atomic (DELETE + counter separate) and stats()
+  double-counts a leased in-flight job. (14) Cron DOM/DOW:
+  */1 counts as restricted, misfiring the OR rule.
+  (15) Cron parseField accepts a leading-dash field (-5
+  parses as range 0-5). (16) The shared jobs contract
+  suite never runs against the persistent adapter.
+  (17) security.ts reads process.env directly with silent
+  coercions, bypassing the validated env contract; module
+  imports evaluate before loadServerEnv() runs.
+  (18) CSRF_SECRET optional in production (per-boot random
+  fallback, warn only). (19) No security response headers
+  (CSP/HSTS/nosniff/frame/Referrer-Policy) anywhere in the
+  app template. (20) authenticatedSessionKey() swallows
+  auth-store errors silently. (21) csrfSessionKey and
+  csrfChallengeApplies are exported but unused/dead.
+  (22) The anonymous-global limiter caps ALL callers
+  including authenticated ones (one reviewer read this as
+  intended ceiling behaviour - contested between
+  reviewers). (23) Rate limiting matches only the /api/
+  prefix; exact /api and server-function POSTs are
+  unthrottled. (24) Middleware behaviour (minting rules,
+  429 path, ordering, env schema) is untested.
+  (25) Three biome noNonNullAssertion warnings in
+  security.ts/middleware.ts. (26) security.ts header
+  comment contradicts the XFF implementation (leftmost vs
+  rightmost). (27) env PORT validation accepts 0 and
+  >65535.
+- The Muse Review workflow remains disabled_manually;
+  the machinery defect is unchanged (P-SPE-21). PR #37
+  (SPE-51173) remains closed and is NOT covered by this
+  exception - it needs its own ruling or the machinery
+  fix. stash@{0} untouched.

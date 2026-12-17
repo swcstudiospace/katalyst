@@ -780,3 +780,38 @@ any owner exception, and the Muse Review machinery defect
 produce a verdict either. The review workflow remains
 disabled. SPE-47639 (Vercel deploy) and the social-preview
 upload remain with Ove alone.
+
+## Current position - 2026-12-17 (v0.5.0 PR #36 merged)
+
+PR #36 (server adapters: SQLite persistent jobs, auth
+OIDC/RBAC/CSRF/rate-limit) is MERGED to main as squash
+commit 29524fb, under Ove's fresh owner exception of
+2026-12-17 09:34 AEDT (Run the independent review pass on
+
+## Current position - 2026-12-17 (v0.5.0 PR #36 merged)
+
+PR #36 (server adapters: SQLite persistent jobs, auth
+OIDC/RBAC/CSRF/rate-limit) is MERGED to main as squash
+commit 29524fb, under Ove's fresh owner exception of
+2026-12-17 09:34 AEDT ("Run the independent review pass on
+#36, then merge on receipts under a fresh exception") -
+recorded on the PR (comment 7789696083) and on SPE-51172
+(comment 2287db54) before merging; no 5/5 is claimed. The
+independent review pass (register: PR comment 7789681664)
+dispositioned 16 findings: 15 fixed at root with regression
+tests (including both Highs in the SQLite queue - cron
+firing atomicity and the claim-lease rework), 1 contested
+accepted-with-reason. CI run 49933049836 on final head
+cf48f75 is all-green (6/6); post-merge battery on main all
+exit 0 except a pre-existing @swcstudio/react timing flake
+in the forced test leg (untouched package; isolated reruns
+1 fail / 1 pass; defect note in V05-TAKEOVER.md). The full
+jobs/app reviewer reports arrived after the merge and carry
+further undispositioned Medium/Low findings, recorded in
+V05-TAKEOVER.md as an owed follow-up disposition pass.
+SPE-51172 is Done. Remaining in v0.5: PR #37 (engine scene,
+SPE-51173) - still closed, NOT covered by any exception;
+its next move is Ove's (a fresh per-PR ruling on the #36
+pattern, or the P-SPE-21 machinery fix). The review
+workflow remains disabled. SPE-47639 (Vercel deploy) and
+the social-preview upload remain with Ove alone.

@@ -374,8 +374,12 @@ all-green CI + no open review threads, no owner exception.
 Sole deviation: PR #35 merged 2026-12-17 under a documented
 owner exception (Ove, 2026-12-17 08:15 AEDT) after the review
 machinery proved unable to produce a terminal verdict (see
-V05-TAKEOVER.md); no 5/5 is claimed for it. PRs #36 and #37
-remain under the original rule - no exception covers them.
+V05-TAKEOVER.md); no 5/5 is claimed for it. Second deviation:
+PR #36 merged 2026-12-17 under a FRESH owner exception (Ove,
+2026-12-17 09:34 AEDT) after an independent review pass
+created the findings register it never had; no 5/5 is
+claimed for it either. PR #37 remains under the original
+rule - no exception covers it.
 
 - PR #35 - data adapters: Postgres, S3 and Redis production
   adapters for @swcstudio/db, @swcstudio/storage and
@@ -385,9 +389,19 @@ remain under the original rule - no exception covers them.
   on main all exit 0 except one pre-existing multithreading
   progress-callback flake in the test leg (untouched package,
   15/15 on isolated reruns - recorded in V05-TAKEOVER.md).
-- PR #36 - server adapters. Closed unmerged for serialisation;
-  next in line now that #35 has merged, but it carries NO
-  owner exception and the review machinery is unchanged.
+- PR #36 - server adapters: jobs SQLite persistence, auth
+  OIDC/RBAC/CSRF/rate-limit. MERGED 2026-12-17 under the
+  fresh owner exception, squash commit 29524fb; independent
+  review pass register on the PR (comment 7789681664): 16
+  findings, 15 fixed at root with regression tests, 1
+  contested accepted-with-reason; CI run 49933049836 all 6
+  checks SUCCESS on final head cf48f75; post-merge battery
+  on main all exit 0 except one pre-existing @swcstudio/react
+  timing flake in the forced test leg (untouched package,
+  isolated reruns 1 fail / 1 pass - recorded in
+  V05-TAKEOVER.md, which also records further undispositioned
+  Medium/Low findings from late-arriving reviewer reports,
+  owed a follow-up pass).
 - PR #37 - Engine scene. Closed unmerged for serialisation;
   reopens after #36 merges.
 
