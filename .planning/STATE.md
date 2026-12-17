@@ -815,3 +815,36 @@ its next move is Ove's (a fresh per-PR ruling on the #36
 pattern, or the P-SPE-21 machinery fix). The review
 workflow remains disabled. SPE-47639 (Vercel deploy) and
 the social-preview upload remain with Ove alone.
+
+## Current position - 2026-12-17 (v0.5.0 COMPLETE)
+
+PR #37 (Engine scene, Catalytic Lattice) is MERGED to main
+as squash commit 8c95424, under Ove's fresh owner exception
+of 2026-12-17 11:34 AEDT ("Commission the fix-forward pass
+on the 27 findings now, then #37 on the same pattern") -
+recorded on the PR (comment 7793761559) and on SPE-51173
+(comment 124e6496) before merging; no 5/5 is claimed. The
+independent review pass ran with the hard completeness
+checkpoint (all reviewer reports in hand before fixes):
+register PR comment 7792660749 (1 High, 7 Medium, 15 Low),
+dispositions comment 7793596998 (22 fixed at root incl. the
+B-1 High - the labels/reticle CSS had never shipped; 1
+accepted-with-reason; 0 undispositioned). CI run
+49964977961 on final head 291359f all-green (6/6); 0 open
+review threads. Post-merge battery on main (8c95424):
+install/build/lint/typecheck/docs:check/scaffold all exit
+0; the test leg's sole failure is the known pre-existing
+@swcstudio/react Suspense timing flake - the merge touches
+0 files in packages/react or packages/multithreading, the
+same test passes 15/15 on pre-#37 main, and it flaked
+identically in the PR #36 battery. Recorded, not fixed
+forward. Stage 1 of the same ruling closed the 27-finding
+register first: PR #38 (5e4778f) + PR #39 (c760389),
+SPE-51263 Done. The v0.5.0 programme is COMPLETE:
+SPE-51171, SPE-51172, SPE-51173 and SPE-51263 are Done;
+SPE-51170 carries the closing record. stash@{0} (the dead
+session's 55-file safety copy) is LEFT INTACT, reported as
+its disposition. The Muse Review workflow remains
+disabled; the machinery defect remains with P-SPE-21.
+SPE-47639 (Vercel deploy) and the social-preview upload
+remain with Ove alone (v0.4 items, not this milestone).

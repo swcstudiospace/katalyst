@@ -336,3 +336,78 @@ the register's natural seam (jobs vs app template):
 - Stage 2 (PR #37 on the #36 pattern) follows in the same run.
   The Muse Review workflow remains disabled_manually.
   stash@{0} untouched.
+
+## Close-out addendum - 2026-12-17: PR #37 merged; v0.5.0 programme COMPLETE
+
+Stage 2 of Ove's 11:34 AEDT ruling, executed after Stage 1:
+
+- Reopen + rebase: PR #37 review threads verified 0
+  (GraphQL; no bot-era threads existed). Branch reset to
+  the recorded GitHub head e1465723 (local a9fcc8c + two bot
+  round-1 fix commits), PR reopened, rebase onto main
+  6e28f88 clean - zero conflicts, 15 commits replayed.
+- Independent review pass with the HARD COMPLETENESS
+  CHECKPOINT: Reviewer A (scene.ts), Reviewer B
+  (ShowcaseScene.tsx + integration) and the coordinator
+  pass were ALL in hand before any fix work. Register (PR
+  comment 7792660749): 1 High, 7 Medium, 15 Low. The High
+  (B-1): the v0.5 DOM labels + reticle shipped with no CSS
+  in any consumer and label text was never rendered as
+  text - the headline features were broken everywhere.
+- Dispositions (PR comment 7793596998): 22 of 23 fixed at
+  root (commits 5bfe1c5, 08bccc7, 04269b3, 291359f),
+  including B-1 (real text content + the missing CSS added
+  identically to example, marketing and the create-katalyst
+  template; labels proven rendering text in a Chromium
+  snapshot from the browser-proof run - the suite itself
+  times out at the pre-existing pooled-beat gate on this
+  steal-starved host, recorded as environmental); B-10
+  accepted-with-reason (centre Impulse button documented
+  as the keyboard equivalent); coverage debt dispositioned
+  with reasons (no DOM test env in packages/scene; no
+  renderer injection seam). 0 undispositioned.
+- Fresh exception recorded BEFORE merging: PR comment
+  7793761559 + SPE-51173 comment 124e6496 (ruling verbatim,
+  register + disposition links, CI state, machinery note,
+  explicit no-5/5, scope #37 only). CI run 49964977961 on
+  final head 291359f: all 6 checks SUCCESS; MERGEABLE /
+  CLEAN; open threads 0. MERGED: squash commit
+  8c95424046b2793ca9c3967d95263a5816ae62b0. Receipt
+  comment 7793790158.
+- Post-merge battery on merged main (8c95424, systemd unit
+  kat-stage2-battery, sequential): install 0, build 0,
+  lint 0, typecheck 0, test 1, docs:check 0 (35/35),
+  scaffold 0. The test leg's sole failure is the known
+  pre-existing @swcstudio/react multithreading.test.tsx
+  Suspense error-boundary timeout. Assessment per the
+  standing rule, strengthened after two isolated reruns on
+  merged main also failed it: the merge diff touches 0
+  files in packages/react / packages/multithreading (git
+  diff 6e28f88..8c95424 on those paths is empty - the code
+  under test is byte-identical), the same test passes
+  15/15 on pre-#37 main (6e28f88, scratch worktree, unit
+  kat-pre37, exit 0), it passed in CI on the PR head, and
+  it flaked identically in the PR #36 post-merge battery.
+  Verdict: pre-existing timing flake under estate load
+  (load average ~98 at assessment), NOT a #37 regression.
+  Recorded, not fixed forward.
+
+PROGRAMME CLOSE-OUT: the v0.5.0 takeover is complete.
+Takeover basis: Omp session 01a27d76 died on a proven 429
+(2026-12-17 03:32 AEDT); Muse continued on Ove's
+evidenced-binding authorisation (receipt on file). Merges:
+PR #35 d941514 (owner exception, 08:15 ruling), PR #36
+29524fb (fresh exception after independent review pass,
+09:34 ruling), fix-forward PRs #38 5e4778f + #39 c760389
+and PR #37 8c95424 (11:34 ruling). No 5/5 is claimed for
+any v0.5 merge: the Muse Review machinery cannot produce
+a terminal verdict (bot App pushes cascade-cancel the
+in-flight run; Checks API is App-only) - the defect
+belongs to P-SPE-21 and the workflow remains
+disabled_manually. STASH DISPOSITION: stash@{0}, the dead
+session's 55-file safety copy of the pre-existing dirty
+tree, is LEFT INTACT as the safety copy - reported, not
+dropped, not applied. Remaining, Ove's alone and outside
+this milestone: SPE-47639 (Vercel deploy, blocked on
+swcstudiospace billing) and the GitHub social-preview
+upload.

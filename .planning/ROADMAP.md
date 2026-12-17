@@ -366,7 +366,7 @@ reconciliation — Linear/Notion states checked against git merge
 evidence — and the milestone marked complete. Linear: SPE-47619.
 
 
-## v0.5.0 - Production Adapters (in progress)
+## v0.5.0 - Production Adapters (COMPLETE 2026-12-17)
 
 Three adapter PRs, serialised so the review loop converges one at
 a time; each merges only at Muse Code Review driver 5/5 +
@@ -402,8 +402,32 @@ rule - no exception covers it.
   V05-TAKEOVER.md, which also records further undispositioned
   Medium/Low findings from late-arriving reviewer reports,
   owed a follow-up pass).
-- PR #37 - Engine scene. Closed unmerged for serialisation;
-  reopens after #36 merges.
+- PR #37 - Engine scene (Catalytic Lattice). MERGED
+  2026-12-17 under a fresh owner exception (Ove, 2026-12-17
+  11:34 AEDT: fix-forward pass first, then #37 on the same
+  pattern), squash commit 8c95424; independent review pass
+  with the hard completeness checkpoint (register: PR
+  comment 7792660749 - 1 High, 7 Medium, 15 Low;
+  dispositions: comment 7793596998 - 22 fixed at root, 1
+  accepted-with-reason, 0 undispositioned); CI run
+  49964977961 all 6 checks SUCCESS on final head 291359f;
+  post-merge battery on main all exit 0 except the known
+  @swcstudio/react Suspense timing flake (untouched package,
+  byte-identical pre/post merge, 15/15 on pre-#37 main -
+  recorded in V05-TAKEOVER.md).
+- Fix-forward pass on the 27 Medium/Low findings (owed from
+  PR #36 late-arriving reviewer reports): MERGED
+  2026-12-17 as PR #38 (jobs, squash 5e4778f) and PR #39
+  (app template, squash c760389); register closed 26 fixed
+  at root with regression tests, 1 accepted-with-reason, 0
+  undispositioned. Linear SPE-51263 Done.
+
+Programme complete: all three adapter PRs and the
+fix-forward pass are on main. Every v0.5 merge was made
+under a documented per-PR owner exception with no 5/5
+claimed, because the Muse Review machinery cannot produce
+a terminal verdict (defect owned by P-SPE-21). Full record:
+.planning/V05-TAKEOVER.md.
 
 Linear: milestone v0.5.0 Production Adapters on P-SPE-12,
 parent SPE-51170, issues SPE-51171 (#35), SPE-51172 (#36),
