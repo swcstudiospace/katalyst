@@ -43,7 +43,7 @@
     "start": "emp serve",
     "stat": "emp build --analyze",
     "test": "rstest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.api.json"
   },
   "type": "module",
   "version": "0.1.0"

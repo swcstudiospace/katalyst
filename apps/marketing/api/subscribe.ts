@@ -4,7 +4,7 @@
  * the Phase 1 server pattern in miniature: method check first,
  * then content-type, body-size and same-origin checks, then the
  * body validated against the SAME Standard Schema the browser
- * form uses (`../src/lib/subscribeSchema`, via
+ * form uses (`../src/lib/subscribeSchema.js`, via
  * `@swcstudio/validation`). Responses are structured JSON, and
  * errors carry issue paths and messages only — never submitted
  * values (the observability package's planted-secret rule).
@@ -33,7 +33,7 @@
  */
 
 import { issuePath, validate } from '@swcstudio/validation'
-import { subscribeSchema } from '../src/lib/subscribeSchema'
+import { subscribeSchema } from '../src/lib/subscribeSchema.js'
 
 interface SubscribeRequest {
   method?: string
