@@ -133,6 +133,14 @@ test('default page: pooled cube field, honest toggle, zero console errors', asyn
   await expect(page.getByTestId('scene-cubes')).toContainText('16,000')
   await expect(page.getByTestId('scene-pool-stats')).toContainText('submitted')
   await expect(page.getByTestId('scene-formation')).toContainText('orbit')
+
+  // DOM labels ship as real rendered text over the stage (B-1):
+  // the first label must be visible with non-empty text content —
+  // a label that exists only as a data attribute renders nothing.
+  const firstLabel = page.locator('.stage-label').first()
+  await expect(firstLabel).toBeVisible()
+  await expect(firstLabel).not.toHaveText('')
+  await expect(firstLabel).toContainText('catalyst core')
   await page.screenshot({ path: 'artifacts/scene-desktop-hero.png' })
 
   const poolSamples = await sampleStepMs(page, 6)
