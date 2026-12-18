@@ -66,7 +66,10 @@ function RootLayout() {
           rel="noreferrer"
           className="mkt-button mkt-button-primary mkt-header-cta"
         >
-          Docs <span className="mkt-button-arrow" aria-hidden="true">→</span>
+          Docs{' '}
+          <span className="mkt-button-arrow" aria-hidden="true">
+            →
+          </span>
         </a>
       </header>
       <Outlet />
@@ -84,9 +87,9 @@ function RootLayout() {
               <span className="brand-name">Katalyst</span>
             </span>
             <p>
-              Katalyst is built by Spectrum Web Co. This site is itself a Katalyst app — an EMP
-              + Rspack build from <code className="mono">apps/marketing</code> in the framework
-              repo, scene included.
+              Katalyst is built by Spectrum Web Co. This site is itself a Katalyst app — an EMP +
+              Rspack build from <code className="mono">apps/marketing</code> in the framework repo,
+              scene included.
             </p>
             <p className="mkt-social">
               <a
@@ -135,8 +138,7 @@ function RootLayout() {
           </nav>
         </div>
         <p className="mkt-footer-base mono">
-          Katalyst — Spectrum Web Co · EMP + Rspack · Deno · Built with the framework it
-          describes
+          Katalyst — Spectrum Web Co · EMP + Rspack · Deno · Built with the framework it describes
         </p>
       </footer>
       {isDevEnv ? <TanStackRouterDevtools /> : null}
