@@ -12,6 +12,8 @@
  * that nonce in `script-src`.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks'
+
 /** A fresh, unguessable CSP nonce (128 random bits, base64). */
 export function createCspNonce(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16))
@@ -28,16 +30,19 @@ export function contentSecurityPolicy(nonce?: string): string {
   return `default-src 'self'; script-src ${scriptSrc}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'`
 }
 
-// Request -> nonce, so the router factory (which runs inside the
-// request) reads the same nonce the security middleware advertises.
-const requestNonces = new WeakMap<Request, string>()
+// The nonce for the request being handled, scoped to the async context of
+// the security middleware's `next()`, so the router factory (which runs
+// inside it) reads the nonce the middleware advertises without relying on
+// Start passing the same Request object through. Outside a request there
+// is no store and no nonce.
+const requestNonce = new AsyncLocalStorage<string>()
 
-export function setRequestNonce(request: Request, nonce: string): void {
-  requestNonces.set(request, nonce)
+export function runWithRequestNonce<T>(nonce: string, fn: () => T): T {
+  return requestNonce.run(nonce, fn)
 }
 
-export function getRequestNonce(request: Request): string | undefined {
-  return requestNonces.get(request)
+export function getRequestNonce(): string | undefined {
+  return requestNonce.getStore()
 }
 
 export function applySecurityHeaders(headers: Headers, request: Request, nonce?: string): void {
