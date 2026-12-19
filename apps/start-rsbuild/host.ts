@@ -69,5 +69,8 @@ export async function fetchHandler(request: Request): Promise<Response> {
       return new Response('Not Found', { status: 404, headers })
     }
   }
+  // SSR responses are returned untouched: securityHeadersMiddleware already
+  // set a per-request nonce CSP on them, and re-applying the nonce-less
+  // asset policy here would block Start's inline hydration scripts.
   return serverEntry.fetch(request)
 }
