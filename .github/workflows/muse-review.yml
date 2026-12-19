@@ -68,6 +68,9 @@ jobs:
     name: Ultrathink Muse Review
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
+    # 120 minutes is more than 3x the longest of the last 100 runs (33 min; median
+    # 9, p95 21), including cap-10 fix loops; a hung run is cancelled instead of
+    # holding the PR's concurrency group for six hours.
     timeout-minutes: 120
     # The driver's write grants, job-scoped: push fix-loop commits, post the
     # verdict check run, arm auto-merge. Everything else stays read/none.
