@@ -49,6 +49,44 @@ export function resolveAsset(pathname: string): string | null {
   return join(clientDir, ...segments)
 }
 
+// An inline <script> (no src attribute): the code Start's SSR inlines.
+const inlineScript = /<script(?![^>]*\ssrc=)[^>]*>/i
+
+/**
+ * Security headers for a response that bypassed securityHeadersMiddleware.
+ * A response the middleware handled already carries its per-request nonce
+ * CSP; re-applying the nonce-less policy would block Start's inline
+ * hydration scripts, so it is returned untouched. Anything else (framework-
+ * level 404s, errors raised before the chain runs) gets the shared set with
+ * the nonce-less CSP, except HTML that holds inline scripts: no nonce can be
+ * retrofitted onto already-rendered markup without also admitting whatever
+ * script it contains, and `script-src 'self'` would block it, so that HTML
+ * gets every header but the CSP.
+ */
+export async function withFallbackSecurityHeaders(
+  response: Response,
+  request: Request,
+): Promise<Response> {
+  if (response.headers.has('content-security-policy')) {
+    return response
+  }
+  const headers = new Headers(response.headers)
+  applySecurityHeaders(headers, request)
+  let body: BodyInit | null = response.body
+  if (response.body !== null && headers.get('content-type')?.includes('text/html')) {
+    const bytes = await response.arrayBuffer()
+    if (inlineScript.test(new TextDecoder().decode(bytes))) {
+      headers.delete('content-security-policy')
+    }
+    body = bytes
+  }
+  return new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
+}
+
 export async function fetchHandler(request: Request): Promise<Response> {
   const { pathname } = new URL(request.url)
   const asset = resolveAsset(pathname)
@@ -70,20 +108,5 @@ export async function fetchHandler(request: Request): Promise<Response> {
       return new Response('Not Found', { status: 404, headers })
     }
   }
-  // A response securityHeadersMiddleware handled already carries its
-  // per-request nonce CSP; re-applying the nonce-less policy would block
-  // Start's inline hydration scripts, so it is returned untouched. Anything
-  // that bypassed the middleware chain (framework-level 404s, errors raised
-  // before the chain runs) has no CSP and gets the nonce-less set here.
-  const response = await serverEntry.fetch(request)
-  if (response.headers.has('content-security-policy')) {
-    return response
-  }
-  const headers = new Headers(response.headers)
-  applySecurityHeaders(headers, request)
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
-  })
+  return withFallbackSecurityHeaders(await serverEntry.fetch(request), request)
 }

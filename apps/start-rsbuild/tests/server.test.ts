@@ -1,7 +1,7 @@
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it } from '@rstest/core'
-import { fetchHandler, resolveAsset } from '../host'
+import { fetchHandler, resolveAsset, withFallbackSecurityHeaders } from '../host'
 
 // v0.3 Phase 4 hardening tests for the production host's static handler.
 // The SSR fallthrough itself is proven over HTTP in START-SPIKE.md; here
@@ -89,5 +89,49 @@ describe('fetchHandler', () => {
     const first = await ssrNonce(await fetchHandler(new Request('http://localhost/')))
     const second = await ssrNonce(await fetchHandler(new Request('http://localhost/')))
     expect(second).not.toBe(first)
+  })
+})
+
+describe('withFallbackSecurityHeaders', () => {
+  const request = new Request('http://localhost/missing')
+
+  it('returns a response that already carries the middleware CSP untouched', async () => {
+    const response = new Response('ok', {
+      headers: { 'content-security-policy': "script-src 'self' 'nonce-abc'" },
+    })
+    expect(await withFallbackSecurityHeaders(response, request)).toBe(response)
+  })
+
+  it('gives a non-HTML response that bypassed the chain the nonce-less CSP', async () => {
+    const response = await withFallbackSecurityHeaders(
+      new Response('Not Found', { status: 404, headers: { 'content-type': 'text/plain' } }),
+      request,
+    )
+    expect(response.status).toBe(404)
+    expect(response.headers.get('content-security-policy')).toContain("script-src 'self';")
+    expect(await response.text()).toBe('Not Found')
+  })
+
+  it('gives HTML without inline scripts the nonce-less CSP', async () => {
+    const html = '<html><body><script src="/assets/js/a.js"></script>Not Found</body></html>'
+    const response = await withFallbackSecurityHeaders(
+      new Response(html, { status: 404, headers: { 'content-type': 'text/html; charset=utf-8' } }),
+      request,
+    )
+    expect(response.headers.get('content-security-policy')).toContain("script-src 'self';")
+    expect(await response.text()).toBe(html)
+  })
+
+  it('withholds the nonce-less CSP from HTML whose inline scripts it would block', async () => {
+    const html = '<html><body><script>window.__hydrate = 1</script>Error</body></html>'
+    const response = await withFallbackSecurityHeaders(
+      new Response(html, { status: 500, headers: { 'content-type': 'text/html' } }),
+      request,
+    )
+    expect(response.status).toBe(500)
+    expect(response.headers.has('content-security-policy')).toBe(false)
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(response.headers.get('x-frame-options')).toBe('DENY')
+    expect(await response.text()).toBe(html)
   })
 })
