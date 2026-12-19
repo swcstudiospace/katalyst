@@ -71,6 +71,9 @@ jobs:
     timeout-minutes: 120
     # The driver's write grants, job-scoped: push fix-loop commits, post the
     # verdict check run, arm auto-merge. Everything else stays read/none.
+    # A job-level block replaces the top-level one, and write includes read, so
+    # checks/pull-requests are fully covered here; the top-level block therefore
+    # needs only contents: read (template law 1).
     permissions:
       contents: write
       checks: write
