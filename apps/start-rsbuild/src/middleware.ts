@@ -1,6 +1,6 @@
 import { createObservability } from '@swcstudio/observability'
 import { createMiddleware } from '@tanstack/react-start'
-import { applySecurityHeaders } from './security-headers'
+import { applySecurityHeaders, createCspNonce, setRequestNonce } from './security-headers'
 
 const { logger } = createObservability()
 
@@ -40,8 +40,12 @@ export const requestContextMiddleware = createMiddleware({ type: 'request' }).se
  */
 export const securityHeadersMiddleware = createMiddleware({ type: 'request' }).server(
   async ({ next, request }) => {
+    // One nonce per request: the router reads it (router.tsx) to tag the
+    // inline hydration scripts, and the CSP admits exactly that nonce.
+    const nonce = createCspNonce()
+    setRequestNonce(request, nonce)
     const result = await next()
-    applySecurityHeaders(result.response.headers, request)
+    applySecurityHeaders(result.response.headers, request, nonce)
     return result
   },
 )

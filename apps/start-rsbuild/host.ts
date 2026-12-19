@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import serverEntry from './dist/server/index.js'
-import { applySecurityHeaders } from './src/security-headers'
+import { applySecurityHeaders } from './src/security-headers.ts'
 
 // Static-asset + SSR fallthrough handler for the Rsbuild-built TanStack
 // Start app (SPE-46108 fallback; hardened in v0.3 Phase 4). Built client
