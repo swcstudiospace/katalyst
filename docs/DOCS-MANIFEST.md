@@ -16,7 +16,7 @@ Pages: **11** · code blocks: **39** · verifiable: **35** · verified: **35** �
 | /ecosystem | ecosystem.md | Ecosystem | 536 | 0 | 0/0 |
 | /hosting | hosting.md | Hosting | 688 | 2 | 1/1 |
 | /react-19 | react-19.md | React 19 Migration | 293 | 0 | 0/0 |
-| /full-stack | full-stack.md | Full-Stack Capabilities | 728 | 7 | 6/6 |
+| /full-stack | full-stack.md | Full-Stack Capabilities | 741 | 7 | 6/6 |
 | /api | api.md | Kernel Reference | 1217 | 6 | 6/6 |
 
 Non-verifiable blocks (shell transcripts, HTTP header dumps, diagrams) are
