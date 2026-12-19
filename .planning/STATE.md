@@ -848,3 +848,43 @@ its disposition. The Muse Review workflow remains
 disabled; the machinery defect remains with P-SPE-21.
 SPE-47639 (Vercel deploy) and the social-preview upload
 remain with Ove alone (v0.4 items, not this milestone).
+
+## Milestone v0.6.0 — Marketing Redesign (materialised 2026-12-19)
+
+Planned by Ultrathink session `4337c63d-8093-4cdd-b3bb-68050aa27994`
+(status: planned); plan `.planning/milestones/v0.6-PLAN.md`; spec
+`.planning/MARKETING-SITE-DESIGN-AUDIT.md`. Linear milestone:
+**v0.6.0 Marketing Redesign** (`3cfe30f3-ca79-4c89-9e54-883de2e85ca3`)
+on project P-SPE-12. Notion mirror: "Katalyst v0.6.0 — Marketing
+Redesign (Linear P-SPE-12)" (`43bbc1a0-c7ae-81a6-81f7-e2cb41ffe21f`)
+with five phase pages under the Katalyst program page.
+
+Locked HITL decisions (Ove, 2026-12-19, via ask tool):
+1. Milestone name: **v0.6.0 Marketing Redesign**.
+2. Code-quality SOTA scope: **whole monorepo sweep**.
+3. Wave 4 production deploys: **deploy both** katalyst-marketing and
+   katalyst-docs.
+4. Docs GitBook brand layer: **restyle to dark charcoal/emerald**.
+5. Ship rule: merge on all-green CI, **Muse Code Review skipped**
+   (owner instruction this run); Greptile skipped standing policy.
+
+Phase map: Phase 1 SPE-51272 (sub SPE-52113 Done — PR #41 merged
+`7a0ec03`); Phase 2 SPE-51274 (sub SPE-52114 Done — PR #42 merged
+`d171796`); Phase 3 SPE-51275 (subs SPE-52115, SPE-52116); Phase 4
+SPE-51279 (subs SPE-52117, SPE-52118, SPE-52119); Phase 5 SPE-52112
+(subs SPE-52120, SPE-52121, SPE-52122).
+
+## Current position - 2026-12-19 (v0.6.0 materialised; Wave 1-2 merged)
+
+- PR #41 (design audit spec) MERGED `7a0ec03` — six CI checks SUCCESS;
+  `.planning/MARKETING-SITE-DESIGN-AUDIT.md` on main. SPE-52113 Done.
+- PR #42 (feature pages) MERGED `d171796` — six CI checks SUCCESS.
+  SPE-52114 Done. PR #43 was stacked on the #42 branch and conflicting;
+  superseded by the fresh-branch re-land.
+- Wave 3 re-landed on fresh branch `feat/spe-51275-gitbook-association`
+  off main with the six semantic files from `21199c3` (PR #42's
+  formatter state preserved) — PR #44 opened (head `b4f3f52`), CI
+  running; docs dark theme (`docs/styles/website.css`) follows on the
+  same PR per HITL ruling 4.
+- Wave 4 (SPE-51279) and Phase 5 SOTA sweep (SPE-52112) in progress;
+  SOTA read-only audit pool dispatched across the whole monorepo.

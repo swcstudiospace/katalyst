@@ -432,3 +432,76 @@ a terminal verdict (defect owned by P-SPE-21). Full record:
 Linear: milestone v0.5.0 Production Adapters on P-SPE-12,
 parent SPE-51170, issues SPE-51171 (#35), SPE-51172 (#36),
 SPE-51173 (#37). Takeover record: .planning/V05-TAKEOVER.md.
+
+## Milestone v0.6.0 — Marketing Redesign
+
+Planned by Ultrathink session `4337c63d-8093-4cdd-b3bb-68050aa27994`
+(status: planned, 2026-12-19). Full plan:
+`.planning/milestones/v0.6-PLAN.md`. Spec:
+`.planning/MARKETING-SITE-DESIGN-AUDIT.md` (owner palette ruling
+2026-12-17 16:04 AEDT: spectrumwebco design language in Katalyst
+charcoal + emerald, Anybody). Ship rule for this milestone: **all-green
+CI**; Muse Code Review skipped per owner instruction 2026-12-19;
+Greptile skipped per standing policy. Phase exits are verified on
+merged main.
+
+### Phase 1: Design audit spec (Wave 1)
+
+Commit the marketing-site design audit spec: the spectrumwebco design
+language (numbered chapters, hairline rows, scroll-scrubbed anime
+motion, fixed blur-bar header/footer furniture, alternating spine)
+rendered in Katalyst charcoal + emerald with Anybody; gap dispositions
+G1-G14 (cut-corner plates and scanlines rejected; token sync; GitBook
+association); feature-page architecture and verbatim example policy;
+verification and deploy plan. Linear: SPE-51272 (sub SPE-52113).
+Merged via PR #41 (7a0ec03).
+
+### Phase 2: Feature pages (Wave 2)
+
+`/features` becomes a hairline-row index over six per-area pages
+(`/features/multithreading`, `/features/full-stack`,
+`/features/data-interface`, `/features/scene-motion`,
+`/features/server-deploy`, `/features/validation-dx`) covering the 22
+capabilities; numbered eyebrows, fixed blur header, full footer, button
+hover language, scrubbed anime motion, tone alternation, fluid display
+type, proof badges, stage furniture, token sync; verbatim docs examples
+with guard tests; SPA rewrites for the new routes. Linear: SPE-51274
+(sub SPE-52114). Merged via PR #42 (d171796).
+
+### Phase 3: GitBook association (Wave 3)
+
+DOCS_SITE_URL wiring (`https://katalyst-docs.vercel.app`) in
+`apps/marketing/src/lib/site.ts`; the in-app `/docs` route becomes an
+overview page presenting the book's 11 pages as numbered chapter cards
+(retiring GitHub-blob links); router + re-targeted tests;
+`docs/SUMMARY.md` external Katalyst Website entry and `docs/README.md`
+back-link; docs brand layer restyled to dark charcoal/emerald per HITL
+2026-12-19 (`docs_theme=restyle to dark charcoal`). Wave 3 was
+re-landed on a fresh branch off main (`feat/spe-51275-gitbook-association`)
+with only the six semantic files from 21199c3, preserving PR #42's
+formatter state; PR #43 closed as superseded. Linear: SPE-51275 (subs
+SPE-52115, SPE-52116).
+
+### Phase 4: Build, browser proof & production deploy (Wave 4)
+
+Sequential battery (turbo build/lint/typecheck/test filtered to
+`@swcstudio/marketing`) + root `docs:check` + manifest freshness;
+Playwright browser proof against a local production build covering all
+routes including the six `/features/<slug>` routes, Home scene
+worker-pool engagement and zero console errors (screenshots + receipts);
+production deploys of katalyst-marketing and katalyst-docs (HITL
+2026-12-19: deploy both); live verification of both sites (routes 200,
+COOP/COEP + wasm headers, docs pages render, two-way cross-links,
+`POST /api/subscribe` 422/202). Linear: SPE-51279 (subs SPE-52117,
+SPE-52118, SPE-52119).
+
+### Phase 5: Code-quality SOTA audit & closeout
+
+Whole-monorepo code-quality SOTA sweep (HITL 2026-12-19: whole
+monorepo sweep): read-only audit across packages, apps, docs, tools,
+scripts and crates; findings register `.planning/research/SOTA-AUDIT-V06.md`
+with severity, file:line evidence and FIX / ACCEPT-WITH-REASON verdicts
+(including the recorded @swcstudio/react Suspense timing flake);
+root-cause fixes with regression tests; records reconciliation
+(ROADMAP/STATE/Linear/Notion vs merge evidence) and milestone close.
+Linear: SPE-52112 (subs SPE-52120, SPE-52121, SPE-52122).
