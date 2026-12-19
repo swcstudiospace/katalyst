@@ -5,6 +5,14 @@ import tailwindcss from '@tailwindcss/postcss'
 
 export default defineConfig(() => {
   return {
+    // Absolute asset URLs (SPE-51279): production must serve nested
+    // routes like /features/<slug>. With the default relative auto
+    // base, index.html references css/… and js/… relative to the
+    // current path, so a nested route requests /features/css/… and
+    // /features/js/… and renders a blank page (404). base '/' makes
+    // every asset URL root-absolute, matching the Vercel rewrites
+    // and the local proof server.
+    base: '/',
     plugins: [
       ReactPlugin(),
       pluginRspackEmpShare({
