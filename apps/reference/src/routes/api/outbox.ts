@@ -10,7 +10,8 @@ import { currentUser, getServices } from '../../services'
  * The outbox holds recipient addresses and message bodies, so the
  * route is off by default (404) and, when `REF_EXPOSE_OUTBOX=1`
  * enables it for local inspection, still requires a signed-in user
- * (401 otherwise).
+ * (401 otherwise) and shows that user only the messages addressed to
+ * them.
  */
 export const Route = createFileRoute('/api/outbox')({
   server: {
@@ -19,11 +20,15 @@ export const Route = createFileRoute('/api/outbox')({
         if (process.env.REF_EXPOSE_OUTBOX !== '1') {
           return Response.json({ error: 'not_found' }, { status: 404 })
         }
-        if (!(await currentUser(request))) {
+        const user = await currentUser(request)
+        if (!user) {
           return Response.json({ error: 'unauthenticated' }, { status: 401 })
         }
         const services = await getServices()
-        return Response.json({ messages: services.outbox.messages })
+        const messages = services.outbox.messages.filter((message) =>
+          message.to.includes(user.email),
+        )
+        return Response.json({ messages })
       },
     },
   },
