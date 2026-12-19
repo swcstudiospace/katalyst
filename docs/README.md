@@ -9,6 +9,8 @@ One pool interface over three backends: a native rayon pool on the server,
 a Web Worker pool running the same Rust kernels as WASM in the browser, and a
 pure-TS fallback that keeps kernel semantics on the caller's thread.
 
+**Website:** the [Katalyst marketing site](https://katalyst-marketing.vercel.app) — feature tour, showcase and launch list.
+
 ```ts
 import { getPool } from '@swcstudio/multithreading'
 
