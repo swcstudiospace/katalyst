@@ -25,12 +25,12 @@
 #     under this read-only top level (ultrathink policy W-R2/W-R4).
 # (2) Job timeout-minutes is 120 (never 360).
 # (3) The job carries the same-repo fork-PR guard in its `if:`.
-# (4) Steps open with a plain actions/checkout (fetch-depth 0), then a
-#     host-facts step running scripts/ci_host_facts.sh, then Resolve, then
-#     the pinned-SHA checkout. The host-facts step is guarded by
-#     hashFiles('scripts/ci_host_facts.sh') != '' so caller repos without
-#     that script do not break - this guard is the one deliberate deviation
-#     from agent-swarm's literal caller shape.
+# (4) Deliberate deviation from the org template: the leading plain checkout
+#     and the host-facts step (scripts/ci_host_facts.sh) are omitted. This
+#     repository has no such script, and a step that runs a workspace script
+#     checked out from the PR head would execute pull-request code under this
+#     job's write-scoped token before the pinned-SHA checkout. Re-adding it
+#     needs a checkout pinned to the base ref.
 name: Muse Review
 
 on:
@@ -88,15 +88,6 @@ jobs:
       # hierarchy; #556 added the Claude and DeepSeek legs): Muse > Claude >
       # DeepSeek > Qwen > OpenRouter, falling through on any transport failure.
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Host facts
-        if: hashFiles('scripts/ci_host_facts.sh') != ''
-        run: scripts/ci_host_facts.sh
-
       - name: Resolve pull request
         id: pr
         env:
