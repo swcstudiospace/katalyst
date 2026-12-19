@@ -1,15 +1,23 @@
 import { createConnection, type Socket } from 'node:net'
+import { StringDecoder } from 'node:string_decoder'
+import { type ConnectionOptions, connect as tlsConnect } from 'node:tls'
 import type { MailTransport, ResolvedEmailMessage } from './index'
 
 /**
  * The SMTP transport (SPE-47628): a minimal, dependency-free SMTP
- * client over `node:net` — EHLO, MAIL FROM, RCPT TO per recipient,
- * DATA with dot-stuffing, QUIT. It targets the plain-relay shape
- * (local test doubles, an internal relay, a provider's SMTP
- * endpoint on a trusted network). STARTTLS and SMTP AUTH are
- * deliberately not in this v1 surface; they belong to a hardened
- * transport behind the same `MailTransport` interface, and this
- * one says so rather than pretending.
+ * client over `node:net` / `node:tls` — EHLO, optional STARTTLS or
+ * implicit TLS, optional AUTH (PLAIN, LOGIN), MAIL FROM, RCPT TO per
+ * recipient, DATA with dot-stuffing, QUIT.
+ *
+ * Connection security is explicit. `security: 'none'` (the default) is
+ * the plain-relay shape: local test doubles or an internal relay on a
+ * trusted network. Anything that reaches a provider over the internet
+ * must use `'starttls'` (upgrade on the submission port, 587) or `'tls'`
+ * (TLS from the first byte, 465); both verify the server certificate
+ * against the system trust store unless `tlsOptions` says otherwise.
+ * `'starttls'` fails closed: a server that does not offer STARTTLS is an
+ * error, never a silent plaintext session. SMTP AUTH is refused over
+ * `security: 'none'`, so credentials never travel in the clear.
  */
 export interface SmtpTransportOptions {
   host: string
@@ -18,6 +26,12 @@ export interface SmtpTransportOptions {
   name?: string
   /** Per-operation socket timeout. Default: 10s. */
   timeoutMs?: number
+  /** `'none'` plaintext (default), `'starttls'` upgrade after EHLO, `'tls'` implicit TLS. */
+  security?: 'none' | 'starttls' | 'tls'
+  /** SMTP AUTH credentials (PLAIN when offered, else LOGIN). Requires `security` other than `'none'`. */
+  auth?: { user: string; pass: string }
+  /** Extra `node:tls` options for `'starttls'` / `'tls'`: `ca`, `servername`, `minVersion`, ... */
+  tlsOptions?: ConnectionOptions
 }
 
 export class SmtpError extends Error {
@@ -56,6 +70,11 @@ class ResponseReader {
     for (const wake of waiters) {
       wake()
     }
+  }
+
+  /** True when no received byte is waiting to be consumed. */
+  isIdle(): boolean {
+    return this.#buffer === '' && this.#lines.length === 0
   }
 
   async readResponse(): Promise<SmtpResponse> {
@@ -204,49 +223,132 @@ function buildPayload(message: ResolvedEmailMessage): string {
 export function createSmtpTransport(options: SmtpTransportOptions): MailTransport {
   const name = options.name ?? 'katalyst.local'
   const timeoutMs = options.timeoutMs ?? 10_000
-
-  async function expect(
-    reader: ResponseReader,
-    command: string,
-    wanted: Array<number>,
-  ): Promise<SmtpResponse> {
-    const response = await reader.readResponse()
-    if (!wanted.includes(response.code)) {
-      throw new SmtpError(command, response.text, response.code)
+  const security = options.security ?? 'none'
+  const { auth } = options
+  if (auth !== undefined) {
+    if (security === 'none') {
+      throw new SmtpError(
+        'CONFIG',
+        'SMTP AUTH is refused over a plaintext connection: set security to "starttls" or "tls"',
+      )
     }
-    return response
+    for (const [value, field] of [
+      [auth.user, 'auth user'],
+      [auth.pass, 'auth password'],
+    ] as const) {
+      assertNoLineBreaks(value, field)
+      if (value.includes('\0')) {
+        throw new SmtpError('VALIDATE', `${field} must not contain a NUL character`)
+      }
+    }
   }
+  const tlsFor = (extra: ConnectionOptions): ConnectionOptions => ({
+    servername: options.host,
+    ...options.tlsOptions,
+    ...extra,
+  })
 
   return {
     async send(message: ResolvedEmailMessage): Promise<{ id: string }> {
       validateMessageFields(message, name)
-      const socket: Socket = createConnection({ host: options.host, port: options.port })
-      socket.setTimeout(timeoutMs)
-      const reader = new ResponseReader()
-      socket.setEncoding('utf8')
-      socket.on('data', (chunk: string) => reader.push(chunk))
+      let socket: Socket =
+        security === 'tls'
+          ? tlsConnect(tlsFor({ host: options.host, port: options.port }))
+          : createConnection({ host: options.host, port: options.port })
+      let reader = new ResponseReader()
+      let rejectSession: (error: Error) => void = () => undefined
       const failure = new Promise<never>((_resolve, reject) => {
-        socket.once('error', (error) => reject(new SmtpError('CONNECT', error.message)))
-        socket.once('timeout', () => {
-          socket.destroy()
-          reject(new SmtpError('CONNECT', `timed out after ${timeoutMs}ms`))
-        })
+        rejectSession = reject
       })
+      // Bytes are decoded here, not with `socket.setEncoding`: STARTTLS wraps the
+      // very same socket, and a string decoder on the raw socket would corrupt
+      // the TLS records it reads.
+      const watch = (target: Socket): void => {
+        const decoder = new StringDecoder('utf8')
+        target.setTimeout(timeoutMs)
+        target.on('data', (chunk: Buffer) => reader.push(decoder.write(chunk)))
+        target.once('error', (error) => rejectSession(new SmtpError('CONNECT', error.message)))
+        target.once('timeout', () => {
+          target.destroy()
+          rejectSession(new SmtpError('CONNECT', `timed out after ${timeoutMs}ms`))
+        })
+      }
+      watch(socket)
+
+      const expect = async (command: string, wanted: Array<number>): Promise<SmtpResponse> => {
+        const response = await reader.readResponse()
+        if (!wanted.includes(response.code)) {
+          throw new SmtpError(command, response.text, response.code)
+        }
+        return response
+      }
+      const ehlo = async (): Promise<SmtpResponse> => {
+        socket.write(`EHLO ${name}\r\n`)
+        return expect('EHLO', [250])
+      }
+      const authenticate = async (
+        capabilities: string,
+        credentials: { user: string; pass: string },
+      ) => {
+        const mechanisms =
+          /^250[ -]AUTH[ =](.+)$/im.exec(capabilities)?.[1]?.toUpperCase().split(/\s+/) ?? []
+        const b64 = (value: string) => Buffer.from(value, 'utf8').toString('base64')
+        if (mechanisms.includes('PLAIN')) {
+          socket.write(`AUTH PLAIN ${b64(`\0${credentials.user}\0${credentials.pass}`)}\r\n`)
+          await expect('AUTH', [235])
+        } else if (mechanisms.includes('LOGIN')) {
+          socket.write('AUTH LOGIN\r\n')
+          await expect('AUTH', [334])
+          socket.write(`${b64(credentials.user)}\r\n`)
+          await expect('AUTH', [334])
+          socket.write(`${b64(credentials.pass)}\r\n`)
+          await expect('AUTH', [235])
+        } else {
+          throw new SmtpError('AUTH', 'the server offers no supported mechanism (PLAIN, LOGIN)')
+        }
+      }
+
       const session = (async () => {
         try {
-          await expect(reader, 'CONNECT', [220])
-          socket.write(`EHLO ${name}\r\n`)
-          await expect(reader, 'EHLO', [250])
+          await expect('CONNECT', [220])
+          let capabilities = await ehlo()
+          if (security === 'starttls') {
+            if (!/^250[ -]STARTTLS\s*$/im.test(capabilities.text)) {
+              throw new SmtpError(
+                'STARTTLS',
+                'the server does not offer STARTTLS; refusing to continue in plaintext',
+              )
+            }
+            socket.write('STARTTLS\r\n')
+            await expect('STARTTLS', [220])
+            // Anything the peer sent after its 220 arrived in plaintext and must
+            // never be read as part of the encrypted session.
+            if (!reader.isIdle()) {
+              throw new SmtpError('STARTTLS', 'unexpected data received before the TLS handshake')
+            }
+            const plain = socket
+            plain.removeAllListeners('data')
+            plain.removeAllListeners('timeout')
+            plain.setTimeout(0)
+            reader = new ResponseReader()
+            socket = tlsConnect(tlsFor({ socket: plain }))
+            watch(socket)
+            await new Promise<void>((resolve) => socket.once('secureConnect', () => resolve()))
+            capabilities = await ehlo()
+          }
+          if (auth !== undefined) {
+            await authenticate(capabilities.text, auth)
+          }
           socket.write(`MAIL FROM:<${message.from}>\r\n`)
-          await expect(reader, 'MAIL FROM', [250])
+          await expect('MAIL FROM', [250])
           for (const recipient of message.to) {
             socket.write(`RCPT TO:<${recipient}>\r\n`)
-            await expect(reader, 'RCPT TO', [250, 251])
+            await expect('RCPT TO', [250, 251])
           }
           socket.write('DATA\r\n')
-          await expect(reader, 'DATA', [354])
+          await expect('DATA', [354])
           socket.write(`${buildPayload(message)}\r\n.\r\n`)
-          const accepted = await expect(reader, 'DATA-END', [250])
+          const accepted = await expect('DATA-END', [250])
           socket.write('QUIT\r\n')
           socket.end()
           const idMatch = accepted.text.match(/id=([^\s]+)/)
