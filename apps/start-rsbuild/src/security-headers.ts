@@ -43,8 +43,13 @@ export const REQUEST_NONCE_STORE = Symbol.for('@swcstudio/start-rsbuild/request-
 
 // globalThis is typed without this key; intersecting with an optional
 // symbol property keeps it assignable as-is, so the registry needs no cast.
+// The store shape carries `run` so ./request-nonce can reuse an already
+// registered store rather than overwrite it.
 export const requestNonceRegistry: typeof globalThis & {
-  [REQUEST_NONCE_STORE]?: { getStore(): string | undefined }
+  [REQUEST_NONCE_STORE]?: {
+    getStore(): string | undefined
+    run<R>(store: string, fn: () => R): R
+  }
 } = globalThis
 
 export function getRequestNonce(): string | undefined {
