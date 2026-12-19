@@ -2,7 +2,7 @@
 
 import type { CSSProperties, ReactNode } from 'react'
 import { useEffect, useRef } from 'react'
-import { follow } from '../../lib/anime'
+import { trackPointer } from '../../lib/anime'
 import './styles.css'
 
 export interface SpotlightProps {
@@ -15,20 +15,23 @@ export interface SpotlightProps {
 /**
  * Spotlight — pointer-following glow behind content.
  *
- * Motion: `follow` drives the glow layer (animatable-style pointer tracking,
- * transform-only; the lib owns listeners and reads the rect on enter, never
- * per move, per motion-playbook). Decorative layer is `aria-hidden`. No-JS,
- * touch, and reduced-motion visitors get the content with no glow.
+ * Motion: `trackPointer` moves the glow layer to the pointer (animatable-style
+ * tracking, transform-only; the lib owns listeners on the container and reads
+ * its rect on enter, never per move, per motion-playbook). Decorative layer is
+ * `aria-hidden`. No-JS, touch, and reduced-motion visitors get the content
+ * with no glow.
  */
 export function Spotlight({ children, className, spotlightSize = 480 }: SpotlightProps) {
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const layerRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
+    const root = rootRef.current
     const layer = layerRef.current
-    if (!layer) return
+    if (!root || !layer) return
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     if (window.matchMedia('(hover: none)').matches) return
-    const cleanup = follow(layer)
+    const cleanup = trackPointer(root, layer)
     return () => {
       cleanup?.()
     }
@@ -37,7 +40,7 @@ export function Spotlight({ children, className, spotlightSize = 480 }: Spotligh
   const cls = ['sp', className].filter(Boolean).join(' ')
 
   return (
-    <div className={cls}>
+    <div ref={rootRef} className={cls}>
       <div
         ref={layerRef}
         className="sp-layer"

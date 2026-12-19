@@ -235,6 +235,47 @@ export function follow(el: Element, opts?: { strength?: number }): (() => void) 
   }
 }
 
+/**
+ * Pointer tracking: `layer` is translated to the pointer's position inside
+ * `container` (a `createAnimatable` retarget, no new animations per move).
+ * The layer must be positioned at the container's top-left; the container's
+ * rect is read on pointerenter, never on pointermove. Mouse only — touch
+ * devices and non-hover contexts get nothing. Listeners live on `container`
+ * (a `pointer-events: none` decorative layer never receives pointer events).
+ * Returns a cleanup that removes the listeners; callers must run it on unmount.
+ */
+export function trackPointer(container: Element, layer: Element): (() => void) | undefined {
+  if (!window.matchMedia('(hover: hover)').matches) return undefined
+  const follower = createAnimatable(layer as HTMLElement, { x: 0, y: 0, ease: 'out(3)' })
+  let rect: DOMRect | null = null
+  const moveTo = (e: PointerEvent, bounds: DOMRect) => {
+    follower.x(e.clientX - bounds.left)
+    follower.y(e.clientY - bounds.top)
+  }
+  const onEnter = (e: Event) => {
+    const event = e as PointerEvent
+    if (event.pointerType !== 'mouse') return
+    rect = container.getBoundingClientRect()
+    moveTo(event, rect)
+  }
+  const onMove = (e: Event) => {
+    const event = e as PointerEvent
+    if (event.pointerType !== 'mouse' || !rect) return
+    moveTo(event, rect)
+  }
+  const onLeave = () => {
+    rect = null
+  }
+  container.addEventListener('pointerenter', onEnter)
+  container.addEventListener('pointermove', onMove, { passive: true })
+  container.addEventListener('pointerleave', onLeave)
+  return () => {
+    container.removeEventListener('pointerenter', onEnter)
+    container.removeEventListener('pointermove', onMove)
+    container.removeEventListener('pointerleave', onLeave)
+  }
+}
+
 const WAKE_EVENTS = [
   'scroll',
   'wheel',
