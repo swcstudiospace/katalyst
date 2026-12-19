@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": null,
+  "buildCommand": "bash ../../scripts/vercel/build-marketing.sh",
   "framework": null,
   "headers": [
     {
@@ -48,5 +48,6 @@
       "destination": "/index.html",
       "source": "/features/:area/"
     }
-  ]
+  ],
+  "installCommand": "bash ../../scripts/vercel/install.sh"
 }
