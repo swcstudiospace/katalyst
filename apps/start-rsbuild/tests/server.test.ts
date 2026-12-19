@@ -62,27 +62,32 @@ describe('fetchHandler', () => {
   })
 
   it('SSR sends a per-request CSP nonce that tags every inline script', async () => {
-    const nonceOf = (response: Response) =>
-      /'nonce-([^']+)'/.exec(response.headers.get('content-security-policy') ?? '')?.[1]
-
-    const first = await fetchHandler(new Request('http://localhost/'))
-    expect(first.status).toBe(200)
-    const nonce = nonceOf(first)
-    expect(nonce).toBeDefined()
-    const html = await first.text()
-
-    // Start's hydration data ships as inline scripts; each must carry the
-    // nonce or the browser refuses it under script-src.
-    const inlineScripts = [...html.matchAll(/<script(?![^>]*\ssrc=)([^>]*)>/g)]
-    expect(inlineScripts.length).toBeGreaterThan(0)
-    for (const script of inlineScripts) {
-      expect(script[1]).toContain(`nonce="${nonce}"`)
+    // Returns the nonce the response's CSP admits, after checking every
+    // inline script in its HTML carries exactly that nonce.
+    const ssrNonce = async (response: Response) => {
+      expect(response.status).toBe(200)
+      const nonce = /'nonce-([^']+)'/.exec(
+        response.headers.get('content-security-policy') ?? '',
+      )?.[1]
+      expect(nonce).toBeDefined()
+      const html = await response.text()
+      // Start's hydration data ships as inline scripts; each must carry the
+      // nonce or the browser refuses it under script-src.
+      const inlineScripts = [...html.matchAll(/<script(?![^>]*\ssrc=)([^>]*)>/g)]
+      expect(inlineScripts.length).toBeGreaterThan(0)
+      for (const script of inlineScripts) {
+        expect(script[1]).toContain(`nonce="${nonce}"`)
+      }
+      // The client reads the nonce back from this meta tag.
+      expect(html).toContain(`content="${nonce}"`)
+      return nonce
     }
-    // The client reads the nonce back from this meta tag.
-    expect(html).toContain(`content="${nonce}"`)
 
-    const second = await fetchHandler(new Request('http://localhost/'))
-    expect(nonceOf(second)).toBeDefined()
-    expect(nonceOf(second)).not.toBe(nonce)
+    // The second response's HTML must carry its own nonce, not the first's:
+    // this fails if the router (which reads the nonce when built) is ever
+    // cached across requests, by getRouter() or by Start itself.
+    const first = await ssrNonce(await fetchHandler(new Request('http://localhost/')))
+    const second = await ssrNonce(await fetchHandler(new Request('http://localhost/')))
+    expect(second).not.toBe(first)
   })
 })
