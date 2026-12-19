@@ -1,4 +1,4 @@
-import { DatabaseSync, type StatementSync } from 'node:sqlite'
+import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import { type CronSchedule, nextCronTime, parseCron } from './cron'
 import { JobError } from './errors'
 import type {
@@ -38,6 +38,22 @@ import { validateEnqueueOptions } from './index'
  * than the lease may be executed again by another process
  * sharing the file, so handlers must tolerate duplicates.
  */
+
+/**
+ * `node:sqlite` is loaded when a persistent queue is opened, not when this
+ * package is imported: in-memory-queue consumers, and runtimes without the
+ * module (Node 20), import `@swcstudio/jobs` without ever touching it.
+ */
+function openSqlite(path: string): DatabaseSync {
+  const sqlite = process.getBuiltinModule('node:sqlite')
+  if (sqlite === undefined) {
+    throw new JobError(
+      'sqlite_unavailable',
+      'the persistent queue needs node:sqlite, which this runtime does not provide',
+    )
+  }
+  return new sqlite.DatabaseSync(path)
+}
 
 export interface PersistentJobQueue extends JobQueue {
   /** Close the underlying SQLite handle (queued data persists on disk). */
@@ -164,7 +180,7 @@ class SqliteJobQueue implements PersistentJobQueue {
   #disposed = false
 
   constructor(path: string, options: JobQueueOptions) {
-    this.#db = new DatabaseSync(path)
+    this.#db = openSqlite(path)
     this.#db.exec('PRAGMA foreign_keys = ON')
     this.#db.exec('PRAGMA busy_timeout = 5000')
     // WAL's default synchronous=NORMAL can lose the last committed
@@ -658,12 +674,22 @@ class SqliteJobQueue implements PersistentJobQueue {
             `drain() stopped after ${DRAIN_EXECUTION_LIMIT} executions — a handler is likely enqueueing itself unconditionally`,
           )
         }
+        if (row.attempts >= row.max_attempts) {
+          // Every attempt was claimed and none recorded an outcome: the
+          // claimants died mid-handler (a poison job that kills the
+          // process). Dead-letter it instead of leasing it forever.
+          const letter = this.#deadLetterExhausted(row)
+          this.#db.exec('COMMIT')
+          this.#notifyDeadLetter(letter)
+          continue
+        }
         // Lease, not delete: stamp the row invisible-until so a
-        // crash before the outcome is recorded cannot lose it.
-        this.#prepare('UPDATE katalyst_jobs SET run_at = ? WHERE id = ?').run(
-          now + CLAIM_LEASE_MS,
-          row.id,
-        )
+        // crash before the outcome is recorded cannot lose it. The
+        // attempt is counted here, in the claim, so a claimant that
+        // crashes before recording an outcome still spends it.
+        this.#prepare(
+          'UPDATE katalyst_jobs SET run_at = ?, attempts = attempts + 1 WHERE id = ?',
+        ).run(now + CLAIM_LEASE_MS, row.id)
         this.#db.exec('COMMIT')
       } catch (error) {
         if (error instanceof JobError) {
@@ -685,13 +711,68 @@ class SqliteJobQueue implements PersistentJobQueue {
     }
   }
 
+  /**
+   * Record `row` as a dead letter and delete it, inside the caller's open
+   * transaction. Returns the letter for `#notifyDeadLetter` after COMMIT.
+   */
+  #deadLetterRow(
+    row: JobRow,
+    attempts: number,
+    error: { name: string; message: string },
+  ): DeadLetter {
+    const letter: DeadLetter = {
+      id: row.id,
+      name: row.name,
+      data: JSON.parse(row.data) as unknown,
+      attempts,
+      error,
+      enqueuedAt: row.enqueued_at,
+      failedAt: this.#clock.now(),
+    }
+    this.#prepare(
+      'INSERT INTO katalyst_dead_letters (id, name, data, attempts, error_name, error_message, enqueued_at, failed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(
+      letter.id,
+      letter.name,
+      row.data,
+      letter.attempts,
+      letter.error.name,
+      letter.error.message,
+      letter.enqueuedAt,
+      letter.failedAt,
+    )
+    this.#prepare('DELETE FROM katalyst_jobs WHERE id = ?').run(row.id)
+    return letter
+  }
+
+  #notifyDeadLetter(letter: DeadLetter): void {
+    try {
+      this.#onDeadLetter?.(letter)
+    } catch {
+      // The letter is durably recorded; a throwing host callback must
+      // not break the drain.
+    }
+  }
+
+  #deadLetterExhausted(row: JobRow): DeadLetter {
+    return this.#deadLetterRow(row, row.attempts, {
+      name: 'LeaseExpired',
+      message: `claimed ${row.attempts} time(s) without recording an outcome (the claimant died mid-handler)`,
+    })
+  }
+
   async #execute(row: JobRow): Promise<void> {
     const handler = this.#handlers.get(row.name)
     if (handler === undefined) {
       // The claim only selects registered names, so this is a
       // belt-and-braces path: release the lease by restoring the
-      // original due time and leave the row for a future claimant.
-      this.#prepare('UPDATE katalyst_jobs SET run_at = ? WHERE id = ?').run(row.run_at, row.id)
+      // original due time and attempt count and leave the row for a
+      // future claimant.
+      this.#prepare('UPDATE katalyst_jobs SET run_at = ?, attempts = ? WHERE id = ?').run(
+        row.run_at,
+        row.attempts,
+        row.id,
+      )
       return
     }
     const attempt = row.attempts + 1
@@ -738,35 +819,15 @@ class SqliteJobQueue implements PersistentJobQueue {
           throw error
         }
       } else if (attempt >= row.max_attempts) {
-        const letter: DeadLetter = {
-          id: row.id,
-          name: row.name,
-          data: JSON.parse(row.data) as unknown,
-          attempts: attempt,
-          error: {
-            name: handlerError instanceof Error ? handlerError.name : 'Error',
-            message: handlerError instanceof Error ? handlerError.message : String(handlerError),
-          },
-          enqueuedAt: row.enqueued_at,
-          failedAt: this.#clock.now(),
-        }
         // Letter insert + row delete commit together: a crash
         // between them must neither lose nor duplicate the letter.
         this.#db.exec('BEGIN IMMEDIATE')
+        let letter: DeadLetter
         try {
-          this.#prepare(
-            'INSERT INTO katalyst_dead_letters (id, name, data, attempts, error_name, error_message, enqueued_at, failed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-          ).run(
-            letter.id,
-            letter.name,
-            row.data,
-            letter.attempts,
-            letter.error.name,
-            letter.error.message,
-            letter.enqueuedAt,
-            letter.failedAt,
-          )
-          this.#prepare('DELETE FROM katalyst_jobs WHERE id = ?').run(row.id)
+          letter = this.#deadLetterRow(row, attempt, {
+            name: handlerError instanceof Error ? handlerError.name : 'Error',
+            message: handlerError instanceof Error ? handlerError.message : String(handlerError),
+          })
           this.#db.exec('COMMIT')
         } catch (error) {
           try {
@@ -776,17 +837,11 @@ class SqliteJobQueue implements PersistentJobQueue {
           }
           throw error
         }
-        try {
-          this.#onDeadLetter?.(letter)
-        } catch {
-          // The letter is durably recorded above; a throwing host
-          // callback must not break the drain.
-        }
+        this.#notifyDeadLetter(letter)
       } else {
-        // Reschedule the leased row in place: same id and seq,
-        // bumped attempt count, backoff from now.
-        this.#prepare('UPDATE katalyst_jobs SET attempts = ?, run_at = ? WHERE id = ?').run(
-          attempt,
+        // Reschedule the leased row in place: same id and seq, backoff
+        // from now (the attempt was already counted when it was claimed).
+        this.#prepare('UPDATE katalyst_jobs SET run_at = ? WHERE id = ?').run(
           this.#clock.now() + row.backoff_ms * 2 ** (attempt - 1),
           row.id,
         )
@@ -795,7 +850,18 @@ class SqliteJobQueue implements PersistentJobQueue {
       // Outcome-recording failure: the row stays leased and
       // resurfaces when the lease lapses (at-least-once), rather
       // than the job being retried as a failed attempt or
-      // dead-lettered despite its handler's actual outcome.
+      // dead-lettered despite its handler's actual outcome. This
+      // claimant is alive, so refund the attempt it claimed: only a
+      // claimant that dies mid-handler spends one.
+      try {
+        this.#prepare('UPDATE katalyst_jobs SET attempts = ? WHERE id = ?').run(
+          row.attempts,
+          row.id,
+        )
+      } catch {
+        // Storage is still faulty; the row falls back to the
+        // died-mid-handler accounting on its next claim.
+      }
     } finally {
       this.#active -= 1
     }

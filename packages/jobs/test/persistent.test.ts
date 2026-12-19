@@ -167,6 +167,62 @@ describe('persistent queue', () => {
     reopened.dispose()
   })
 
+  it('dead-letters a poison job whose claimants all die mid-handler, never running it again', async () => {
+    const path = tempDbPath()
+    let now = 1_000_000
+    const clock = { now: () => now }
+
+    // Two claimants (maxAttempts 2) each enter the handler and die before
+    // recording an outcome, as a process-killing job does.
+    for (let claimant = 1; claimant <= 2; claimant += 1) {
+      const queue = createSqliteJobQueue(path, { clock })
+      let entered: () => void = () => undefined
+      const started = new Promise<void>((resolve) => {
+        entered = resolve
+      })
+      queue.register('poison', () => {
+        entered()
+        return new Promise<void>(() => undefined)
+      })
+      if (claimant === 1) {
+        await queue.enqueue('poison', { n: 1 }, { maxAttempts: 2 })
+      }
+      void queue.drain()
+      await started
+      queue.dispose()
+      now += 31_000 // the 30 s claim lease lapses
+    }
+
+    const survivor = createSqliteJobQueue(path, { clock })
+    let runs = 0
+    survivor.register('poison', () => {
+      runs += 1
+    })
+    await survivor.drain()
+    expect(runs).toBe(0)
+    expect(survivor.deadLetters()).toHaveLength(1)
+    expect(survivor.deadLetters()[0]).toMatchObject({
+      name: 'poison',
+      attempts: 2,
+      error: { name: 'LeaseExpired' },
+    })
+    expect(survivor.stats()).toMatchObject({ deadLettered: 1, due: 0, waiting: 0 })
+    survivor.dispose()
+  })
+
+  it('opening a queue without node:sqlite fails with sqlite_unavailable (DB-01)', () => {
+    const original = process.getBuiltinModule
+    process.getBuiltinModule = ((id: string) =>
+      id === 'node:sqlite' ? undefined : original(id)) as typeof process.getBuiltinModule
+    try {
+      expect(() => createSqliteJobQueue(':memory:')).toThrow(
+        expect.objectContaining({ code: 'sqlite_unavailable' }),
+      )
+    } finally {
+      process.getBuiltinModule = original
+    }
+  })
+
   it('skips unregistered earliest rows and still runs later known jobs', async () => {
     const path = tempDbPath()
     const first = createSqliteJobQueue(path)

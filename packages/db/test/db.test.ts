@@ -21,6 +21,19 @@ describeDatabaseContract('sqlite file', () => {
   return createSqliteDatabase(join(contractDir, `contract-${contractCounter}.db`))
 })
 
+describe('node:sqlite is loaded on open, not on import (DB-01)', () => {
+  it('opening a database without node:sqlite fails with a clear error', () => {
+    const original = process.getBuiltinModule
+    process.getBuiltinModule = ((id: string) =>
+      id === 'node:sqlite' ? undefined : original(id)) as typeof process.getBuiltinModule
+    try {
+      expect(() => createSqliteDatabase(':memory:')).toThrow(/needs node:sqlite/)
+    } finally {
+      process.getBuiltinModule = original
+    }
+  })
+})
+
 describe('migration failure shapes', () => {
   it('refuses to re-run an applied migration whose source changed', () => {
     const db = createSqliteDatabase(':memory:')

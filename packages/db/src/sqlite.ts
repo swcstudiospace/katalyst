@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync } from 'node:sqlite'
 import type { Database, RunResult, SqlParams, SqlValue } from './index'
 
 /**
@@ -9,12 +9,25 @@ import type { Database, RunResult, SqlParams, SqlValue } from './index'
  * returned as plain objects (the driver hands back null-prototype
  * objects; consumers get ordinary ones).
  */
+/**
+ * `node:sqlite` is loaded when a database is opened, not when this package
+ * is imported: Postgres-only consumers, and runtimes without the module
+ * (Node 20), import `@swcstudio/db` without ever touching it.
+ */
+function openSqlite(path: string): DatabaseSync {
+  const sqlite = process.getBuiltinModule('node:sqlite')
+  if (sqlite === undefined) {
+    throw new Error('createSqliteDatabase needs node:sqlite, which this runtime does not provide')
+  }
+  return new sqlite.DatabaseSync(path)
+}
+
 class SqliteDatabase implements Database {
   readonly #db: DatabaseSync
   #txDepth = 0
 
   constructor(path: string) {
-    this.#db = new DatabaseSync(path)
+    this.#db = openSqlite(path)
     this.#db.exec('PRAGMA foreign_keys = ON')
   }
 
