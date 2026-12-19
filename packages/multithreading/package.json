@@ -39,7 +39,8 @@
     "access": "public"
   },
   "scripts": {
-    "build": "pnpm run build:native && pnpm run build:wasm && pnpm run build:ts",
+    "build": "pnpm run build:native && pnpm run build:web",
+    "build:web": "pnpm run build:wasm && pnpm run build:ts",
     "build:debug": "PATH=\"$HOME/.cargo/bin:$PATH\" napi build --platform --manifest-path crates/native/Cargo.toml --output-dir . --js index.cjs",
     "build:native": "PATH=\"$HOME/.cargo/bin:$PATH\" napi build --platform --release --manifest-path crates/native/Cargo.toml --output-dir . --js index.cjs",
     "build:ts": "rslib build",
