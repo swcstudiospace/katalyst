@@ -53,9 +53,12 @@ export interface RedisCacheOptions extends MemoryCacheOptions {
   /** Prefix for every Redis key this cache owns. Default `katalyst:cache:`. */
   keyPrefix?: string
   /**
-   * Sliding TTL (ms) on the index keys: this instance's LRU and expiry sorted
-   * sets and the tag sets. A process that dies leaves its indexes behind; this
-   * lets Redis reclaim them. Default 7 days.
+   * Grace period (ms) on this instance's LRU and expiry sorted sets. They are
+   * kept alive at least until every entry this instance wrote can expire, plus
+   * this period, and persisted once it writes an entry with no TTL, so a
+   * process that dies leaves Redis able to reclaim them without ever dropping
+   * index membership of a live entry. Reads slide it forward too. Shared tag
+   * sets carry no TTL. Default 7 days.
    */
   indexTtlMs?: number
   /**
@@ -224,7 +227,11 @@ class RedisCacheImpl implements RedisCache {
   // entries that happen to share the same key prefix/server.
   readonly #instanceId: string
   readonly #indexTtlMs: number
-  #indexRefreshedAt = Number.NEGATIVE_INFINITY
+  /** Time (this cache's clock) the LRU/expiry index keys are known to live until; +Infinity once persisted. */
+  #indexExpiresAt = Number.NEGATIVE_INFINITY
+  /** False until the TTL a stable `instanceId`'s indexes already carry in Redis has been read. */
+  #indexExpiryLoaded: boolean
+  #indexExpiryLoad: Promise<void> | undefined
   #setTail: Promise<void> = Promise.resolve()
   #hits = 0
   #misses = 0
@@ -239,6 +246,8 @@ class RedisCacheImpl implements RedisCache {
     this.#defaultTtlMs = options.defaultTtlMs
     this.#maxEntries = options.maxEntries ?? 1000
     this.#indexTtlMs = options.indexTtlMs ?? DEFAULT_INDEX_TTL_MS
+    // A random id cannot name indexes left by an earlier process.
+    this.#indexExpiryLoaded = options.instanceId === undefined
     const uuid = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.()
     this.#instanceId =
       options.instanceId ??
@@ -510,28 +519,70 @@ class RedisCacheImpl implements RedisCache {
     }
   }
 
-  async #touch(key: string): Promise<void> {
+  /** `coverUntil`: when the touched entry can expire (+Infinity for no TTL); reads only need the index alive now. */
+  async #touch(key: string, coverUntil = this.#clock.now()): Promise<void> {
     // F-6: every LRU touch registers the key locally, so #keys never
     // diverges from LRU membership (e.g. #peek touch:true on a key
     // written by another instance).
     this.#keys.add(key)
+    await this.#indexExpiryReady()
     const seq = asNumber(await this.#cmd('INCR', this.#seqKey))
     await this.#cmd('ZADD', this.#lruKey, String(seq), key)
-    await this.#refreshIndexTtl()
+    await this.#extendIndexTtl(coverUntil)
+  }
+
+  /** Must precede the first ZADD to an index: it creates a fresh persistent key, indistinguishable from a persisted one. */
+  async #indexExpiryReady(): Promise<void> {
+    if (this.#indexExpiryLoaded) return
+    this.#indexExpiryLoad ??= this.#loadIndexExpiry()
+    await this.#indexExpiryLoad
+  }
+
+  /** Adopt the TTL a stable instanceId's indexes already carry, so a restart never shortens it below a previous process's entries. */
+  async #loadIndexExpiry(): Promise<void> {
+    try {
+      const now = this.#clock.now()
+      let expiresAt = Number.NEGATIVE_INFINITY
+      for (const indexKey of [this.#lruKey, this.#expKey]) {
+        // -1: persistent (may index entries with no TTL); -2: absent.
+        const pttl = asNumber(await this.#cmd('PTTL', indexKey))
+        if (pttl === -1) expiresAt = Number.POSITIVE_INFINITY
+        else if (pttl >= 0) expiresAt = Math.max(expiresAt, now + pttl)
+      }
+      this.#indexExpiresAt = Math.max(this.#indexExpiresAt, expiresAt)
+      this.#indexExpiryLoaded = true
+    } finally {
+      this.#indexExpiryLoad = undefined
+    }
   }
 
   /**
-   * Slide the TTL of this instance's LRU and expiry indexes forward. Sampled
-   * (at most once per quarter TTL) so the hot path pays no extra round trip.
+   * Keep this instance's LRU and expiry indexes alive until `coverUntil` plus
+   * `indexTtlMs` (PERSIST for +Infinity), so they never expire under a live
+   * entry. Only extends, and only once the current TTL covers less than three
+   * quarters of the grace period, so steady traffic pays the round trip about
+   * once per quarter `indexTtlMs`.
    */
-  async #refreshIndexTtl(): Promise<void> {
-    const now = this.#clock.now()
-    if (now - this.#indexRefreshedAt < this.#indexTtlMs / 4) {
+  async #extendIndexTtl(coverUntil: number): Promise<void> {
+    const previous = this.#indexExpiresAt
+    if (coverUntil + (this.#indexTtlMs * 3) / 4 <= previous) {
       return
     }
-    this.#indexRefreshedAt = now
-    await this.#cmd('PEXPIRE', this.#lruKey, String(this.#indexTtlMs))
-    await this.#cmd('PEXPIRE', this.#expKey, String(this.#indexTtlMs))
+    const target = coverUntil + this.#indexTtlMs
+    // Claimed before the commands are issued so concurrent touches skip or extend further, never shorten.
+    this.#indexExpiresAt = target
+    const indexKeys = [this.#lruKey, this.#expKey]
+    try {
+      if (target === Number.POSITIVE_INFINITY) {
+        await Promise.all(indexKeys.map((indexKey) => this.#cmd('PERSIST', indexKey)))
+      } else {
+        const ttl = String(Math.ceil(target - this.#clock.now()))
+        await Promise.all(indexKeys.map((indexKey) => this.#cmd('PEXPIRE', indexKey, ttl)))
+      }
+    } catch (error) {
+      if (this.#indexExpiresAt === target) this.#indexExpiresAt = previous
+      throw error
+    }
   }
 
   async get<T>(key: string): Promise<T | undefined> {
@@ -678,15 +729,16 @@ class RedisCacheImpl implements RedisCache {
     }
     await this.#cmd(...setArgs)
     try {
-      await this.#touch(key)
+      // Expiry index first, so it exists when #touch sets the index TTL.
+      await this.#indexExpiryReady()
       if (expiresAt === null) {
         await this.#cmd('ZREM', this.#expKey, key)
       } else {
         await this.#cmd('ZADD', this.#expKey, String(expiresAt), key)
       }
+      await this.#touch(key, expiresAt ?? Number.POSITIVE_INFINITY)
       for (const tag of tags) {
         await this.#cmd('SADD', this.#tagKey(tag), key)
-        await this.#cmd('PEXPIRE', this.#tagKey(tag), String(this.#indexTtlMs))
       }
       await this.#dropStaleTagMembership(key, staleTags)
       this.#keys.add(key)
@@ -1210,6 +1262,7 @@ class RedisCacheImpl implements RedisCache {
       }
     }
     await this.#cmd('DEL', this.#lruKey, this.#expKey)
+    this.#indexExpiresAt = Number.NEGATIVE_INFINITY
     this.#keys.clear()
   }
 

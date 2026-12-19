@@ -93,6 +93,7 @@ function createFakeRedis(now: () => number = Date.now): FakeRedis {
             if (strings.delete(k)) removed += 1
             if (zsets.delete(k)) removed += 1
             if (sets.delete(k)) removed += 1
+            expiries.delete(k)
           }
           return Promise.resolve(removed)
         }
@@ -154,6 +155,14 @@ function createFakeRedis(now: () => number = Date.now): FakeRedis {
           expiries.set(key, now() + Number(rest[0] ?? 0))
           return Promise.resolve(1)
         }
+        case 'PERSIST':
+          return Promise.resolve(!isExpired(key) && expiries.delete(key) ? 1 : 0)
+        case 'PTTL': {
+          if (isExpired(key) || !(strings.has(key) || zsets.has(key) || sets.has(key)))
+            return Promise.resolve(-2)
+          const exp = expiries.get(key)
+          return Promise.resolve(exp === undefined ? -1 : exp - now())
+        }
         default:
           return Promise.reject(new Error(`FakeRedis: unsupported command ${command}`))
       }
@@ -175,7 +184,7 @@ describe('redis index keys do not leak across process restarts (CACHE-01)', () =
   const indexKeys = (redis: FakeRedis): Array<string> =>
     redis.keys().filter((k) => /:(lru|exp|t):/.test(k))
 
-  it('reclaims the LRU, expiry and tag indexes of dead instances after indexTtlMs', async () => {
+  it('reclaims the LRU and expiry indexes of dead instances once their entries can expire', async () => {
     const clock = createFakeClock()
     const redis = createFakeRedis(() => clock.now())
     for (let cycle = 0; cycle < 5; cycle += 1) {
@@ -186,8 +195,15 @@ describe('redis index keys do not leak across process restarts (CACHE-01)', () =
     // Five dead instances: lru + exp per instance plus the shared tag set.
     expect(indexKeys(redis).length).toBe(11)
 
+    // Past indexTtlMs but before the entries expire: the indexes still cover them.
     clock.advance(60_001)
-    expect(indexKeys(redis)).toEqual([])
+    expect(indexKeys(redis).length).toBe(11)
+
+    // Shared tag sets carry no TTL; invalidateTag drops their orphaned members.
+    clock.advance(1_000_000)
+    expect(indexKeys(redis)).toEqual([
+      `katalyst:cache:t:${Buffer.from('group').toString('base64url')}`,
+    ])
   })
 
   it('keeps maxEntries across restarts when the instanceId is stable', async () => {
@@ -209,6 +225,40 @@ describe('redis index keys do not leak across process restarts (CACHE-01)', () =
     expect(await second.get('c')).toBe(3)
     // One stable index pair, not one pair per restart.
     expect(indexKeys(redis).length).toBe(2)
+  })
+
+  it('never expires index or tag membership under a live entry', async () => {
+    const clock = createFakeClock()
+    const redis = createFakeRedis(() => clock.now())
+    const open = () =>
+      createRedisCache({
+        executor: redis,
+        clock,
+        maxEntries: 2,
+        instanceId: 'svc',
+        indexTtlMs: 60_000,
+      })
+
+    const first = open()
+    await first.set('a', 1, { ttlMs: 1_000_000 })
+    await first.set('b', 2, { ttlMs: 1_000_000 })
+    await first.close()
+
+    // Restarted after idling past indexTtlMs; a short-lived write must not cut the indexes short.
+    clock.advance(500_000)
+    const second = open()
+    await second.set('c', 3, { ttlMs: 10 })
+    clock.advance(100_000)
+    await second.set('d', 4, { ttlMs: 1_000_000, tags: ['group'] })
+    await second.set('e', 5, { ttlMs: 1_000_000 })
+    expect(await second.get('a')).toBeUndefined()
+    expect(await second.get('b')).toBeUndefined()
+    expect(await second.get('e')).toBe(5)
+
+    // Tag membership outlives indexTtlMs while its entry lives.
+    clock.advance(100_000)
+    expect(await second.invalidateTag('group')).toBe(1)
+    expect(await second.get('d')).toBeUndefined()
   })
 })
 
