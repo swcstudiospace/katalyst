@@ -34,18 +34,21 @@ import { validateEnqueueOptions } from './index'
  * CLAIM_LEASE_MS, and is deleted only when its outcome is
  * recorded. A claimant that crashes mid-handler therefore loses
  * nothing - the job resurfaces when the lease lapses and runs
- * again (at-least-once delivery). A handler that runs longer
- * than the lease may be executed again by another process
+ * again (at-least-once delivery). A live claimant renews its lease
+ * while the handler runs, so a slow but healthy handler is not
+ * reclaimed; only a claimant that stalls past the lease or cannot
+ * renew it may see its job executed again by another process
  * sharing the file, so handlers must tolerate duplicates.
  */
 
 /**
  * `node:sqlite` is loaded when a persistent queue is opened, not when this
  * package is imported: in-memory-queue consumers, and runtimes without the
- * module (Node 20), import `@swcstudio/jobs` without ever touching it.
+ * module (Node 20) or without `process.getBuiltinModule` (before Node
+ * 20.16/22.3), import `@swcstudio/jobs` without ever touching it.
  */
 function openSqlite(path: string): DatabaseSync {
-  const sqlite = process.getBuiltinModule('node:sqlite')
+  const sqlite = process.getBuiltinModule?.('node:sqlite')
   if (sqlite === undefined) {
     throw new JobError(
       'sqlite_unavailable',
@@ -66,8 +69,10 @@ const MAX_CRON_CATCHUP_ITERATIONS = 10_000
 // per drain; older misses are coalesced away instead of a thundering herd.
 const MAX_CRON_CATCHUP_REPLAY = 10
 // How long a claimed job stays invisible to other claimants while
-// its handler runs (the claim lease; see the header note).
+// its handler runs (the claim lease; see the header note). A live
+// claimant renews it every CLAIM_RENEW_MS until the handler settles.
 const CLAIM_LEASE_MS = 30_000
+const CLAIM_RENEW_MS = CLAIM_LEASE_MS / 3
 
 interface JobRow {
   id: string
@@ -658,6 +663,7 @@ class SqliteJobQueue implements PersistentJobQueue {
       // interleaves freely between processes).
       this.#db.exec('BEGIN IMMEDIATE')
       let row: JobRow | undefined
+      let leaseUntil: number
       try {
         row = this.#prepare(
           `SELECT id, name, data, attempts, max_attempts, backoff_ms, run_at, seq, enqueued_at FROM katalyst_jobs WHERE run_at <= ? AND name IN (${placeholders}) ORDER BY run_at, seq LIMIT 1`,
@@ -677,7 +683,9 @@ class SqliteJobQueue implements PersistentJobQueue {
         if (row.attempts >= row.max_attempts) {
           // Every attempt was claimed and none recorded an outcome: the
           // claimants died mid-handler (a poison job that kills the
-          // process). Dead-letter it instead of leasing it forever.
+          // process; live claimants renew their lease, so their jobs
+          // are never reclaimed). Dead-letter it instead of leasing it
+          // forever.
           const letter = this.#deadLetterExhausted(row)
           this.#db.exec('COMMIT')
           this.#notifyDeadLetter(letter)
@@ -687,9 +695,10 @@ class SqliteJobQueue implements PersistentJobQueue {
         // crash before the outcome is recorded cannot lose it. The
         // attempt is counted here, in the claim, so a claimant that
         // crashes before recording an outcome still spends it.
+        leaseUntil = now + CLAIM_LEASE_MS
         this.#prepare(
           'UPDATE katalyst_jobs SET run_at = ?, attempts = attempts + 1 WHERE id = ?',
-        ).run(now + CLAIM_LEASE_MS, row.id)
+        ).run(leaseUntil, row.id)
         this.#db.exec('COMMIT')
       } catch (error) {
         if (error instanceof JobError) {
@@ -704,7 +713,7 @@ class SqliteJobQueue implements PersistentJobQueue {
       }
       this.#inFlight.add(row.id)
       try {
-        await this.#execute(row)
+        await this.#execute(row, leaseUntil)
       } finally {
         this.#inFlight.delete(row.id)
       }
@@ -761,7 +770,7 @@ class SqliteJobQueue implements PersistentJobQueue {
     })
   }
 
-  async #execute(row: JobRow): Promise<void> {
+  async #execute(row: JobRow, claimedUntil: number): Promise<void> {
     const handler = this.#handlers.get(row.name)
     if (handler === undefined) {
       // The claim only selects registered names, so this is a
@@ -785,6 +794,29 @@ class SqliteJobQueue implements PersistentJobQueue {
     // counter write threw.
     let handlerError: unknown
     let handlerFailed = false
+    // Renew the lease while the handler runs, conditional on still
+    // holding it: a slow but healthy handler must not be reclaimed
+    // and, after enough reclaims, dead-lettered as LeaseExpired.
+    let leaseUntil = claimedUntil
+    const renewal = setInterval(() => {
+      if (this.#disposed) {
+        clearInterval(renewal)
+        return
+      }
+      const next = this.#clock.now() + CLAIM_LEASE_MS
+      try {
+        const renewed = this.#prepare(
+          'UPDATE katalyst_jobs SET run_at = ? WHERE id = ? AND run_at = ?',
+        ).run(next, row.id, leaseUntil)
+        if (Number(renewed.changes) > 0) {
+          leaseUntil = next
+        }
+      } catch {
+        // Storage fault: the lease may lapse and the job run again
+        // elsewhere (at-least-once); the next tick retries.
+      }
+    }, CLAIM_RENEW_MS)
+    renewal.unref?.()
     try {
       await handler(JSON.parse(row.data) as unknown, {
         id: row.id,
@@ -795,6 +827,8 @@ class SqliteJobQueue implements PersistentJobQueue {
     } catch (error) {
       handlerFailed = true
       handlerError = error
+    } finally {
+      clearInterval(renewal)
     }
     try {
       // dispose() during the handler closed the DB: skip outcome
@@ -852,11 +886,15 @@ class SqliteJobQueue implements PersistentJobQueue {
       // than the job being retried as a failed attempt or
       // dead-lettered despite its handler's actual outcome. This
       // claimant is alive, so refund the attempt it claimed: only a
-      // claimant that dies mid-handler spends one.
+      // claimant that dies mid-handler spends one. The refund is
+      // conditional on still holding the lease, so it never
+      // overwrites the attempt count of a claimant that re-claimed
+      // the row after the lease lapsed.
       try {
-        this.#prepare('UPDATE katalyst_jobs SET attempts = ? WHERE id = ?').run(
+        this.#prepare('UPDATE katalyst_jobs SET attempts = ? WHERE id = ? AND run_at = ?').run(
           row.attempts,
           row.id,
+          leaseUntil,
         )
       } catch {
         // Storage is still faulty; the row falls back to the

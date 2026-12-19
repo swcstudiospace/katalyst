@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from '@rstest/core'
-import { createSqliteJobQueue } from '../src/index'
+import { createSqliteJobQueue, JobError } from '../src/index'
 import { createFakeClock, describeJobsContract } from './contract'
 
 /**
@@ -214,13 +214,16 @@ describe('persistent queue', () => {
     const original = process.getBuiltinModule
     process.getBuiltinModule = ((id: string) =>
       id === 'node:sqlite' ? undefined : original(id)) as typeof process.getBuiltinModule
+    let caught: unknown
     try {
-      expect(() => createSqliteJobQueue(':memory:')).toThrow(
-        expect.objectContaining({ code: 'sqlite_unavailable' }),
-      )
+      createSqliteJobQueue(':memory:')
+    } catch (error) {
+      caught = error
     } finally {
       process.getBuiltinModule = original
     }
+    expect(caught).toBeInstanceOf(JobError)
+    expect((caught as JobError).code).toBe('sqlite_unavailable')
   })
 
   it('skips unregistered earliest rows and still runs later known jobs', async () => {
