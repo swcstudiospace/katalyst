@@ -68,9 +68,15 @@ jobs:
     env:
       # Pinned reviewer source: a 40-hex commit of swcstudiospace/ultrathink
       # whose src/ship/muse-ci.ts grades this repository. Never a branch.
-      REVIEWER_REF: "782a0c797f0856aefa6d0947f8b53d4d45918d70"
-      # Three-bot hierarchy driver (ultrathink PRs #499+#500, merged 2026-12-10,
-      # live-proven on PR #500): Muse > Qwen > OpenRouter on any failure.
+      # Provenance of this pin (ADR-0021 bump, reviewed): d88edb35 is the merge
+      # commit of swcstudiospace/ultrathink PR #556 ("run the ai-security stage
+      # through the five-bot hierarchy", merged to ultrathink main 2026-12-19) and
+      # was identical to ultrathink main at the time of this bump. It is the same
+      # edit in every caller repo.
+      REVIEWER_REF: "d88edb35086d20a50f5220ab277cd56d753d76ef"
+      # Five-bot review hierarchy driver (ultrathink PRs #499+#500 introduced the
+      # hierarchy; #556 added the Claude and DeepSeek legs): Muse > Claude >
+      # DeepSeek > Qwen > OpenRouter, falling through on any transport failure.
     steps:
       - name: Resolve pull request
         id: pr
@@ -194,6 +200,20 @@ jobs:
           install -m0755 muse-download "$RUNNER_TEMP/bin/muse"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/bin/muse" --version
+
+      # Fail closed: the pinned reviewer commit must be reachable from the
+      # ultrathink default branch (compare status identical or behind), so a pin
+      # to an unmerged, rewritten or foreign commit never runs with these secrets.
+      - name: Verify reviewer pin is on ultrathink main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          status="$(gh api "repos/swcstudiospace/ultrathink/compare/main...${REVIEWER_REF}" --jq .status)"
+          case "$status" in
+            identical|behind) echo "REVIEWER_REF ${REVIEWER_REF} is on ultrathink main (${status})" ;;
+            *) echo "REVIEWER_REF ${REVIEWER_REF} is not reachable from swcstudiospace/ultrathink main (compare status: ${status})" >&2; exit 1 ;;
+          esac
 
       # The reviewer source: a second checkout of swcstudiospace/ultrathink at
       # the pinned ref. The repo is public, so the default token reads it; if
@@ -336,6 +356,18 @@ jobs:
           ULTRATHINK_REVIEW_HIERARCHY: "on"
           ULTRATHINK_OPENROUTER_MODEL: ${{ vars.ULTRATHINK_OPENROUTER_MODEL || 'meta/muse-ember-1.1:free' }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          # Five-bot hierarchy: Muse > Claude > DeepSeek > Qwen > OpenRouter. Claude
+          # and DeepSeek call their APIs; a leg whose secret is absent skips cleanly,
+          # so this lands safely before the org secrets are granted to a repo.
+          # Secret exposure: the only triggers are pull_request (never
+          # pull_request_target) and workflow_dispatch, and the job `if:` above
+          # admits a pull_request only from a same-repository head, so fork code
+          # never runs here and these keys reach only the pinned reviewer commit.
+          MUSE_SECURITY_AI_HIERARCHY: "on"
+          ULTRATHINK_CLAUDE_REVIEW_MODEL: ${{ vars.ULTRATHINK_CLAUDE_REVIEW_MODEL || 'claude-haiku-5-5' }}
+          ULTRATHINK_DEEPSEEK_REVIEW_MODEL: ${{ vars.ULTRATHINK_DEEPSEEK_REVIEW_MODEL || 'deepseek-v4-flash-vision-exp' }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           SUBSTRATE_URL: ${{ secrets.SUBSTRATE_URL }}
           SUBSTRATE_TOKEN: ${{ secrets.SUBSTRATE_TOKEN }}
           ULTRATHINK_CI_UPLIFT: "on"
