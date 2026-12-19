@@ -42,6 +42,22 @@ const ROUTES: ReadonlyArray<{ path: string; h1: string }> = [
   { path: '/community', h1: 'Built in the open' },
 ]
 
+/**
+ * Assert the page's single h1 and its accessible heading name.
+ *
+ * Wave 2 adds anime.js `wordsRise` splits (`data-words-rise`) on the
+ * chapter headings: anime's default accessible split inserts a
+ * visually-hidden copy of the original text for screen readers and
+ * marks the visual word spans `aria-hidden`. `toHaveText` on the h1
+ * therefore reads the heading text twice; the accessible name (the
+ * screen-reader text) is the canonical heading assertion for both
+ * split and unsplit headings.
+ */
+async function expectPageHeading(page: import('@playwright/test').Page, text: string) {
+  await expect(page.locator('h1')).toHaveCount(1)
+  await expect(page.getByRole('heading', { level: 1, name: text, exact: true })).toHaveCount(1)
+}
+
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b)
   return sorted[Math.floor(sorted.length / 2)] as number
@@ -105,14 +121,13 @@ test('marketing site: routes, pooled hero at 4,000 cubes, honest toggle, zero co
   // Every route: exactly one h1 with its expected heading.
   for (const route of ROUTES) {
     await page.goto(route.path)
-    await expect(page.locator('h1')).toHaveCount(1)
-    await expect(page.locator('h1')).toHaveText(route.h1)
+    await expectPageHeading(page, route.h1)
   }
 
   // The hero at the top of the page, before any scrolling (the
   // owner-checkpoint shot: headline, install command, CTAs).
   await page.goto('/')
-  await expect(page.locator('h1')).toHaveText('Full-stack React, real multithreading')
+  await expectPageHeading(page, 'Full-stack React, real multithreading')
   // Let the 750 ms hero entrance finish — a shot taken mid-fade is
   // a grey page, not a hero.
   await page.waitForTimeout(1_200)
@@ -205,7 +220,7 @@ test.describe('mobile viewport', () => {
     })
 
     await page.goto('/')
-    await expect(page.locator('h1')).toHaveCount(1)
+    await expectPageHeading(page, 'Full-stack React, real multithreading')
     await page.waitForTimeout(1_200)
     await page.screenshot({ path: 'artifacts/marketing-mobile.png' })
     await page.locator('.showcase-scene').scrollIntoViewIfNeeded()
