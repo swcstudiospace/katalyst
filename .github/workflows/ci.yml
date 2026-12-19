@@ -47,6 +47,29 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
 
+  # SOTA F1: the multithreading Rust workspace (kernels, napi, wasm) was only
+  # ever compiled by `pnpm build`; its own tests never ran in CI. Format,
+  # lint (warnings are errors) and test it directly.
+  # Locally executable today via:
+  #   cd packages/multithreading && cargo fmt --all --check &&
+  #   cargo clippy --workspace --all-targets -- -D warnings &&
+  #   cargo test --workspace
+  rust:
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/multithreading
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
   # SPE-46125: prove create-katalyst end to end — scaffold a
   # throwaway app outside the repo and run its full pipeline.
   # Locally executable today via:
