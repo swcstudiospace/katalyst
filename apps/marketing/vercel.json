@@ -39,6 +39,14 @@
     {
       "destination": "/index.html",
       "source": "/:route(features|showcase|docs|community)/"
+    },
+    {
+      "destination": "/index.html",
+      "source": "/features/:area"
+    },
+    {
+      "destination": "/index.html",
+      "source": "/features/:area/"
     }
   ]
 }

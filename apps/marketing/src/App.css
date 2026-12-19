@@ -11,6 +11,16 @@
   --transition-duration-micro: 160ms;
   --transition-duration-ui: 320ms;
   --transition-duration-entrance: 750ms;
+  /* G11 token sync (SPE-51274): values copied verbatim from
+     packages/ui/src/tokens.css — the app's @theme now carries the
+     full token set incl. the two easings. Importing tokens.css was
+     NOT adopted: its package export resolves to the ui package's
+     dist build output (./dist/tokens.css), so the marketing CSS
+     would depend on a sibling package's build having run, and the
+     sandbox cannot run the EMP/PostCSS build to prove the import
+     compiles. The sync is the audit's sanctioned fallback. */
+  --ease-arrival: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.55, 0, 1, 0.45);
 }
 
 body {
@@ -32,7 +42,7 @@ code,
   text-align: center;
   flex-direction: column;
   justify-content: flex-start;
-  padding: 2rem 1rem 4rem;
+  padding: 6.5rem 1rem 4rem;
   box-sizing: border-box;
 }
 
@@ -132,6 +142,10 @@ code,
 }
 
 .landing-title {
+  /* G8 fluid display type (SPE-51274): spectrum range. */
+  font-size: clamp(38px, 5.2vw, 82px);
+  letter-spacing: -0.02em;
+  line-height: 1.02;
   margin: 0.5rem 0;
 }
 
@@ -582,7 +596,9 @@ code,
 }
 
 .mkt-chapter-title {
-  font-size: 2rem;
+  /* G8: chapter titles in the spectrum fluid range. */
+  font-size: clamp(28px, 3.4vw, 50px);
+  letter-spacing: -0.015em;
   font-weight: 700;
   margin: 0 0 0.75rem;
 }
@@ -850,4 +866,427 @@ code,
 
 .mkt-footer-links a {
   color: #1cc05d;
+}
+
+/* ——— SPE-51274 Wave 2: spectrum design language in Katalyst's
+   charcoal + emerald (audit G3–G5, G7–G10). ——— */
+
+/* G3: fixed translucent-blur charcoal header with pill nav. */
+.mkt-header {
+  align-items: center;
+  backdrop-filter: blur(14px);
+  background: rgba(29, 30, 34, 0.82);
+  border-bottom: 1px solid rgba(28, 192, 93, 0.25);
+  display: flex;
+  gap: 1rem;
+  justify-content: space-between;
+  left: 0;
+  padding: 0.6rem 1.25rem;
+  position: fixed;
+  right: 0;
+  top: 0;
+  z-index: 50;
+}
+
+.mkt-nav {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  justify-content: center;
+}
+
+.nav-pill {
+  border-radius: 999px;
+  color: #fff;
+  font-size: 1rem;
+  opacity: 0.65;
+  padding: 0.35rem 0.85rem;
+  text-decoration: none;
+  transition:
+    opacity var(--transition-duration-micro) var(--ease-arrival),
+    background var(--transition-duration-micro) var(--ease-arrival);
+}
+
+.nav-pill:hover {
+  opacity: 1;
+}
+
+.nav-pill.nav-active {
+  background: rgba(28, 192, 93, 0.18);
+  box-shadow: inset 0 0 0 1px rgba(28, 192, 93, 0.55);
+  opacity: 1;
+}
+
+.mkt-header-cta {
+  flex: none;
+  font-size: 0.95rem;
+  padding: 0.45rem 1rem;
+}
+
+/* G5: button hover language — lift, arrow shift, sheen on primary.
+   Radius stays 0.5rem (cut-corner plates not adopted, audit G5). */
+.mkt-button {
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform var(--transition-duration-micro) var(--ease-arrival),
+    box-shadow var(--transition-duration-micro) var(--ease-arrival);
+}
+
+.mkt-button:hover {
+  transform: translateY(-1px);
+}
+
+.mkt-button-arrow {
+  display: inline-block;
+  transition: transform var(--transition-duration-micro) var(--ease-arrival);
+}
+
+.mkt-button:hover .mkt-button-arrow {
+  transform: translateX(3px);
+}
+
+.mkt-button-primary::after {
+  background: linear-gradient(
+    105deg,
+    transparent 40%,
+    rgba(255, 255, 255, 0.35) 50%,
+    transparent 60%
+  );
+  content: "";
+  inset: 0;
+  position: absolute;
+  transform: translateX(-120%);
+  transition: transform var(--transition-duration-ui) var(--ease-arrival);
+}
+
+.mkt-button-primary:hover::after {
+  transform: translateX(120%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mkt-button,
+  .mkt-button-arrow,
+  .mkt-button-primary::after {
+    transition: none;
+  }
+  .mkt-button:hover {
+    transform: none;
+  }
+}
+
+/* G4: full footer — brand block, link columns, social tiles, base bar. */
+.mkt-footer {
+  max-width: 64rem;
+  text-align: left;
+  width: 100%;
+}
+
+.mkt-footer-grid {
+  display: grid;
+  gap: 2rem;
+  grid-template-columns: 2fr 1fr 1fr 1fr;
+}
+
+@media (max-width: 48rem) {
+  .mkt-footer-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.mkt-footer-brand p {
+  font-size: 0.95rem;
+}
+
+.mkt-footer-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.mkt-footer-col a {
+  color: #1cc05d;
+  font-size: 0.95rem;
+  text-decoration: none;
+}
+
+.mkt-footer-col a:hover {
+  text-decoration: underline;
+}
+
+.mkt-footer-heading {
+  color: #fff;
+  font-size: 0.8rem;
+  letter-spacing: 0.18em;
+  margin: 0 0 0.4rem;
+  text-transform: uppercase;
+}
+
+.content .mkt-footer-heading {
+  opacity: 0.7;
+}
+
+.mkt-social {
+  display: flex;
+  gap: 0.6rem;
+}
+
+.mkt-social-tile {
+  border: 1px solid rgba(28, 192, 93, 0.5);
+  border-radius: 0.5rem;
+  color: #fff;
+  font-size: 0.9rem;
+  padding: 0.45rem 0.8rem;
+  text-decoration: none;
+  transition: transform var(--transition-duration-micro) var(--ease-arrival);
+}
+
+.mkt-social-tile:hover {
+  transform: translateY(-1px);
+}
+
+.mkt-footer-base {
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  margin-top: 2rem;
+  padding-top: 1rem;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+/* G7 + G2/G9: chapters, hairline rows, badges, code (feature pages). */
+.mkt-chapter-band {
+  background: #1d1e22;
+  border-bottom: 1px solid rgba(28, 192, 93, 0.35);
+  border-top: 1px solid rgba(28, 192, 93, 0.35);
+  max-width: 64rem;
+  padding: 2.5rem 1.5rem;
+}
+
+.mkt-rows {
+  list-style: none;
+  margin: 1.5rem 0 0;
+  padding: 0;
+  text-align: left;
+}
+
+.mkt-row {
+  align-items: start;
+  border-top: 1px solid rgba(28, 192, 93, 0.3);
+  display: flex;
+  gap: 1.5rem;
+  justify-content: space-between;
+  padding: 1.1rem 0.25rem;
+}
+
+.mkt-row:last-child {
+  border-bottom: 1px solid rgba(28, 192, 93, 0.3);
+}
+
+.mkt-row-name {
+  font-size: 1.15rem;
+  margin: 0 0 0.3rem;
+}
+
+.mkt-row-name-inline {
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.mkt-row-compact {
+  align-items: center;
+  padding: 0.7rem 0.25rem;
+}
+
+.mkt-row-surface {
+  color: #1cc05d;
+  font-size: 0.9rem;
+  margin: 0 0 0.4rem;
+}
+
+.content .mkt-row-surface {
+  opacity: 1;
+}
+
+.mkt-row-compact .mkt-row-surface {
+  margin: 0;
+}
+
+.mkt-row-blurb {
+  font-size: 1rem;
+  margin: 0;
+  max-width: 36rem;
+}
+
+.mkt-badge {
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.85);
+  flex: none;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  max-width: 17rem;
+  padding: 0.35rem 0.7rem;
+}
+
+.mkt-badge-live {
+  align-items: baseline;
+  border-color: rgba(28, 192, 93, 0.6);
+  display: inline-flex;
+  gap: 0.45rem;
+}
+
+.mkt-badge-dot {
+  background: #1cc05d;
+  border-radius: 50%;
+  flex: none;
+  height: 0.5rem;
+  width: 0.5rem;
+}
+
+.mkt-index-rows {
+  list-style: none;
+}
+
+.mkt-index-row {
+  align-items: center;
+  border-top: 1px solid rgba(28, 192, 93, 0.3);
+  color: #fff;
+  display: flex;
+  gap: 1.25rem;
+  padding: 1.1rem 0.25rem;
+  text-decoration: none;
+  transition: padding var(--transition-duration-micro) var(--ease-arrival);
+}
+
+.mkt-next .mkt-index-row {
+  border-bottom: 1px solid rgba(28, 192, 93, 0.3);
+}
+
+.mkt-index-row:hover {
+  padding-left: 0.9rem;
+}
+
+.mkt-index-rows li:last-child .mkt-index-row {
+  border-bottom: 1px solid rgba(28, 192, 93, 0.3);
+}
+
+.mkt-index-num {
+  color: #1cc05d;
+  font-size: 0.9rem;
+}
+
+.mkt-index-name {
+  font-size: 1.25rem;
+  font-weight: 600;
+  text-align: left;
+}
+
+.mkt-index-summary {
+  display: block;
+  font-size: 0.95rem;
+  font-weight: 400;
+  margin-top: 0.25rem;
+  opacity: 0.65;
+}
+
+.mkt-index-meta {
+  color: #1cc05d;
+  font-size: 0.9rem;
+  margin-left: auto;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.mkt-code {
+  background: #101114;
+  border: 1px solid rgba(28, 192, 93, 0.35);
+  border-radius: 0.5rem;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  margin: 1.5rem auto 0;
+  max-width: 52rem;
+  overflow-x: auto;
+  padding: 1.1rem 1.25rem;
+  text-align: left;
+}
+
+.mkt-code-source {
+  font-size: 0.8rem;
+  margin-top: 0.6rem;
+}
+
+.mkt-matrix-group {
+  margin-top: 2.5rem;
+}
+
+.mkt-next {
+  margin: 3rem auto 0;
+  max-width: 56rem;
+}
+
+/* G8: the final CTA carries the largest type on the page. */
+.mkt-final-title {
+  font-size: clamp(44px, 6vw, 100px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  margin: 0 0 0.75rem;
+}
+
+/* G10: stage furniture around the Home scene — CSS only, the scene
+   component is untouched. Corner brackets + an emerald dot-grid are
+   layered backgrounds on the stage frame; the vertical spec rail
+   rides the sticky frame's edge. */
+.showcase-stage {
+  background-image:
+    radial-gradient(rgba(28, 192, 93, 0.16) 1px, transparent 1.4px),
+    linear-gradient(#1cc05d, #1cc05d), linear-gradient(#1cc05d, #1cc05d),
+    linear-gradient(#1cc05d, #1cc05d), linear-gradient(#1cc05d, #1cc05d),
+    linear-gradient(#1cc05d, #1cc05d), linear-gradient(#1cc05d, #1cc05d),
+    linear-gradient(#1cc05d, #1cc05d), linear-gradient(#1cc05d, #1cc05d);
+  background-position:
+    0 0,
+    0.6rem 0.6rem,
+    0.6rem 0.6rem,
+    right 0.6rem top 0.6rem,
+    right 0.6rem top 0.6rem,
+    0.6rem bottom 0.6rem,
+    0.6rem bottom 0.6rem,
+    right 0.6rem bottom 0.6rem,
+    right 0.6rem bottom 0.6rem;
+  background-repeat:
+    repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-size:
+    22px 22px,
+    26px 2px,
+    2px 26px,
+    26px 2px,
+    2px 26px,
+    26px 2px,
+    2px 26px,
+    26px 2px,
+    2px 26px;
+}
+
+.showcase-sticky::before {
+  color: rgba(28, 192, 93, 0.75);
+  content: "KATALYST ENGINE — LIVE SPEC";
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.3em;
+  pointer-events: none;
+  position: absolute;
+  right: 0.4rem;
+  top: 6rem;
+  writing-mode: vertical-rl;
+  z-index: 4;
+}
+
+@media (max-width: 40rem) {
+  .showcase-sticky::before {
+    display: none;
+  }
 }

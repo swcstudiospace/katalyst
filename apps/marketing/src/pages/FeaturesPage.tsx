@@ -1,59 +1,98 @@
 /**
- * Features (SPE-47637): the committed capability matrix rendered
- * in visitor language. The content is data — `../data/capabilities.ts`,
- * traced entry-by-entry to `docs/FULL-STACK-INVENTORY.md` by the
- * claims sweep (SPE-47638) and guarded by
- * `tests/capabilities.test.ts`, which fails if a named package or
- * app does not exist in the workspace.
+ * Features index (SPE-51274, audit G2): /features is now an index
+ * of the six per-area pages — hairline link rows (index + area
+ * name + right-aligned proof meta, padding-shift hover) instead
+ * of the old card grid. The full capability matrix still renders
+ * on this page below the index: every one of the 22 capability
+ * names and surfaces from `../data/capabilities.ts` (the
+ * claims-guarded single source, unchanged), so nothing the old
+ * page claimed is lost by the move to per-area pages.
  */
 
+import FinalCta from '../components/FinalCta'
+import { FEATURE_AREAS } from '../data/areas'
 import { CAPABILITY_GROUPS } from '../data/capabilities'
-import { useReveal } from '../lib/reveal'
+import { useAnimeMotion } from '../lib/motion'
 import { useSeo } from '../lib/seo'
 
 export default function FeaturesPage() {
-  useReveal()
+  useAnimeMotion()
   useSeo({
     title: 'Features — Katalyst',
     description:
-      'The Katalyst capability matrix: multithreading, routing, forms, validation, a proven server template, and auth, database, storage, email, jobs, cache, i18n and deployment targets shipped as framework packages.',
+      'The Katalyst capability matrix by area: multithreading, full-stack adapters, the TanStack data and interface layer, scene and motion, server and deployment, validation and developer experience.',
     siteName: 'Katalyst',
   })
 
   return (
     <div className="landing mkt-page">
       <header className="mkt-page-hero landing-enter">
-        <p className="mkt-eyebrow">Features</p>
-        <h1 className="landing-title">Everything a web app needs, in the box</h1>
+        <p className="mkt-eyebrow">01 — Features</p>
+        <h1 className="landing-title" data-words-rise>
+          Everything a web app needs, in the box
+        </h1>
         <p className="landing-tagline">
-          This page renders the framework’s committed capability inventory in visitor language.
-          Every entry names the shipped package and the suite that proves it — if a capability is
-          not in the inventory, it is not claimed here.
+          Six areas, one per page — each renders its slice of the framework’s committed capability
+          inventory in visitor language, with the shipped package and the suite that proves it. If a
+          capability is not in the inventory, it is not claimed here.
         </p>
       </header>
 
-      {CAPABILITY_GROUPS.map((group) => (
-        <section key={group.title} className="reveal" aria-label={group.title}>
-          <h2 className="mkt-group-title">{group.title}</h2>
-          <p className="mkt-group-intro">{group.intro}</p>
-          <div className="landing-grid">
-            {group.capabilities.map((capability) => (
-              <article key={capability.name} className="landing-card">
-                <h3>{capability.name}</h3>
-                <p className="mkt-card-surface mono">{capability.surface}</p>
-                <p>{capability.blurb}</p>
-                <p className="mkt-card-evidence">Proof: {capability.evidence}</p>
-              </article>
-            ))}
-          </div>
-        </section>
-      ))}
+      <section className="mkt-chapter" aria-label="Feature areas" data-anime-reveal>
+        <p className="mkt-eyebrow">02 — Areas</p>
+        <h2 className="mkt-chapter-title" data-words-rise>
+          The areas
+        </h2>
+        <ul className="mkt-rows mkt-index-rows">
+          {FEATURE_AREAS.map((area, index) => (
+            <li key={area.slug}>
+              <a href={`/features/${area.slug}`} className="mkt-index-row">
+                <span className="mkt-index-num mono">{String(index + 1).padStart(2, '0')}</span>
+                <span className="mkt-index-name">
+                  {area.title}
+                  <span className="mkt-index-summary">{area.summary}</span>
+                </span>
+                <span className="mkt-index-meta mono">
+                  {area.capabilityNames.length}{' '}
+                  {area.capabilityNames.length === 1 ? 'capability' : 'capabilities'} →
+                </span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </section>
 
-      <p className="mkt-more reveal">
-        The source of truth is <code className="mono">docs/FULL-STACK-INVENTORY.md</code> in the
-        repo — dispositions, spike evidence and the capabilities deliberately not adopted are all
-        recorded there.
-      </p>
+      <section
+        className="mkt-chapter mkt-chapter-band"
+        aria-label="Full capability matrix"
+        data-anime-reveal
+      >
+        <p className="mkt-eyebrow">03 — Capability matrix</p>
+        <h2 className="mkt-chapter-title" data-words-rise>
+          The full matrix, on one page
+        </h2>
+        {CAPABILITY_GROUPS.map((group) => (
+          <div key={group.title} className="mkt-matrix-group">
+            <h3 className="mkt-group-title">{group.title}</h3>
+            <p className="mkt-group-intro">{group.intro}</p>
+            <ul className="mkt-rows">
+              {group.capabilities.map((capability) => (
+                <li key={capability.name} className="mkt-row mkt-row-compact">
+                  <span className="mkt-row-name-inline">{capability.name}</span>
+                  <span className="mkt-row-surface mono">{capability.surface}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        <p className="mkt-more">
+          The source of truth is <code className="mono">docs/FULL-STACK-INVENTORY.md</code> in the
+          repo — dispositions, spike evidence and the capabilities deliberately not adopted are all
+          recorded there.
+        </p>
+      </section>
+
+      <FinalCta />
     </div>
   )
 }
