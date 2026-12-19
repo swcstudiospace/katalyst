@@ -1,12 +1,9 @@
 /* Katalyst docs brand layer for the GitBook (HonKit) build:
-   Anybody on the brand tokens, mark-green links. Ported from the
-   Rspress-era theme.css (retired with apps/docs, SPE-47643).
+   Anybody on the brand tokens, charcoal surfaces with emerald links.
+   Ported from the Rspress-era theme.css (retired with apps/docs,
+   SPE-47643) and restyled dark for HonKit's light default theme.
    Element-level rules only, so theme markup changes cannot break
-   this sheet. The old sheet also forced a charcoal page
-   background (the Rspress site was force-dark); the HonKit
-   default theme is a light theme, so the brand is carried here
-   by the typeface, the link green and the favicon/logo assets
-   instead — recorded in the Phase 5 summary. */
+   this sheet; no JS and no external assets. */
 
 @font-face {
   font-family: "Anybody";
@@ -16,20 +13,417 @@
   font-display: swap;
 }
 
+:root {
+  --katalyst-charcoal: #1d1e22;
+  --katalyst-panel: #16171b;
+  --katalyst-raised: #24262b;
+  --katalyst-code-bg: #15161a;
+  --katalyst-input-bg: #202227;
+  --katalyst-ink: #e6e8ec;
+  --katalyst-muted: #9aa0aa;
+  --katalyst-green: #10b050;
+  --katalyst-green-accent: #1cc05d;
+  --katalyst-border: rgba(255, 255, 255, 0.1);
+}
+
+html,
+body {
+  background-color: var(--katalyst-charcoal);
+  color: var(--katalyst-ink);
+}
+
 body,
+button,
+input,
+select,
+textarea,
+.book,
+.book.font-family-0,
+.book.font-family-1,
 .book-summary,
-.book-header {
+.book-header,
+.book-body,
+.navigation,
+.markdown-section {
   font-family: "Anybody", system-ui, -apple-system, sans-serif;
 }
 
+::selection {
+  background-color: rgba(16, 176, 80, 0.35);
+  color: #ffffff;
+}
+
+/* Layout surfaces */
+.book {
+  background-color: var(--katalyst-charcoal);
+  color: var(--katalyst-ink);
+}
+
+.book-body {
+  background-color: var(--katalyst-charcoal);
+  color: var(--katalyst-ink);
+}
+
+.book-body .body-inner {
+  background-color: transparent;
+}
+
+/* Top bar and toolbar controls */
+.book-header {
+  background-color: var(--katalyst-panel);
+  border-bottom: 1px solid var(--katalyst-border);
+  color: var(--katalyst-muted);
+}
+
+.book-header .btn {
+  background-color: transparent;
+  color: var(--katalyst-muted);
+}
+
+.book-header .btn:hover {
+  background-color: rgba(16, 176, 80, 0.12);
+  color: var(--katalyst-ink);
+}
+
+.book-header .btn:focus-visible {
+  outline: 2px solid var(--katalyst-green-accent);
+  outline-offset: -2px;
+}
+
+.book-header h1,
+.book-header h1 a {
+  color: var(--katalyst-ink);
+}
+
+.dropdown-menu {
+  background-color: var(--katalyst-raised);
+  border-color: #333740;
+  box-shadow: 0 6px 12px rgba(0, 0, 0, 0.45);
+}
+
+.dropdown-menu .dropdown-caret .caret-outer {
+  border-bottom-color: #333740;
+}
+
+.dropdown-menu .dropdown-caret .caret-inner {
+  border-bottom-color: var(--katalyst-raised);
+}
+
+.dropdown-menu .buttons {
+  border-bottom-color: var(--katalyst-border);
+}
+
+.dropdown-menu .buttons .button {
+  color: var(--katalyst-muted);
+}
+
+.dropdown-menu .buttons .button:hover {
+  background-color: rgba(16, 176, 80, 0.12);
+  color: var(--katalyst-ink);
+}
+
+.dropdown-menu .buttons .button:focus-visible {
+  outline: 2px solid var(--katalyst-green-accent);
+  outline-offset: -2px;
+}
+
+/* Sidebar */
+.book-summary {
+  background-color: var(--katalyst-panel);
+  border-right: 1px solid var(--katalyst-border);
+  color: var(--katalyst-ink);
+}
+
+.book-summary ul.summary li.header {
+  color: var(--katalyst-muted);
+  letter-spacing: 0.06em;
+}
+
+.book-summary ul.summary li.divider {
+  background-color: var(--katalyst-border);
+}
+
+.book-summary ul.summary li.done > a {
+  color: var(--katalyst-muted);
+}
+
+.book-summary ul.summary li a,
+.book-summary ul.summary li span {
+  background-color: transparent;
+  color: #c3c8d2;
+}
+
+.book-summary ul.summary li a:hover {
+  background-color: rgba(16, 176, 80, 0.1);
+  color: var(--katalyst-ink);
+  text-decoration: none;
+}
+
+.book-summary ul.summary li.active > a {
+  background-color: rgba(16, 176, 80, 0.14);
+  box-shadow: inset 3px 0 0 var(--katalyst-green);
+  color: var(--katalyst-green-accent);
+  font-weight: 600;
+}
+
+.book-summary ul.summary li i.fa-check {
+  color: var(--katalyst-green-accent);
+}
+
+.book-summary ul.summary li a:focus-visible {
+  outline: 2px solid var(--katalyst-green-accent);
+  outline-offset: -2px;
+}
+
+/* Search input */
+#book-search-input {
+  background-color: var(--katalyst-panel);
+  border-top: 1px solid var(--katalyst-border);
+  border-bottom: 1px solid var(--katalyst-border);
+}
+
+#book-search-input input,
+#book-search-input input:hover,
+#book-search-input input:focus {
+  background-color: var(--katalyst-input-bg);
+  border: 1px solid #333740;
+  border-radius: 4px;
+  color: var(--katalyst-ink);
+  outline: none;
+  padding: 7px 9px;
+}
+
+#book-search-input input::placeholder {
+  color: var(--katalyst-muted);
+  opacity: 1;
+}
+
+#book-search-input input:focus-visible {
+  border-color: var(--katalyst-green-accent);
+  outline: 2px solid var(--katalyst-green-accent);
+  outline-offset: 1px;
+}
+
+/* Search results */
+#book-search-results .search-results .search-results-title {
+  color: var(--katalyst-muted);
+}
+
+#book-search-results .search-results .has-results .search-results-item {
+  color: var(--katalyst-ink);
+}
+
+#book-search-results .search-results .has-results .search-results-item a {
+  color: var(--katalyst-green);
+}
+
+#book-search-results .search-results .has-results .search-results-item a:hover,
+#book-search-results .search-results .has-results .search-results-item a:focus {
+  color: var(--katalyst-green-accent);
+}
+
+/* Page content */
+.markdown-section {
+  color: var(--katalyst-ink);
+}
+
+.markdown-section h1,
+.markdown-section h2,
+.markdown-section h3,
+.markdown-section h4,
+.markdown-section h5,
+.markdown-section h6 {
+  color: var(--katalyst-ink);
+}
+
+.markdown-section h1 {
+  border-bottom: 1px solid var(--katalyst-border);
+  padding-bottom: 0.4em;
+}
+
 .markdown-section a {
-  color: #10b050;
+  color: var(--katalyst-green);
 }
 
-.markdown-section a:hover {
-  color: #1cc05d;
+.markdown-section a:hover,
+.markdown-section a:focus {
+  color: var(--katalyst-green-accent);
 }
 
+.markdown-section a:focus-visible {
+  outline: 2px solid var(--katalyst-green-accent);
+  outline-offset: 2px;
+}
+
+.markdown-section hr {
+  height: 1px;
+  background-color: var(--katalyst-border);
+}
+
+.markdown-section blockquote {
+  background-color: rgba(16, 176, 80, 0.08);
+  border-left-color: var(--katalyst-green);
+  border-radius: 0 4px 4px 0;
+  color: #c3c8d2;
+  padding: 0.4em 15px;
+}
+
+.markdown-section table {
+  color: var(--katalyst-ink);
+}
+
+.markdown-section table td,
+.markdown-section table th {
+  border-color: #2f323a;
+}
+
+.markdown-section table th {
+  background-color: var(--katalyst-raised);
+  color: var(--katalyst-ink);
+}
+
+.markdown-section table tr {
+  background-color: transparent;
+  border-top-color: #2f323a;
+}
+
+.markdown-section table tr:nth-child(2n) {
+  background-color: #18191d;
+}
+
+/* Inline code and code blocks */
 .markdown-section code {
+  background-color: var(--katalyst-raised);
+  border-radius: 3px;
+  color: var(--katalyst-ink);
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+.markdown-section pre {
+  background-color: var(--katalyst-code-bg);
+  border: 1px solid var(--katalyst-border);
+  border-radius: 6px;
+  color: var(--katalyst-ink);
+}
+
+.markdown-section pre > code {
+  background-color: transparent;
+  color: inherit;
+}
+
+/* Highlight.js tokens retinted for the dark code surface.
+   HonKit's highlight plugin ships the light "Tomorrow" theme with
+   deeply scoped (6+ class) selectors plus compound token rules, so
+   !important is the only practical way to retint them cleanly. */
+.markdown-section :is(pre, code) .hljs {
+  background-color: transparent !important;
+  color: var(--katalyst-ink) !important;
+}
+
+.markdown-section :is(pre, code) .hljs::selection,
+.markdown-section :is(pre, code) .hljs ::selection {
+  background-color: rgba(16, 176, 80, 0.35) !important;
+  color: #ffffff !important;
+}
+
+.markdown-section :is(pre, code) .hljs-comment,
+.markdown-section :is(pre, code) .hljs-quote {
+  color: var(--katalyst-muted) !important;
+}
+
+.markdown-section :is(pre, code) .hljs-subst,
+.markdown-section :is(pre, code) .hljs-punctuation,
+.markdown-section :is(pre, code) .hljs-operator {
+  color: #c9cdd5 !important;
+}
+
+.markdown-section :is(pre, code) .hljs-tag,
+.markdown-section :is(pre, code) .hljs-name,
+.markdown-section :is(pre, code) .hljs-selector-tag,
+.markdown-section :is(pre, code) .hljs-variable,
+.markdown-section :is(pre, code) .hljs-template-variable,
+.markdown-section :is(pre, code) .hljs-bullet,
+.markdown-section :is(pre, code) .hljs-deletion {
+  color: #f07178 !important;
+}
+
+.markdown-section :is(pre, code) .hljs-number,
+.markdown-section :is(pre, code) .hljs-symbol,
+.markdown-section :is(pre, code) .hljs-link,
+.markdown-section :is(pre, code) .hljs-literal,
+.markdown-section :is(pre, code) .hljs-attr,
+.markdown-section :is(pre, code) .hljs-variable.constant_ {
+  color: #f5a96b !important;
+}
+
+.markdown-section :is(pre, code) .hljs-title,
+.markdown-section :is(pre, code) .hljs-section,
+.markdown-section :is(pre, code) .hljs-title.function_,
+.markdown-section :is(pre, code) .hljs-function .hljs-title {
+  color: #82aaff !important;
+}
+
+.markdown-section :is(pre, code) .hljs-class,
+.markdown-section :is(pre, code) .hljs-class .hljs-title,
+.markdown-section :is(pre, code) .hljs-title.class_,
+.markdown-section :is(pre, code) .hljs-title.class_.inherited__,
+.markdown-section :is(pre, code) .hljs-strong {
+  color: #ffd580 !important;
+}
+
+.markdown-section :is(pre, code) .hljs-string,
+.markdown-section :is(pre, code) .hljs-code,
+.markdown-section :is(pre, code) .hljs-addition {
+  color: #a5d76e !important;
+}
+
+.markdown-section :is(pre, code) .hljs-built_in,
+.markdown-section :is(pre, code) .hljs-doctag,
+.markdown-section :is(pre, code) .hljs-regexp,
+.markdown-section :is(pre, code) .hljs-keyword.hljs-atrule,
+.markdown-section :is(pre, code) .hljs-attribute,
+.markdown-section :is(pre, code) .hljs-property {
+  color: #7fd6d0 !important;
+}
+
+.markdown-section :is(pre, code) .hljs-keyword,
+.markdown-section :is(pre, code) .hljs-type,
+.markdown-section :is(pre, code) .hljs-template-tag,
+.markdown-section :is(pre, code) .hljs-meta,
+.markdown-section :is(pre, code) .hljs-emphasis {
+  color: #c792ea !important;
+}
+
+.markdown-section :is(pre, code) .hljs-meta .hljs-keyword,
+.markdown-section :is(pre, code) .hljs-meta .hljs-string {
+  color: #f5a96b !important;
+}
+
+.markdown-section :is(pre, code) .hljs-emphasis {
+  font-style: italic;
+}
+
+.markdown-section :is(pre, code) .hljs-strong {
+  font-weight: bold;
+}
+
+/* Previous / next navigation arrows */
+.navigation {
+  color: var(--katalyst-muted);
+}
+
+.navigation:hover {
+  color: var(--katalyst-green-accent);
+}
+
+.navigation:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--katalyst-green-accent);
+  outline-offset: -4px;
+}
+
+/* Subtle scrollbars */
+.book-summary,
+.book-body .body-inner {
+  scrollbar-color: #3a3f48 var(--katalyst-charcoal);
 }

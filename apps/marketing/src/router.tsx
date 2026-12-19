@@ -44,12 +44,7 @@ function RootLayout() {
           >
             Showcase
           </Link>
-          <a
-            href={DOCS_SITE_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="nav-pill"
-          >
+          <a href={DOCS_SITE_URL} target="_blank" rel="noreferrer" className="nav-pill">
             Docs
           </a>
           <Link
