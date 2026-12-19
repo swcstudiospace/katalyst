@@ -18,8 +18,8 @@ import { expect, test } from '@playwright/test'
  *    The bench is the kernel-time evidence; this assertion catches
  *    a toggle that changes nothing).
  * 3. **Zero console errors** on every route — home, features,
- *    showcase, docs, community — plus the toggle and a click
- *    impulse.
+ *    showcase, docs, community, and the six /features/<slug> area
+ *    routes — plus the toggle and a click impulse.
  *
  * Screenshots land in artifacts/marketing-*.png; the receipt in
  * artifacts/marketing-receipt.json records the base URL, so a
@@ -31,6 +31,12 @@ const RESULT_TIMEOUT = 120_000
 const ROUTES: ReadonlyArray<{ path: string; h1: string }> = [
   { path: '/', h1: 'Full-stack React, real multithreading' },
   { path: '/features', h1: 'Everything a web app needs, in the box' },
+  { path: '/features/multithreading', h1: 'Multithreading Pools' },
+  { path: '/features/full-stack', h1: 'Full-Stack Adapters' },
+  { path: '/features/data-interface', h1: 'Data & Interface' },
+  { path: '/features/scene-motion', h1: 'Scene & Motion' },
+  { path: '/features/server-deploy', h1: 'Server & Deploy' },
+  { path: '/features/validation-dx', h1: 'Validation & DX' },
   { path: '/showcase', h1: 'Multithreading, measured' },
   { path: '/docs', h1: 'Docs, as they stand' },
   { path: '/community', h1: 'Built in the open' },
