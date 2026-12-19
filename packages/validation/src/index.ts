@@ -88,13 +88,8 @@ function scrubMessage(message: string, input: unknown): string {
  */
 export function sanitizeIssue(issue: SchemaIssue): SchemaIssue {
   const raw = issue as RawIssue
-  const clean: StandardSchemaV1.Issue = {
-    message: scrubMessage(issue.message, raw.input),
-  }
-  if (issue.path !== undefined) {
-    clean.path = issue.path
-  }
-  return clean
+  const message = scrubMessage(issue.message, raw.input)
+  return issue.path !== undefined ? { message, path: issue.path } : { message }
 }
 
 /** Thrown by `parse` — carries the sanitised issue list, values excluded. */
