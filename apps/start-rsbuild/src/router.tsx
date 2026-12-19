@@ -30,9 +30,12 @@ const ssrNonce = createIsomorphicFn()
       return nonce
     }
     const { logger } = createObservability()
-    logger.warn('router built outside securityHeadersMiddleware; inline scripts carry no CSP nonce', {
-      hint: 'call getRouter() inside the request so ssr.nonce matches the response CSP',
-    })
+    logger.warn(
+      'router built outside securityHeadersMiddleware; inline scripts carry no CSP nonce',
+      {
+        hint: 'call getRouter() inside the request so ssr.nonce matches the response CSP',
+      },
+    )
     return undefined
   })
   .client(() => undefined)

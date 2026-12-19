@@ -16,7 +16,8 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { getRequest } from '@tanstack/react-start/server'
 import { REQUEST_IN_FLIGHT, REQUEST_NONCE_STORE, requestNonceRegistry } from './security-headers'
 
-const requestNonce = (requestNonceRegistry[REQUEST_NONCE_STORE] ??= new AsyncLocalStorage<string>())
+const requestNonce = requestNonceRegistry[REQUEST_NONCE_STORE] ?? new AsyncLocalStorage<string>()
+requestNonceRegistry[REQUEST_NONCE_STORE] = requestNonce
 
 requestNonceRegistry[REQUEST_IN_FLIGHT] ??= () => {
   try {
