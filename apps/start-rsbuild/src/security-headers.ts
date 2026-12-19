@@ -10,9 +10,12 @@
  * fresh nonce per request, hands it to the router (`ssr.nonce`, see
  * router.tsx) so every inline script carries it, and allows exactly
  * that nonce in `script-src`.
+ *
+ * This module is isomorphic (router.tsx imports it into the client
+ * bundle), so it must not import Node built-ins: the per-request nonce
+ * store lives in ./request-nonce (server-only) and is reached here
+ * through a global registry key.
  */
-
-import { AsyncLocalStorage } from 'node:async_hooks'
 
 /** A fresh, unguessable CSP nonce (128 random bits, base64). */
 export function createCspNonce(): string {
@@ -30,19 +33,22 @@ export function contentSecurityPolicy(nonce?: string): string {
   return `default-src 'self'; script-src ${scriptSrc}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'`
 }
 
-// The nonce for the request being handled, scoped to the async context of
-// the security middleware's `next()`, so the router factory (which runs
-// inside it) reads the nonce the middleware advertises without relying on
-// Start passing the same Request object through. Outside a request there
-// is no store and no nonce.
-const requestNonce = new AsyncLocalStorage<string>()
+// The nonce for the request being handled. ./request-nonce (server-only,
+// loaded by the security middleware) registers an AsyncLocalStorage under
+// this key and scopes the nonce to the middleware's `next()`, so the router
+// factory (which runs inside it) reads the nonce the middleware advertises
+// without this module importing node:async_hooks. Outside a request, or on
+// the client, there is no store and no nonce.
+export const REQUEST_NONCE_STORE = Symbol.for('@swcstudio/start-rsbuild/request-nonce')
 
-export function runWithRequestNonce<T>(nonce: string, fn: () => T): T {
-  return requestNonce.run(nonce, fn)
-}
+// globalThis is typed without this key; intersecting with an optional
+// symbol property keeps it assignable as-is, so the registry needs no cast.
+export const requestNonceRegistry: typeof globalThis & {
+  [REQUEST_NONCE_STORE]?: { getStore(): string | undefined }
+} = globalThis
 
 export function getRequestNonce(): string | undefined {
-  return requestNonce.getStore()
+  return requestNonceRegistry[REQUEST_NONCE_STORE]?.getStore()
 }
 
 export function applySecurityHeaders(headers: Headers, request: Request, nonce?: string): void {
