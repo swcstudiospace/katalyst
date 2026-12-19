@@ -28,7 +28,7 @@ export interface LogRecord {
   context?: Record<string, unknown>
 }
 
-export type LogSink = (record: LogRecord) => void
+export type LogSink = (record: LogRecord) => void | Promise<void>
 
 export type ErrorReporter = (error: unknown, context?: Record<string, unknown>) => void
 
@@ -73,6 +73,12 @@ const DEFAULT_SECRET_PATTERNS: ReadonlyArray<string> = [
   'apikey',
   'api_key',
   'cookie',
+  'auth',
+  'credential',
+  'session',
+  'bearer',
+  'jwt',
+  'private',
 ]
 
 function isSecretKey(key: string, patterns: ReadonlyArray<string>): boolean {
@@ -90,28 +96,52 @@ function isSecretKey(key: string, patterns: ReadonlyArray<string>): boolean {
 export function redactValue(
   value: unknown,
   extraKeys: ReadonlyArray<string> = [],
-  seen: WeakSet<object> = new WeakSet(),
+  ancestors: WeakSet<object> = new WeakSet(),
 ): unknown {
   if (value === null || typeof value !== 'object') {
     return value
   }
-  if (seen.has(value)) {
+  if (ancestors.has(value)) {
     return '[circular]'
   }
-  seen.add(value)
-  const patterns = [...DEFAULT_SECRET_PATTERNS, ...extraKeys.map((key) => key.toLowerCase())]
-  if (Array.isArray(value)) {
-    return value.map((item) => redactValue(item, extraKeys, seen))
+  ancestors.add(value)
+  try {
+    const patterns = [...DEFAULT_SECRET_PATTERNS, ...extraKeys.map((key) => key.toLowerCase())]
+    if (Array.isArray(value)) {
+      return value.map((item) => redactValue(item, extraKeys, ancestors))
+    }
+    if (value instanceof Date) {
+      return value.toISOString()
+    }
+    if (value instanceof Map) {
+      return [...value.entries()].map(([key, entry]) => [
+        redactValue(key, extraKeys, ancestors),
+        redactValue(entry, extraKeys, ancestors),
+      ])
+    }
+    if (value instanceof Set) {
+      return [...value].map((item) => redactValue(item, extraKeys, ancestors))
+    }
+    if (value instanceof Error) {
+      const cause = (value as { cause?: unknown }).cause
+      return {
+        name: value.name,
+        message: value.message,
+        ...(value.stack ? { stack: value.stack } : {}),
+        ...(cause !== undefined ? { cause: redactValue(cause, extraKeys, ancestors) } : {}),
+      }
+    }
+    const redacted: Record<string, unknown> = {}
+    for (const key of Object.keys(value)) {
+      const entry = (value as Record<string, unknown>)[key]
+      redacted[key] = isSecretKey(key, patterns)
+        ? REDACTED
+        : redactValue(entry, extraKeys, ancestors)
+    }
+    return redacted
+  } finally {
+    ancestors.delete(value)
   }
-  const prototype: unknown = Object.getPrototypeOf(value)
-  if (prototype !== Object.prototype && prototype !== null) {
-    return value
-  }
-  const redacted: Record<string, unknown> = {}
-  for (const [key, entry] of Object.entries(value)) {
-    redacted[key] = isSecretKey(key, patterns) ? REDACTED : redactValue(entry, extraKeys, seen)
-  }
-  return redacted
 }
 
 function redactContext(
@@ -124,8 +154,14 @@ function redactContext(
   return redactValue(context, extraKeys) as Record<string, unknown>
 }
 
+function jsonReplacer(_key: string, value: unknown): unknown {
+  // BigInt has no JSON form; stringify it instead of throwing the
+  // whole record away (SOTA-V06 A-04).
+  return typeof value === 'bigint' ? `${value.toString()}n` : value
+}
+
 function consoleSink(record: LogRecord): void {
-  const line = JSON.stringify(record)
+  const line = JSON.stringify(record, jsonReplacer)
   if (record.level === 'error') {
     console.error(line)
   } else if (record.level === 'warn') {
@@ -158,7 +194,12 @@ export function createObservability(options: ObservabilityOptions = {}): Observa
         message,
         ...(merged && Object.keys(merged).length > 0 ? { context: merged } : {}),
       }
-      sink(record)
+      const result = sink(record)
+      if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+        void Promise.resolve(result).catch(() => {
+          // An async sink failing must never become an unhandled rejection.
+        })
+      }
     } catch {
       // A sink must never take the caller down with it.
     }

@@ -102,3 +102,53 @@ describe('secret redaction (planted secret)', () => {
     expect(redacted).toEqual({ internalRef: '[redacted]', other: 1 })
   })
 })
+
+describe('SOTA-V06 redaction hardening', () => {
+  it('does not mislabel a shared non-circular reference as [circular]', () => {
+    const shared = { x: 1, nested: { y: 2 } }
+    expect(redactValue({ a: shared, b: shared })).toEqual({ a: shared, b: shared })
+  })
+
+  it('redacts secret keys on class instances and serialises Errors', () => {
+    class Cfg {
+      apiKey = 'sk-live-instance'
+      name = 'ok'
+    }
+    const err = Object.assign(new Error('boom'), { apiToken: 'sk-live-err' })
+    const out = redactValue({ cfg: new Cfg(), err }) as Record<string, Record<string, unknown>>
+    expect(out.cfg).toEqual({ apiKey: '[redacted]', name: 'ok' })
+    expect(out.err?.name).toBe('Error')
+    expect(out.err?.message).toBe('boom')
+    expect(JSON.stringify(out)).not.toContain('sk-live')
+  })
+
+  it('redacts auth/session/jwt/bearer/credential/private key families', () => {
+    const out = redactValue({
+      authHeader: 'a',
+      sessionId: 'b',
+      jwt: 'c',
+      bearer: 'd',
+      credentialRef: 'e',
+      privateKey: 'f',
+    }) as Record<string, unknown>
+    expect(Object.values(out).every((entry) => entry === '[redacted]')).toBe(true)
+  })
+
+  it('never drops a record because context holds a BigInt', () => {
+    const { records, sink } = capture()
+    const { logger } = createObservability({ sink, now: fixedNow })
+    logger.info('big', { size: BigInt(10), sentinel: 'ok' })
+    expect(records).toHaveLength(1)
+    expect(records[0]?.context?.sentinel).toBe('ok')
+  })
+
+  it('survives an async sink that rejects', async () => {
+    const { logger } = createObservability({
+      sink: async () => {
+        throw new Error('down')
+      },
+    })
+    expect(() => logger.info('x')).not.toThrow()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+})
