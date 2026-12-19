@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { projectOutboxFor } from '../../outbox'
 import { currentUser, getServices } from '../../services'
 
 /**
@@ -28,25 +29,7 @@ export const Route = createFileRoute('/api/outbox')({
           return Response.json({ error: 'unauthenticated' }, { status: 401 })
         }
         const services = await getServices()
-        const email = user.email.toLowerCase()
-        const messages = services.outbox.messages.flatMap((message) => {
-          const recipient = message.to.find((to) => to.toLowerCase() === email)
-          if (recipient === undefined) return []
-          return [
-            {
-              from: message.from,
-              to: [recipient],
-              subject: message.subject,
-              text: message.text,
-              html: message.html,
-              replyTo:
-                message.replyTo?.toLowerCase() === email
-                  ? message.replyTo
-                  : undefined,
-            },
-          ]
-        })
-        return Response.json({ messages })
+        return Response.json({ messages: projectOutboxFor(services.outbox.messages, user.email) })
       },
     },
   },

@@ -70,8 +70,20 @@ export async function fetchHandler(request: Request): Promise<Response> {
       return new Response('Not Found', { status: 404, headers })
     }
   }
-  // SSR responses are returned untouched: securityHeadersMiddleware already
-  // set a per-request nonce CSP on them, and re-applying the nonce-less
-  // asset policy here would block Start's inline hydration scripts.
-  return serverEntry.fetch(request)
+  // A response securityHeadersMiddleware handled already carries its
+  // per-request nonce CSP; re-applying the nonce-less policy would block
+  // Start's inline hydration scripts, so it is returned untouched. Anything
+  // that bypassed the middleware chain (framework-level 404s, errors raised
+  // before the chain runs) has no CSP and gets the nonce-less set here.
+  const response = await serverEntry.fetch(request)
+  if (response.headers.has('content-security-policy')) {
+    return response
+  }
+  const headers = new Headers(response.headers)
+  applySecurityHeaders(headers, request)
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
 }

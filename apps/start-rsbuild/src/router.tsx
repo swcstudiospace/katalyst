@@ -4,8 +4,6 @@ import { createIsomorphicFn } from '@tanstack/react-start'
 import { routeTree } from './routeTree.gen'
 import { getRequestNonce, REQUEST_IN_FLIGHT, requestNonceRegistry } from './security-headers'
 
-const { logger } = createObservability()
-
 // Server: the nonce the security middleware minted for this request, so
 // Start's inline hydration scripts satisfy the CSP. Client: the router
 // reads it back from the `csp-nonce` meta tag itself. Outside a request
@@ -22,13 +20,16 @@ const { logger } = createObservability()
 // it. Outside a request (the probe reports false, or is not yet registered)
 // a missing nonce is expected and silent. The probe lives in the server-only
 // ./request-nonce so this isomorphic module never imports
-// '@tanstack/react-start/server'.
+// '@tanstack/react-start/server'. The logger is likewise created only in the
+// server branch (which the Start compiler strips from the client bundle), so
+// client startup never builds an observability instance.
 const ssrNonce = createIsomorphicFn()
   .server(() => {
     const nonce = getRequestNonce()
     if (nonce !== undefined || requestNonceRegistry[REQUEST_IN_FLIGHT]?.() !== true) {
       return nonce
     }
+    const { logger } = createObservability()
     logger.warn('router built outside securityHeadersMiddleware; inline scripts carry no CSP nonce', {
       hint: 'call getRouter() inside the request so ssr.nonce matches the response CSP',
     })
