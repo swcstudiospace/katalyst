@@ -43,6 +43,10 @@ export const securityHeadersMiddleware = createMiddleware({ type: 'request' }).s
     // One nonce per request: the router reads it (router.tsx) to tag the
     // inline hydration scripts, and the CSP admits exactly that nonce. The
     // nonce store is Node-only, loaded lazily to keep it out of the client.
+    // Extensionless like every src/ import: src/ only ever runs bundled by
+    // Rsbuild into dist/server (host.ts imports the bundle, and
+    // tests/server.test.ts exercises that path). Only host.ts and its own
+    // imports run unbundled under strip-types and need explicit `.ts`.
     const { runWithRequestNonce } = await import('./request-nonce')
     const nonce = createCspNonce()
     const result = await runWithRequestNonce(nonce, () => next())
