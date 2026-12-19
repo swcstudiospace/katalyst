@@ -19,6 +19,18 @@
 # set, and the token gate is the reference's note-plus-fail-closed driver
 # (the driver adopts the PR author's enrolled token when no shared secret
 # exists, and exits 2 before any review when neither exists, REQ-MR-04).
+# Template law - caller-policy compliance deltas (do NOT revert on sync):
+# (1) Top-level permissions are exactly {contents: read}; checks/pull-requests
+#     reads are NOT at top level - the driver's write grants sit at job level
+#     under this read-only top level (ultrathink policy W-R2/W-R4).
+# (2) Job timeout-minutes is 120 (never 360).
+# (3) The job carries the same-repo fork-PR guard in its `if:`.
+# (4) Steps open with a plain actions/checkout (fetch-depth 0), then a
+#     host-facts step running scripts/ci_host_facts.sh, then Resolve, then
+#     the pinned-SHA checkout. The host-facts step is guarded by
+#     hashFiles('scripts/ci_host_facts.sh') != '' so caller repos without
+#     that script do not break - this guard is the one deliberate deviation
+#     from agent-swarm's literal caller shape.
 name: Muse Review
 
 on:
@@ -45,8 +57,6 @@ on:
 
 permissions:
   contents: read
-  checks: read
-  pull-requests: read
 
 # A newer push to a pull request cancels its superseded run.
 concurrency:
@@ -58,7 +68,7 @@ jobs:
     name: Ultrathink Muse Review
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
+    timeout-minutes: 120
     # The driver's write grants, job-scoped: push fix-loop commits, post the
     # verdict check run, arm auto-merge. Everything else stays read/none.
     permissions:
@@ -78,6 +88,15 @@ jobs:
       # hierarchy; #556 added the Claude and DeepSeek legs): Muse > Claude >
       # DeepSeek > Qwen > OpenRouter, falling through on any transport failure.
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Host facts
+        if: hashFiles('scripts/ci_host_facts.sh') != ''
+        run: scripts/ci_host_facts.sh
+
       - name: Resolve pull request
         id: pr
         env:
