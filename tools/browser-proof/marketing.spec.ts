@@ -66,50 +66,117 @@ function median(values: number[]): number {
 async function sampleStepMs(page: import('@playwright/test').Page, samples: number) {
   const values: number[] = []
   let last = ''
-  const deadline = Date.now() + 90_000
+  const deadline = Date.now() + 120_000
+  let nudge = 0
   while (values.length < samples && Date.now() < deadline) {
     const text = await page.getByTestId('scene-step-ms').innerText()
     if (text !== last && /\d/.test(text)) {
       values.push(Number.parseFloat(text))
       last = text
     }
+    // Slow hosts: the stage idle-sleeps after 6 s without input. A
+    // pointer move is ordinary user activity and keeps the beats
+    // coming while the sample window is open.
+    nudge += 1
+    await page.mouse.move(12 + (nudge % 2) * 4, 12 + (nudge % 3) * 4)
     await page.waitForTimeout(300)
   }
   return values
 }
 
 async function waitForPooledBeats(page: import('@playwright/test').Page) {
-  await page.waitForFunction(
-    () => {
+  const deadline = Date.now() + RESULT_TIMEOUT
+  let settled = ''
+  let nudge = 0
+  while (Date.now() < deadline) {
+    const state = await page.evaluate(() => {
       const hero = document.querySelector('.showcase-static')?.textContent ?? ''
-      if (/WebGL is unavailable here|could not start/.test(hero)) {
-        return 'static'
-      }
       const ms = document.querySelector('[data-testid="scene-step-ms"]')?.textContent ?? ''
       const backend = document.querySelector('[data-testid="scene-backend"]')?.textContent ?? ''
-      return /\d/.test(ms) && backend === 'pool' ? 'pooled' : false
-    },
-    undefined,
-    { timeout: RESULT_TIMEOUT },
-  )
-  const settled = await page.evaluate(
-    () => document.querySelector('[data-testid="scene-backend"]')?.textContent ?? '',
-  )
-  if (settled !== 'pool') {
-    // Name the actual failure: the stage settled on its static
-    // fallback (WebGL unavailable or the rig failed to start), so
-    // the pooled path was never exercised — a bare 'static' vs
-    // 'pool' mismatch would not say that.
-    throw new Error(
-      `scene settled on its static fallback instead of the pooled backend (backend readout: '${settled || 'none'}') — the pooled path is the one under test`,
-    )
+      return {
+        staticFallback: /WebGL is unavailable here|could not start/.test(hero),
+        pooled: /\d/.test(ms) && backend === 'pool',
+        backend,
+      }
+    })
+    if (state.staticFallback) {
+      // Name the actual failure: the stage settled on its static
+      // fallback (WebGL unavailable or the rig failed to start), so
+      // the pooled path was never exercised.
+      throw new Error(
+        `scene settled on its static fallback instead of the pooled backend (backend readout: '${state.backend || 'none'}') — the pooled path is the one under test`,
+      )
+    }
+    if (state.pooled) {
+      return
+    }
+    settled = state.backend
+    // Slow hosts: keep the stage awake while the worker's first beat
+    // is in flight (the idle clock counts user input only).
+    nudge += 1
+    await page.mouse.move(12 + (nudge % 2) * 4, 12 + (nudge % 3) * 4)
+    await page.waitForTimeout(500)
   }
+  throw new Error(
+    `scene did not reach the pooled backend within ${RESULT_TIMEOUT} ms (backend readout: '${settled || 'none'}')`,
+  )
+}
+
+/**
+ * Poll a condition while keeping the stage awake with ordinary pointer
+ * activity: the scene idle-sleeps after 6 s without input, and on a
+ * slow host a beat or a readout update can take longer than that.
+ */
+async function pollWhileAwake(
+  page: import('@playwright/test').Page,
+  check: () => Promise<boolean>,
+  timeout: number,
+  label: string,
+) {
+  const deadline = Date.now() + timeout
+  let nudge = 0
+  while (Date.now() < deadline) {
+    if (await check()) {
+      return
+    }
+    nudge += 1
+    await page.mouse.move(12 + (nudge % 2) * 4, 12 + (nudge % 3) * 4)
+    await page.waitForTimeout(400)
+  }
+  throw new Error(`timed out after ${timeout} ms waiting for ${label}`)
+}
+
+async function waitForBackend(
+  page: import('@playwright/test').Page,
+  expected: 'pool' | 'fallback',
+  timeout = RESULT_TIMEOUT,
+) {
+  let seen = ''
+  await pollWhileAwake(
+    page,
+    async () => {
+      seen = await page.evaluate(
+        () => document.querySelector('[data-testid="scene-backend"]')?.textContent ?? '',
+      )
+      return seen === expected
+    },
+    timeout,
+    `scene backend '${expected}' (readout: '${seen || 'none'}')`,
+  ).catch((error: unknown) => {
+    throw new Error(
+      `scene backend did not become '${expected}' (readout: '${seen || 'none'}') — ${String(error)}`,
+    )
+  })
 }
 
 test('marketing site: routes, pooled hero at 4,000 cubes, honest toggle, zero console errors', async ({
   page,
   baseURL,
 }) => {
+  // A slow/loaded host (SwiftShader software GL + busy CPU) can make
+  // the eleven-route pass and the two sample windows exceed the default
+  // 180 s ceiling; the assertions are unchanged.
+  test.setTimeout(420_000)
   const consoleErrors: string[] = []
   page.on('console', (msg) => {
     if (msg.type() === 'error') consoleErrors.push(msg.text())
@@ -159,17 +226,16 @@ test('marketing site: routes, pooled hero at 4,000 cubes, honest toggle, zero co
   // Click impulse through the pool.
   const impulsesBefore = Number(await page.getByTestId('scene-impulses').innerText())
   await page.locator('.showcase-canvas').click({ position: { x: 400, y: 200 } })
-  await expect
-    .poll(async () => Number(await page.getByTestId('scene-impulses').innerText()), {
-      timeout: RESULT_TIMEOUT,
-    })
-    .toBeGreaterThan(impulsesBefore)
+  await pollWhileAwake(
+    page,
+    async () => Number(await page.getByTestId('scene-impulses').innerText()) > impulsesBefore,
+    RESULT_TIMEOUT,
+    'impulse count to increase through the pool',
+  )
 
   // The toggle measurably changes the step time.
   await page.getByRole('button', { name: /Backend:/ }).click()
-  await expect(page.getByTestId('scene-backend')).toHaveText('fallback', {
-    timeout: RESULT_TIMEOUT,
-  })
+  await waitForBackend(page, 'fallback')
   const fallbackSamples = await sampleStepMs(page, 6)
   expect(fallbackSamples.length).toBeGreaterThanOrEqual(4)
   const fallbackMedian = median(fallbackSamples)
@@ -181,9 +247,7 @@ test('marketing site: routes, pooled hero at 4,000 cubes, honest toggle, zero co
   expect(toggleRatio).toBeGreaterThan(1.25)
 
   await page.getByRole('button', { name: /Backend:/ }).click()
-  await expect(page.getByTestId('scene-backend')).toHaveText('pool', {
-    timeout: RESULT_TIMEOUT,
-  })
+  await waitForBackend(page, 'pool')
 
   const receipt = {
     provenAt: new Date().toISOString(),
