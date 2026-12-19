@@ -201,6 +201,20 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/bin/muse" --version
 
+      # Fail closed: the pinned reviewer commit must be reachable from the
+      # ultrathink default branch (compare status identical or behind), so a pin
+      # to an unmerged, rewritten or foreign commit never runs with these secrets.
+      - name: Verify reviewer pin is on ultrathink main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          status="$(gh api "repos/swcstudiospace/ultrathink/compare/main...${REVIEWER_REF}" --jq .status)"
+          case "$status" in
+            identical|behind) echo "REVIEWER_REF ${REVIEWER_REF} is on ultrathink main (${status})" ;;
+            *) echo "REVIEWER_REF ${REVIEWER_REF} is not reachable from swcstudiospace/ultrathink main (compare status: ${status})" >&2; exit 1 ;;
+          esac
+
       # The reviewer source: a second checkout of swcstudiospace/ultrathink at
       # the pinned ref. The repo is public, so the default token reads it; if
       # it ever goes private, provision a read-only contents token as a repo
