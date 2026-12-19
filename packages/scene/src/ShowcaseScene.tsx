@@ -873,6 +873,13 @@ export function ShowcaseScene(props: ShowcaseSceneProps) {
       for (const type of WAKE_EVENTS) {
         window.addEventListener(type, onWakeInput, { passive: true })
       }
+      // The idle clock starts when the stage is live: the async
+      // import/compile/WebGL-setup window before this point is not
+      // user idleness. Without this, a slow first load (>6s on a
+      // busy device) slept the stage immediately at `ready`, dropped
+      // the in-flight first beat, and froze the HUD until new input
+      // (SPE-51279 browser-proof finding).
+      lastInputAt = performance.now()
       idleTimer = window.setInterval(() => {
         if (document.hidden || controlsRef.current.paused) {
           // Interest counted as activity during the gap, so
