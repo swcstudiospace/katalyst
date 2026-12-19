@@ -433,7 +433,7 @@ Linear: milestone v0.5.0 Production Adapters on P-SPE-12,
 parent SPE-51170, issues SPE-51171 (#35), SPE-51172 (#36),
 SPE-51173 (#37). Takeover record: .planning/V05-TAKEOVER.md.
 
-## Milestone v0.6.0 — Marketing Redesign
+## Milestone v0.6.0 — Marketing Redesign (COMPLETE 2026-12-19)
 
 Planned by Ultrathink session `4337c63d-8093-4cdd-b3bb-68050aa27994`
 (status: planned, 2026-12-19). Full plan:

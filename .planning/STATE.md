@@ -888,3 +888,14 @@ SPE-51279 (subs SPE-52117, SPE-52118, SPE-52119); Phase 5 SPE-52112
   same PR per HITL ruling 4.
 - Wave 4 (SPE-51279) and Phase 5 SOTA sweep (SPE-52112) in progress;
   SOTA read-only audit pool dispatched across the whole monorepo.
+
+## Current position - 2026-12-19 (v0.6.0 Marketing Redesign COMPLETE)
+
+- Phase 1 (SPE-51272 / SPE-52113): PR #41 merged `7a0ec03` — `.planning/MARKETING-SITE-DESIGN-AUDIT.md`; CI 6/6.
+- Phase 2 (SPE-51274 / SPE-52114): PR #42 merged `d171796` — feature pages; CI 6/6.
+- Phase 3 (SPE-51275 / SPE-52115, SPE-52116): PR #44 merged `8134fd4` (six Wave 3 files re-landed on a fresh branch; PR #43 closed as superseded) + docs dark charcoal brand layer (`docs/styles/website.css`); CI 6/6; docs:check green; local docs proof PASS.
+- Phase 4 (SPE-51279 / SPE-52117, SPE-52118, SPE-52119): battery 7/7 exit 0 (install, build, lint, typecheck, test 28, docs:check, manifest freshness). Wave 4 field findings fixed: PR #45 `aafeab8` (proof routes), PR #46 `6785cd8` (accessible heading assert), PR #47 `293d655` (EMP base '/' nested-route asset 404), PR #48 `3138879` (scene idle clock at ready + proof wake-aware), PR #49 `90f3487` (docs cleanUrls). Proofs: local marketing desktop PASS (receipt 2026-12-19T06:20Z: 11 routes, 4,000 cubes, pool median 599.7 ms vs fallback 14.7 ms, zero console errors), local mobile PASS, local docs PASS, live docs PASS (LIVE_URL); live marketing mobile PASS and live desktop reached the toggle then hit the 420 s ceiling under host load ≈55 (recorded). Deploys (HITL: deploy both): katalyst-marketing and katalyst-docs production Ready; live matrix: 11/11 routes 200, COOP/COEP, wasm headers, /api/subscribe 422/202, docs 11/11 pages 200, two-way cross-links.
+- Phase 5 (SPE-52112 / SPE-52120–52122): register `.planning/research/SOTA-AUDIT-V06.md` — 183 findings (26 High, 80 Medium, 77 Low) from six scout sweeps; PR #50 merged `242c094` fixes 16 verified findings with regression tests (validation A-01, observability A-02–A-05, deploy A-06/A-08, i18n A-15/A-16, multithreading M-01–M-03, react flake F-01, CI/turbo F3–F5); deferred High/Medium tracked in Linear SPE-52314; Lows accepted-with-reason; CI 6/6 green.
+- Records: Linear SPE-51272/51274/51275/51279/52112 + subs Done; Notion milestone + phase pages updated; ROADMAP/PLAN phase table + phase summaries written.
+- Host note: estate load average 30–67 throughout the run; timing-sensitive Playwright/SwiftShader steps verified as load-bound (desktop local proof passed; multithreading contract tests pass with --testTimeout 120000).
+- Milestone status: **v0.6.0 Marketing Redesign COMPLETE (2026-12-19)**.
