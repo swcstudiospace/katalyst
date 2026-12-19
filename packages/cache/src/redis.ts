@@ -55,10 +55,12 @@ export interface RedisCacheOptions extends MemoryCacheOptions {
   /**
    * Grace period (ms) on this instance's LRU and expiry sorted sets. They are
    * kept alive at least until every entry this instance wrote can expire, plus
-   * this period, and persisted once it writes an entry with no TTL, so a
-   * process that dies leaves Redis able to reclaim them without ever dropping
-   * index membership of a live entry. Reads slide it forward too. Shared tag
-   * sets carry no TTL. Default 7 days.
+   * this period, so a process that dies leaves Redis able to reclaim them
+   * without ever dropping index membership of a live entry. An entry with no
+   * TTL persists them under a stable `instanceId`; under the default random id
+   * (whose indexes no later process can reach) it only slides the grace period
+   * forward from the write. Reads slide it forward too. Shared tag sets carry
+   * no TTL. Default 7 days.
    */
   indexTtlMs?: number
   /**
@@ -231,6 +233,8 @@ class RedisCacheImpl implements RedisCache {
   #indexExpiresAt = Number.NEGATIVE_INFINITY
   /** False until the TTL a stable `instanceId`'s indexes already carry in Redis has been read. */
   #indexExpiryLoaded: boolean
+  /** True for a caller-supplied `instanceId`: its indexes outlive the process, so no-TTL entries may persist them. */
+  readonly #stableInstanceId: boolean
   #indexExpiryLoad: Promise<void> | undefined
   #setTail: Promise<void> = Promise.resolve()
   #hits = 0
@@ -247,7 +251,8 @@ class RedisCacheImpl implements RedisCache {
     this.#maxEntries = options.maxEntries ?? 1000
     this.#indexTtlMs = options.indexTtlMs ?? DEFAULT_INDEX_TTL_MS
     // A random id cannot name indexes left by an earlier process.
-    this.#indexExpiryLoaded = options.instanceId === undefined
+    this.#stableInstanceId = options.instanceId !== undefined
+    this.#indexExpiryLoaded = !this.#stableInstanceId
     const uuid = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.()
     this.#instanceId =
       options.instanceId ??
@@ -736,7 +741,11 @@ class RedisCacheImpl implements RedisCache {
       } else {
         await this.#cmd('ZADD', this.#expKey, String(expiresAt), key)
       }
-      await this.#touch(key, expiresAt ?? Number.POSITIVE_INFINITY)
+      // A random id's indexes are unreachable once this process dies: never PERSIST them (they would leak).
+      await this.#touch(
+        key,
+        expiresAt ?? (this.#stableInstanceId ? Number.POSITIVE_INFINITY : this.#clock.now()),
+      )
       for (const tag of tags) {
         await this.#cmd('SADD', this.#tagKey(tag), key)
       }

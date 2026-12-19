@@ -206,6 +206,20 @@ describe('redis index keys do not leak across process restarts (CACHE-01)', () =
     ])
   })
 
+  it('reclaims the indexes of dead instances that wrote entries with no TTL', async () => {
+    const clock = createFakeClock()
+    const redis = createFakeRedis(() => clock.now())
+    for (let cycle = 0; cycle < 5; cycle += 1) {
+      const cache = createRedisCache({ executor: redis, clock, indexTtlMs: 60_000 })
+      await cache.set(`k${cycle}`, cycle)
+      await cache.close()
+    }
+    expect(indexKeys(redis).length).toBe(10)
+
+    clock.advance(60_001)
+    expect(indexKeys(redis)).toEqual([])
+  })
+
   it('keeps maxEntries across restarts when the instanceId is stable', async () => {
     const clock = createFakeClock()
     const redis = createFakeRedis(() => clock.now())
