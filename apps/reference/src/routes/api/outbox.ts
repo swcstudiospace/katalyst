@@ -12,8 +12,9 @@ import { currentUser, getServices } from '../../services'
  * enables it for local inspection, still requires a signed-in user
  * (401 otherwise) and shows that user only the messages addressed to
  * them — each projected to what that recipient receives: other `to`
- * recipients are redacted and raw headers (which can carry Cc/Bcc
- * and other parties' metadata) are dropped.
+ * recipients are redacted, `replyTo` is kept only when it is the
+ * signed-in user's own address, and raw headers (which can carry
+ * Cc/Bcc and other parties' metadata) are dropped.
  */
 export const Route = createFileRoute('/api/outbox')({
   server: {
@@ -38,7 +39,10 @@ export const Route = createFileRoute('/api/outbox')({
               subject: message.subject,
               text: message.text,
               html: message.html,
-              replyTo: message.replyTo,
+              replyTo:
+                message.replyTo?.toLowerCase() === email
+                  ? message.replyTo
+                  : undefined,
             },
           ]
         })
