@@ -2,7 +2,7 @@ import { isDevEnv } from '@swcstudio/react'
 import { createRootRoute, createRoute, createRouter, Link, Outlet } from '@tanstack/react-router'
 import { TanStackRouterDevtools } from '@tanstack/react-router-devtools'
 import markUrl from './assets/brand/mark-192.png'
-import { DOCS_SOURCE_BASE_URL, GITHUB_ISSUES_URL, GITHUB_REPO_URL } from './lib/site'
+import { DOCS_SITE_URL, GITHUB_ISSUES_URL, GITHUB_REPO_URL } from './lib/site'
 import CommunityPage from './pages/CommunityPage'
 import DocsPage from './pages/DocsPage'
 import FeatureAreaPage from './pages/FeatureAreaPage'
@@ -44,9 +44,9 @@ function RootLayout() {
           >
             Showcase
           </Link>
-          <Link to="/docs" activeProps={{ className: 'nav-pill nav-active' }} className="nav-pill">
+          <a href={DOCS_SITE_URL} target="_blank" rel="noreferrer" className="nav-pill">
             Docs
-          </Link>
+          </a>
           <Link
             to="/community"
             activeProps={{ className: 'nav-pill nav-active' }}
@@ -55,12 +55,17 @@ function RootLayout() {
             Community
           </Link>
         </nav>
-        <Link to="/docs" className="mkt-button mkt-button-primary mkt-header-cta">
+        <a
+          href={DOCS_SITE_URL}
+          target="_blank"
+          rel="noreferrer"
+          className="mkt-button mkt-button-primary mkt-header-cta"
+        >
           Docs{' '}
           <span className="mkt-button-arrow" aria-hidden="true">
             →
           </span>
-        </Link>
+        </a>
       </header>
       <Outlet />
       <footer className="mkt-footer">
@@ -109,10 +114,10 @@ function RootLayout() {
           </nav>
           <nav className="mkt-footer-col" aria-label="Docs">
             <h2 className="mkt-footer-heading mono">Docs</h2>
-            <a href="/docs">Documentation</a>
-            <a href={DOCS_SOURCE_BASE_URL} target="_blank" rel="noreferrer">
-              Docs source
+            <a href={DOCS_SITE_URL} target="_blank" rel="noreferrer">
+              Documentation
             </a>
+            <a href="/docs">Docs overview</a>
             <a href="/features/data-interface">Data &amp; interface</a>
             <a href="/features/validation-dx">Validation &amp; DX</a>
           </nav>

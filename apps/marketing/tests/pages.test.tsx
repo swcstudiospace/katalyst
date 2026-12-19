@@ -101,16 +101,12 @@ describe('marketing pages', () => {
     expect(container.textContent).toContain('ENGINE-BENCH')
   })
 
-  it('docs: one h1 and the doc entries link to the source tree', () => {
+  it('docs: one h1 and the chapter cards link to the docs site', () => {
     const { container } = render(<DocsPage />)
     expect(container.querySelectorAll('h1')).toHaveLength(1)
     const links = Array.from(container.querySelectorAll('a')).map((a) => a.getAttribute('href'))
-    expect(links).toContain(
-      'https://github.com/swcstudiospace/katalyst/blob/main/docs/getting-started.md',
-    )
-    expect(links).toContain(
-      'https://github.com/swcstudiospace/katalyst/blob/main/docs/full-stack.md',
-    )
+    expect(links).toContain('https://katalyst-docs.vercel.app/getting-started.html')
+    expect(links).toContain('https://katalyst-docs.vercel.app/full-stack.html')
   })
 
   it('community: one h1 and the GitHub front door renders', () => {

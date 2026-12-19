@@ -7,7 +7,7 @@ Pages: **11** · code blocks: **39** · verifiable: **35** · verified: **35** �
 
 | Route | Page | Title | Words | Blocks | Verified |
 | --- | --- | --- | ---: | ---: | --- |
-| / | README.md | Katalyst | 471 | 1 | 1/1 |
+| / | README.md | Katalyst | 483 | 1 | 1/1 |
 | /getting-started | getting-started.md | Getting Started | 602 | 6 | 5/5 |
 | /hooks | hooks.md | Hooks | 878 | 7 | 7/7 |
 | /multithreading | multithreading.md | Multithreading | 871 | 4 | 4/4 |
