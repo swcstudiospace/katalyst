@@ -25,8 +25,9 @@ export const Route = createFileRoute('/api/outbox')({
           return Response.json({ error: 'unauthenticated' }, { status: 401 })
         }
         const services = await getServices()
+        const email = user.email.toLowerCase()
         const messages = services.outbox.messages.filter((message) =>
-          message.to.includes(user.email),
+          message.to.some((to) => to.toLowerCase() === email),
         )
         return Response.json({ messages })
       },
