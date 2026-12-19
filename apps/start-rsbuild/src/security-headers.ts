@@ -41,8 +41,15 @@ export function contentSecurityPolicy(nonce?: string): string {
 // the client, there is no store and no nonce.
 export const REQUEST_NONCE_STORE = Symbol.for('@swcstudio/start-rsbuild/request-nonce')
 
-// globalThis is typed without this key; intersecting with an optional
-// symbol property keeps it assignable as-is, so the registry needs no cast.
+// Alongside the store, ./request-nonce registers a probe under this key that
+// reports whether a Start request is in flight (`getRequest()` succeeds), so
+// router.tsx can tell a router built outside the middleware's `next()` from
+// one built outside any request without itself importing the server-only
+// '@tanstack/react-start/server'.
+export const REQUEST_IN_FLIGHT = Symbol.for('@swcstudio/start-rsbuild/request-in-flight')
+
+// globalThis is typed without these keys; intersecting with optional
+// symbol properties keeps it assignable as-is, so the registry needs no cast.
 // The store shape carries `run` so ./request-nonce can reuse an already
 // registered store rather than overwrite it.
 export const requestNonceRegistry: typeof globalThis & {
@@ -50,6 +57,7 @@ export const requestNonceRegistry: typeof globalThis & {
     getStore(): string | undefined
     run<R>(store: string, fn: () => R): R
   }
+  [REQUEST_IN_FLIGHT]?: () => boolean
 } = globalThis
 
 export function getRequestNonce(): string | undefined {

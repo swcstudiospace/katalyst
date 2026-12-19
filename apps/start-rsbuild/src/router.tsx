@@ -1,9 +1,8 @@
 import { createObservability } from '@swcstudio/observability'
 import { createRouter } from '@tanstack/react-router'
 import { createIsomorphicFn } from '@tanstack/react-start'
-import { getRequest } from '@tanstack/react-start/server'
 import { routeTree } from './routeTree.gen'
-import { getRequestNonce, REQUEST_NONCE_STORE, requestNonceRegistry } from './security-headers'
+import { getRequestNonce, REQUEST_IN_FLIGHT, requestNonceRegistry } from './security-headers'
 
 const { logger } = createObservability()
 
@@ -18,21 +17,17 @@ const { logger } = createObservability()
 // script carries the response's nonce, and the nonce differs per request).
 // A router built inside a request but holding no nonce was built outside
 // securityHeadersMiddleware's `next()` (the middleware registers the nonce
-// store on its first request): its inline scripts would lack the nonce the
-// response CSP admits, silently blocking hydration. Report it. Outside a
-// request (`getRequest()` throws) a missing nonce is expected and silent.
-// getRequest() is referenced only inside the server branch, so the Start
-// compiler strips it (and its server-only import) from the client bundle.
+// store and request probe on its first request): its inline scripts would
+// lack the nonce the response CSP admits, silently blocking hydration. Report
+// it. Outside a request (the probe reports false, or is not yet registered)
+// a missing nonce is expected and silent. The probe lives in the server-only
+// ./request-nonce so this isomorphic module never imports
+// '@tanstack/react-start/server'.
 const ssrNonce = createIsomorphicFn()
   .server(() => {
     const nonce = getRequestNonce()
-    if (nonce !== undefined || requestNonceRegistry[REQUEST_NONCE_STORE] === undefined) {
+    if (nonce !== undefined || requestNonceRegistry[REQUEST_IN_FLIGHT]?.() !== true) {
       return nonce
-    }
-    try {
-      getRequest()
-    } catch {
-      return undefined
     }
     logger.warn('router built outside securityHeadersMiddleware; inline scripts carry no CSP nonce', {
       hint: 'call getRouter() inside the request so ssr.nonce matches the response CSP',
