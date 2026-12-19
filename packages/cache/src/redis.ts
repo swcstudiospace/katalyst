@@ -52,6 +52,21 @@ export interface RedisCacheOptions extends MemoryCacheOptions {
   connection?: RedisConnectionOptions
   /** Prefix for every Redis key this cache owns. Default `katalyst:cache:`. */
   keyPrefix?: string
+  /**
+   * Sliding TTL (ms) on the index keys: this instance's LRU and expiry sorted
+   * sets and the tag sets. A process that dies leaves its indexes behind; this
+   * lets Redis reclaim them. Default 7 days.
+   */
+  indexTtlMs?: number
+  /**
+   * Stable identity of this cache's LRU/expiry indexes. By default every
+   * instance gets a random id, so a restarted process starts empty indexes and
+   * `maxEntries` only bounds what that process wrote. Set the same id across
+   * restarts (e.g. the deployment name) to keep one index, so the bound and
+   * eviction order hold across restarts. Give each concurrently running
+   * instance its own id.
+   */
+  instanceId?: string
 }
 
 export interface RedisCache extends Cache {
@@ -193,6 +208,8 @@ function envelopeEquals(a: Envelope, b: Envelope): boolean {
   )
 }
 
+const DEFAULT_INDEX_TTL_MS = 7 * 24 * 60 * 60 * 1000
+
 class RedisCacheImpl implements RedisCache {
   readonly #executor: RedisExecutor
   readonly #prefix: string
@@ -206,6 +223,8 @@ class RedisCacheImpl implements RedisCache {
   // to this instance so eviction never removes another instance's
   // entries that happen to share the same key prefix/server.
   readonly #instanceId: string
+  readonly #indexTtlMs: number
+  #indexRefreshedAt = Number.NEGATIVE_INFINITY
   #setTail: Promise<void> = Promise.resolve()
   #hits = 0
   #misses = 0
@@ -219,8 +238,12 @@ class RedisCacheImpl implements RedisCache {
     this.#clock = options.clock ?? { now: () => Date.now() }
     this.#defaultTtlMs = options.defaultTtlMs
     this.#maxEntries = options.maxEntries ?? 1000
+    this.#indexTtlMs = options.indexTtlMs ?? DEFAULT_INDEX_TTL_MS
     const uuid = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.()
-    this.#instanceId = uuid ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+    this.#instanceId =
+      options.instanceId ??
+      uuid ??
+      `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
   }
 
   #entryKey(key: string): string {
@@ -494,6 +517,21 @@ class RedisCacheImpl implements RedisCache {
     this.#keys.add(key)
     const seq = asNumber(await this.#cmd('INCR', this.#seqKey))
     await this.#cmd('ZADD', this.#lruKey, String(seq), key)
+    await this.#refreshIndexTtl()
+  }
+
+  /**
+   * Slide the TTL of this instance's LRU and expiry indexes forward. Sampled
+   * (at most once per quarter TTL) so the hot path pays no extra round trip.
+   */
+  async #refreshIndexTtl(): Promise<void> {
+    const now = this.#clock.now()
+    if (now - this.#indexRefreshedAt < this.#indexTtlMs / 4) {
+      return
+    }
+    this.#indexRefreshedAt = now
+    await this.#cmd('PEXPIRE', this.#lruKey, String(this.#indexTtlMs))
+    await this.#cmd('PEXPIRE', this.#expKey, String(this.#indexTtlMs))
   }
 
   async get<T>(key: string): Promise<T | undefined> {
@@ -648,6 +686,7 @@ class RedisCacheImpl implements RedisCache {
       }
       for (const tag of tags) {
         await this.#cmd('SADD', this.#tagKey(tag), key)
+        await this.#cmd('PEXPIRE', this.#tagKey(tag), String(this.#indexTtlMs))
       }
       await this.#dropStaleTagMembership(key, staleTags)
       this.#keys.add(key)

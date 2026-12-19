@@ -14,15 +14,22 @@ import { createFakeClock, describeCacheContract } from './contract'
 
 type ZSet = Map<string, number>
 
-function createFakeRedis(): RedisExecutor {
+interface FakeRedis extends RedisExecutor {
+  /** Live (unexpired) keys of every type. */
+  keys(): Array<string>
+}
+
+function createFakeRedis(now: () => number = Date.now): FakeRedis {
   const strings = new Map<string, string>()
   const zsets = new Map<string, ZSet>()
   const sets = new Map<string, Set<string>>()
   const expiries = new Map<string, number>()
   const isExpired = (k: string): boolean => {
     const exp = expiries.get(k)
-    if (exp !== undefined && exp <= Date.now()) {
+    if (exp !== undefined && exp <= now()) {
       strings.delete(k)
+      zsets.delete(k)
+      sets.delete(k)
       expiries.delete(k)
       return true
     }
@@ -30,6 +37,7 @@ function createFakeRedis(): RedisExecutor {
   }
 
   const zset = (key: string): ZSet => {
+    isExpired(key)
     let found = zsets.get(key)
     if (!found) {
       found = new Map()
@@ -38,6 +46,7 @@ function createFakeRedis(): RedisExecutor {
     return found
   }
   const set = (key: string): Set<string> => {
+    isExpired(key)
     let found = sets.get(key)
     if (!found) {
       found = new Set()
@@ -45,12 +54,19 @@ function createFakeRedis(): RedisExecutor {
     }
     return found
   }
-  const sortedMembers = (key: string): Array<[string, number]> =>
-    [...(zsets.get(key) ?? new Map()).entries()].sort(
+  const sortedMembers = (key: string): Array<[string, number]> => {
+    isExpired(key)
+    return [...(zsets.get(key) ?? new Map()).entries()].sort(
       (a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1),
     )
+  }
 
   return {
+    keys(): Array<string> {
+      return [...new Set([...strings.keys(), ...zsets.keys(), ...sets.keys()])].filter(
+        (k) => !isExpired(k),
+      )
+    },
     execute(args: ReadonlyArray<string>): Promise<unknown> {
       const [command = '', key = '', ...rest] = args
       switch (command) {
@@ -91,6 +107,7 @@ function createFakeRedis(): RedisExecutor {
         case 'ZREM':
           return Promise.resolve(zset(key).delete(rest[0] ?? '') ? 1 : 0)
         case 'ZCARD':
+          isExpired(key)
           return Promise.resolve(zsets.get(key)?.size ?? 0)
         case 'ZRANGE': {
           const members = sortedMembers(key).map(([member]) => member)
@@ -113,6 +130,7 @@ function createFakeRedis(): RedisExecutor {
         case 'SREM':
           return Promise.resolve(set(key).delete(rest[0] ?? '') ? 1 : 0)
         case 'SMEMBERS':
+          isExpired(key)
           return Promise.resolve([...(sets.get(key) ?? new Set())])
         case 'EVAL': {
           // Generic: EVAL <script> <numkeys> <KEY...> <ARGV...>
@@ -131,8 +149,9 @@ function createFakeRedis(): RedisExecutor {
           return Promise.resolve(strings.delete(lockKey) ? 1 : 0)
         }
         case 'PEXPIRE': {
-          if (isExpired(key) || !strings.has(key)) return Promise.resolve(0)
-          expiries.set(key, Date.now() + Number(rest[0] ?? 0))
+          if (isExpired(key) || !(strings.has(key) || zsets.has(key) || sets.has(key)))
+            return Promise.resolve(0)
+          expiries.set(key, now() + Number(rest[0] ?? 0))
           return Promise.resolve(1)
         }
         default:
@@ -150,6 +169,47 @@ describeCacheContract('redis adapter (command double)', (options) => {
     maxEntries: options?.maxEntries,
   })
   return { cache, clock }
+})
+
+describe('redis index keys do not leak across process restarts (CACHE-01)', () => {
+  const indexKeys = (redis: FakeRedis): Array<string> =>
+    redis.keys().filter((k) => /:(lru|exp|t):/.test(k))
+
+  it('reclaims the LRU, expiry and tag indexes of dead instances after indexTtlMs', async () => {
+    const clock = createFakeClock()
+    const redis = createFakeRedis(() => clock.now())
+    for (let cycle = 0; cycle < 5; cycle += 1) {
+      const cache = createRedisCache({ executor: redis, clock, indexTtlMs: 60_000 })
+      await cache.set(`k${cycle}`, cycle, { ttlMs: 1_000_000, tags: ['group'] })
+      await cache.close()
+    }
+    // Five dead instances: lru + exp per instance plus the shared tag set.
+    expect(indexKeys(redis).length).toBe(11)
+
+    clock.advance(60_001)
+    expect(indexKeys(redis)).toEqual([])
+  })
+
+  it('keeps maxEntries across restarts when the instanceId is stable', async () => {
+    const clock = createFakeClock()
+    const redis = createFakeRedis(() => clock.now())
+    const open = () =>
+      createRedisCache({ executor: redis, clock, maxEntries: 2, instanceId: 'svc' })
+
+    const first = open()
+    await first.set('a', 1)
+    await first.set('b', 2)
+    await first.close()
+
+    // The process restarts and keeps writing entries that have no TTL.
+    const second = open()
+    await second.set('c', 3)
+    expect(await second.get('a')).toBeUndefined()
+    expect(await second.get('b')).toBe(2)
+    expect(await second.get('c')).toBe(3)
+    // One stable index pair, not one pair per restart.
+    expect(indexKeys(redis).length).toBe(2)
+  })
 })
 
 describe('redis per-instance eviction (review F-9)', () => {
