@@ -14,7 +14,7 @@
     "skipLibCheck": true,
     "strict": true,
     "target": "ES2022",
-    "allowImportingTsExtensions": true
+    "rewriteRelativeImportExtensions": true
   },
   "include": ["src", "tests", "*.ts"]
 }

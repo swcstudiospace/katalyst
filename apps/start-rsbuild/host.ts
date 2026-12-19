@@ -3,8 +3,8 @@ import { extname, join } from 'node:path'
 import serverEntry from './dist/server/index.js'
 // Explicit `.ts`: host.ts runs unbundled under `node --experimental-strip-types`
 // (server.ts), which resolves only full file names. tsconfig enables
-// `allowImportingTsExtensions`, valid only with its `noEmit: true`: tsc here is
-// typecheck-only (`tsc --noEmit`); the build is `rsbuild build`, never tsc emit.
+// `rewriteRelativeImportExtensions`, which accepts `.ts` imports without
+// requiring `noEmit` and rewrites them to `.js` if tsc ever emits.
 import { applySecurityHeaders } from './src/security-headers.ts'
 
 // Static-asset + SSR fallthrough handler for the Rsbuild-built TanStack
