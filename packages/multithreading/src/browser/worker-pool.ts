@@ -16,7 +16,7 @@
  * SSR/test context spawns nothing.
  */
 
-import { CancelledError, ClosedError, errorFromCode, QueueFullError } from '../errors'
+import { CancelledError, ClosedError, errorFromCode, QueueFullError, WorkerError } from '../errors'
 import { assertPayloadType, lookupKernel, paramsFor } from '../kernels'
 import type {
   KernelInfo,
@@ -38,6 +38,8 @@ import {
 export interface WorkerEndpoint {
   postMessage: (message: WorkerRequest, transfer?: Transferable[]) => void
   setMessageHandler: (handler: (message: WorkerResponse) => void) => void
+  /** Optional: report a transport/worker failure so jobs reject instead of hanging. */
+  setErrorHandler?: (handler: (error: unknown) => void) => void
   terminate: () => void
 }
 
@@ -83,6 +85,7 @@ export class WorkerPoolCore implements Pool {
     this.#useSab = options?.useSab ?? false
     for (const endpoint of endpoints) {
       endpoint.setMessageHandler((message) => this.#onMessage(endpoint, message))
+      endpoint.setErrorHandler?.((error) => this.#onEndpointError(endpoint, error))
     }
   }
 
@@ -163,22 +166,75 @@ export class WorkerPoolCore implements Pool {
 
   #dispatch(): void {
     while (!this.#closed && this.#idle.length > 0 && this.#queue.length > 0) {
-      const endpoint = this.#idle.shift() as WorkerEndpoint
-      const job = this.#queue.shift() as CoreJob
+      const endpoint = this.#idle[0] as WorkerEndpoint
+      const job = this.#queue[0] as CoreJob
+      let transport: ReturnType<typeof payloadToTransport>
+      try {
+        // Build the wire payload BEFORE mutating queue/busy state so
+        // a payloadToTransport throw cannot orphan the job (SOTA-V06 M-03).
+        transport = payloadToTransport(job.payload, this.#useSab)
+      } catch (err) {
+        this.#queue.shift()
+        this.#settle(job, () => {
+          this.#failed++
+          job.reject(err)
+        })
+        continue
+      }
+      this.#idle.shift()
+      this.#queue.shift()
       job.endpoint = endpoint
       this.#busy.set(endpoint, job)
-      const { transport, transfer } = payloadToTransport(job.payload, this.#useSab)
-      endpoint.postMessage(
-        {
-          type: 'run',
-          jobId: job.id,
-          kernelId: job.info.id,
-          version: job.info.version,
-          params: job.params,
-          payload: transport,
-        },
-        transfer,
-      )
+      try {
+        endpoint.postMessage(
+          {
+            type: 'run',
+            jobId: job.id,
+            kernelId: job.info.id,
+            version: job.info.version,
+            params: job.params,
+            payload: transport.transport,
+          },
+          transport.transfer,
+        )
+      } catch (err) {
+        if (this.#busy.get(endpoint) === job) {
+          this.#busy.delete(endpoint)
+          this.#idle.push(endpoint)
+        }
+        this.#settle(job, () => {
+          this.#failed++
+          job.reject(err)
+        })
+      }
+    }
+  }
+
+  #onEndpointError(endpoint: WorkerEndpoint, error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error)
+    const failure = new WorkerError(`worker endpoint failed: ${message}`)
+    const job = this.#busy.get(endpoint)
+    if (job) {
+      this.#busy.delete(endpoint)
+      this.#settle(job, () => {
+        this.#failed++
+        job.reject(failure)
+      })
+    }
+    this.#idle = this.#idle.filter((candidate) => candidate !== endpoint)
+    this.#endpoints = this.#endpoints.filter((candidate) => candidate !== endpoint)
+    endpoint.terminate()
+    if (this.#endpoints.length === 0) {
+      // No workers left: fail every queued job instead of hanging.
+      const queued = this.#queue.splice(0)
+      for (const pending of queued) {
+        this.#settle(pending, () => {
+          this.#failed++
+          pending.reject(failure)
+        })
+      }
+    } else {
+      this.#dispatch()
     }
   }
 
@@ -260,11 +316,20 @@ export class WorkerPoolCore implements Pool {
 /** A `WorkerEndpoint` over a real module Worker. */
 class RealWorkerEndpoint implements WorkerEndpoint {
   #worker: Worker
+  #errorHandler: ((error: unknown) => void) | null = null
 
   constructor() {
     this.#worker = new Worker(new URL('./worker-entry.js', import.meta.url), {
       type: 'module',
     })
+    // A 404/CSP-blocked worker script or a crashed worker must reject
+    // the in-flight job instead of leaving Suspense hanging (SOTA-V06 M-03).
+    this.#worker.onerror = (event) => {
+      this.#errorHandler?.(new Error(event.message || 'worker failed to load'))
+    }
+    this.#worker.onmessageerror = () => {
+      this.#errorHandler?.(new Error('worker message could not be deserialised'))
+    }
   }
 
   postMessage = (message: WorkerRequest, transfer?: Transferable[]): void => {
@@ -273,6 +338,10 @@ class RealWorkerEndpoint implements WorkerEndpoint {
 
   setMessageHandler = (handler: (message: WorkerResponse) => void): void => {
     this.#worker.onmessage = (event: MessageEvent<WorkerResponse>) => handler(event.data)
+  }
+
+  setErrorHandler = (handler: (error: unknown) => void): void => {
+    this.#errorHandler = handler
   }
 
   terminate = (): void => {
@@ -289,12 +358,16 @@ export class WorkerPool implements Pool {
 
   #options?: PoolOptions
   #core: WorkerPoolCore | null = null
+  #closed = false
 
   constructor(options?: PoolOptions) {
     this.#options = options
   }
 
   #ensureCore(): WorkerPoolCore {
+    if (this.#closed) {
+      throw new ClosedError()
+    }
     if (!this.#core) {
       const hardware =
         typeof navigator !== 'undefined' && typeof navigator.hardwareConcurrency === 'number'
@@ -342,6 +415,7 @@ export class WorkerPool implements Pool {
   }
 
   async close(drain = false): Promise<void> {
+    this.#closed = true
     if (this.#core) {
       await this.#core.close(drain)
       this.#core = null

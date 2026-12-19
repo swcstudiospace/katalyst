@@ -42,13 +42,64 @@ export function issuePath(issue: SchemaIssue): string {
     .join('.')
 }
 
-/** Thrown by `parse` — carries the full issue list, values excluded. */
+const REDACTED_VALUE = '[redacted]'
+
+/** Fields Valibot attaches to issues beyond the Standard Schema shape. */
+interface RawIssue extends StandardSchemaV1.Issue {
+  input?: unknown
+  received?: unknown
+}
+
+function scrubMessage(message: string, input: unknown): string {
+  if (input === undefined || input === null) {
+    return message
+  }
+  const candidates = new Set<string>()
+  if (typeof input === 'string') {
+    candidates.add(input)
+    candidates.add(JSON.stringify(input))
+  } else {
+    if (typeof input !== 'object') {
+      candidates.add(String(input))
+    }
+    try {
+      const json = JSON.stringify(input)
+      if (json) {
+        candidates.add(json)
+      }
+    } catch {
+      // Non-serialisable inputs cannot be scrubbed by text; the raw
+      // value is dropped from the issue regardless.
+    }
+  }
+  let out = message
+  for (const candidate of candidates) {
+    if (candidate.length > 0) {
+      out = out.split(candidate).join(REDACTED_VALUE)
+    }
+  }
+  return out
+}
+
+/**
+ * Strip the received-value fields Valibot attaches to issues and
+ * scrub any echo of the input from the message, so a validation
+ * error never carries the value it rejects (SOTA-V06 A-01).
+ */
+export function sanitizeIssue(issue: SchemaIssue): SchemaIssue {
+  const raw = issue as RawIssue
+  const message = scrubMessage(issue.message, raw.input)
+  return issue.path !== undefined ? { message, path: issue.path } : { message }
+}
+
+/** Thrown by `parse` — carries the sanitised issue list, values excluded. */
 export class ValidationError extends Error {
   readonly issues: ReadonlyArray<SchemaIssue>
 
   constructor(issues: ReadonlyArray<SchemaIssue>) {
+    const sanitized = issues.map(sanitizeIssue)
     super(
-      issues
+      sanitized
         .map((issue) => {
           const path = issuePath(issue)
           return path ? `${path}: ${issue.message}` : issue.message
@@ -56,7 +107,7 @@ export class ValidationError extends Error {
         .join('; '),
     )
     this.name = 'ValidationError'
-    this.issues = issues
+    this.issues = sanitized
   }
 }
 
@@ -71,7 +122,7 @@ export async function validate<S extends StandardSchemaV1>(
 ): Promise<ValidationResult<StandardSchemaV1.InferOutput<S>>> {
   const result = await schema['~standard'].validate(value)
   if (result.issues) {
-    return { success: false, issues: result.issues }
+    return { success: false, issues: result.issues.map(sanitizeIssue) }
   }
   return { success: true, data: result.value }
 }

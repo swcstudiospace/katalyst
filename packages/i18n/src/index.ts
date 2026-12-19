@@ -39,6 +39,15 @@ export type TranslateValues = Record<string, string | number>
 
 export type PluralCategory = 'zero' | 'one' | 'two' | 'few' | 'many' | 'other'
 
+const PLURAL_CATEGORIES: ReadonlyArray<PluralCategory> = [
+  'zero',
+  'one',
+  'two',
+  'few',
+  'many',
+  'other',
+]
+
 /**
  * A key that exists only as plural variants (`notes.count.one`,
  * `notes.count.other`) can be addressed by its base (`notes.count`)
@@ -116,8 +125,9 @@ function interpolate(
 function buildI18n<TKeys extends string>(options: I18nOptions<TKeys>, locale: string): I18n<TKeys> {
   const fallbackLocale = options.fallbackLocale ?? 'en'
   const catalogs = options.catalogs
-  const mode: I18nMode =
-    options.mode ?? (process.env.NODE_ENV === 'production' ? 'production' : 'development')
+  const nodeEnv = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
+    ?.env?.NODE_ENV
+  const mode: I18nMode = options.mode ?? (nodeEnv === 'production' ? 'production' : 'development')
 
   const lookup = (key: string): string | undefined =>
     catalogs[locale]?.[key as TKeys] ?? catalogs[fallbackLocale]?.[key as TKeys]
@@ -125,7 +135,12 @@ function buildI18n<TKeys extends string>(options: I18nOptions<TKeys>, locale: st
   const instance: I18n<TKeys> = {
     locale,
     fallbackLocale,
-    has: (key) => lookup(key) !== undefined,
+    has: (key) => {
+      if (lookup(key) !== undefined) {
+        return true
+      }
+      return PLURAL_CATEGORIES.some((category) => lookup(`${key}.${category}`) !== undefined)
+    },
     t: (key, values = {}) => {
       let template: string | undefined
       const count = values.count

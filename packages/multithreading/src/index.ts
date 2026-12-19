@@ -23,6 +23,9 @@ export * from './routing'
 export * from './types'
 
 export function createPool(options?: PoolOptions): Pool {
+  if (options?.backend === 'fallback') {
+    return new FallbackPool(options)
+  }
   if (options?.backend === 'native') {
     throw new KatalystError(
       'Kernel',

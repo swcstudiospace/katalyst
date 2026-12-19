@@ -67,7 +67,10 @@ const nodeTarget: DeployTargetSpec = {
         'CMD ["node", "--experimental-strip-types", "server.ts"]',
         '',
       ].join('\n'),
-      [`${app.dir}/.dockerignore`]: ['node_modules', 'dist', '.uploads', ''].join('\n'),
+      // Docker reads `.dockerignore` beside the Dockerfile only as
+      // `<Dockerfile>.dockerignore` when the build context is elsewhere
+      // (SOTA-V06 A-06).
+      [`${app.dir}/Dockerfile.dockerignore`]: ['node_modules', 'dist', '.uploads', ''].join('\n'),
     }
   },
 }
@@ -159,11 +162,28 @@ export function listDeployTargets(): Array<DeployTargetSpec> {
 }
 
 export function getDeployTarget(id: DeployTargetId): DeployTargetSpec {
-  const spec = TARGETS[id]
-  if (!spec) {
+  // Object.hasOwn: prototype keys ('constructor', '__proto__', …)
+  // must read as unknown targets, never as specs (SOTA-V06 A-08).
+  if (!Object.hasOwn(TARGETS, id)) {
     throw new DeployError('unknown_target', `Unknown deploy target "${id}"`)
   }
-  return spec
+  return TARGETS[id] as DeployTargetSpec
+}
+
+const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/
+const SAFE_APP_DIR = /^[A-Za-z0-9._/-]+$/
+
+function assertAppInfo(app: DeployAppInfo): void {
+  if (!PACKAGE_NAME.test(app.packageName)) {
+    throw new DeployError('invalid_app', `Invalid package name "${app.packageName}"`)
+  }
+  if (!SAFE_APP_DIR.test(app.dir) || app.dir.startsWith('/') || app.dir.split('/').includes('..')) {
+    throw new DeployError('invalid_app', `Invalid app directory "${app.dir}"`)
+  }
+  const port = app.port ?? 3000
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new DeployError('invalid_app', `Invalid port ${String(port)}`)
+  }
 }
 
 /** Generate a target's files for an app: a path → content map to write verbatim. */
@@ -171,6 +191,7 @@ export function generateDeployFiles(
   id: DeployTargetId,
   app: DeployAppInfo,
 ): Record<string, string> {
+  assertAppInfo(app)
   return getDeployTarget(id).generate(app)
 }
 

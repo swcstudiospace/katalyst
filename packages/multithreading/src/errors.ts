@@ -21,6 +21,8 @@ export type KatalystErrorCode =
   | 'Kernel'
   | 'PoolAlreadyDefined'
   | 'PoolNotFound'
+  | 'BackendUnavailable'
+  | 'WorkerFailed'
 
 export class KatalystError extends Error {
   readonly code: KatalystErrorCode
@@ -43,6 +45,24 @@ export class QueueFullError extends KatalystError {
 export class ClosedError extends KatalystError {
   constructor(message = 'pool is closed') {
     super('Closed', message)
+  }
+}
+
+/**
+ * The caller asked for a backend this environment does not have
+ * (e.g. `{ backend: 'pool' }` with no pool backend) — rejected
+ * rather than silently routed to the fallback (SOTA-V06 M-01).
+ */
+export class BackendUnavailableError extends KatalystError {
+  constructor(message = 'requested backend is unavailable') {
+    super('BackendUnavailable', message)
+  }
+}
+
+/** A pool worker endpoint failed; the job rejects instead of hanging (SOTA-V06 M-03). */
+export class WorkerError extends KatalystError {
+  constructor(message = 'worker endpoint failed') {
+    super('WorkerFailed', message)
   }
 }
 

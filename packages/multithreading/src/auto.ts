@@ -11,6 +11,7 @@
  * queue is exactly the backpressure signal callers must see.
  */
 
+import { BackendUnavailableError } from './errors'
 import type { FallbackPool } from './fallback'
 import { assertPayloadType, lookupKernel } from './kernels'
 import { decideRoute } from './routing'
@@ -43,6 +44,13 @@ export class AutoPool implements Pool {
   ): Promise<RunOutcome> {
     const info = lookupKernel(kernelId, options?.version ?? 1)
     assertPayloadType(info, payload)
+    // Explicit `backend: 'pool'` with no pool backend must reject,
+    // never silently fall back (capability honesty, SOTA-V06 M-01).
+    if (options?.backend === 'pool' && !this.#poolBackend) {
+      throw new BackendUnavailableError(
+        'explicit backend "pool" requested but no pool backend is available in this environment',
+      )
+    }
     const route = decideRoute(info, payload.length, options, this.#poolBackend !== null)
     if (route === 'pool' && this.#poolBackend) {
       return this.#poolBackend.runDetailed(kernelId, payload, options)
