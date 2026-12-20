@@ -1103,6 +1103,7 @@ export class AsyncUpdateBuilder<T extends TableDef> {
   readonly #table: T
   #patch: Partial<RowOf<T>> = {}
   #condition: Condition | undefined
+  #all = false
 
   constructor(db: AsyncDatabase, table: T) {
     this.#db = db
@@ -1119,7 +1120,18 @@ export class AsyncUpdateBuilder<T extends TableDef> {
     return this
   }
 
+  /** Opt in to updating every row: without `where()` or `all()`, `run()` refuses. */
+  all(): this {
+    this.#all = true
+    return this
+  }
+
   async run(): Promise<RunResult> {
+    if (this.#condition === undefined && !this.#all) {
+      throw new Error(
+        'UpdateBuilder.run() needs a where() condition; call all() to update every row',
+      )
+    }
     const statement = updateStatement(
       this.#table,
       this.#patch as Record<string, SqlValue>,
@@ -1133,6 +1145,7 @@ export class AsyncDeleteBuilder<T extends TableDef> {
   readonly #db: AsyncDatabase
   readonly #table: T
   #condition: Condition | undefined
+  #all = false
 
   constructor(db: AsyncDatabase, table: T) {
     this.#db = db
@@ -1144,7 +1157,18 @@ export class AsyncDeleteBuilder<T extends TableDef> {
     return this
   }
 
+  /** Opt in to deleting every row: without `where()` or `all()`, `run()` refuses. */
+  all(): this {
+    this.#all = true
+    return this
+  }
+
   async run(): Promise<RunResult> {
+    if (this.#condition === undefined && !this.#all) {
+      throw new Error(
+        'DeleteBuilder.run() needs a where() condition; call all() to delete every row',
+      )
+    }
     const statement = deleteStatement(this.#table, this.#condition)
     return this.#db.run(statement.sql, statement.params)
   }

@@ -316,7 +316,9 @@ class InProcessJobQueue implements JobQueue {
       const timeoutMs = options?.timeoutMs ?? 5000
       const deadline = Date.now() + timeoutMs
       for (;;) {
-        await this.drain()
+        if (!(await settlesWithin(this.drain(), deadline - Date.now()))) {
+          return
+        }
         if (
           this.#active === 0 &&
           !this.#entries.some((entry) => entry.runAt <= this.#clock.now())
@@ -472,4 +474,21 @@ class InProcessJobQueue implements JobQueue {
 
 export function createJobQueue(options: JobQueueOptions = {}): JobQueue {
   return new InProcessJobQueue(options)
+}
+
+/**
+ * Resolve when `work` settles or `ms` elapse, whichever is first (`true` when
+ * it settled). Used so `close({ timeoutMs })` honours its deadline even when a
+ * handler never settles.
+ */
+export async function settlesWithin(work: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timedOut = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), Math.max(0, ms))
+  })
+  try {
+    return await Promise.race([work.then(() => true as const), timedOut])
+  } finally {
+    clearTimeout(timer)
+  }
 }

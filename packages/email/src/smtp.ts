@@ -148,6 +148,19 @@ function assertEnvelopeAddress(value: string, field: string): void {
   )
 }
 
+const RESERVED_HEADERS = new Set([
+  'from',
+  'to',
+  'cc',
+  'bcc',
+  'subject',
+  'reply-to',
+  'date',
+  'mime-version',
+  'content-type',
+  'content-transfer-encoding',
+])
+
 function validateMessageFields(message: ResolvedEmailMessage, ehloName: string): void {
   // The EHLO name is interpolated into the greeting line the
   // same way (PR #34 F-4): it gets the same bare-token rule, so
@@ -172,6 +185,14 @@ function validateMessageFields(message: ResolvedEmailMessage, ehloName: string):
     // characters) stay rejected. (PR #34 F-8)
     if (!/^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$/.test(name)) {
       throw new SmtpError('VALIDATE', `header name ${JSON.stringify(name)} is not a valid token`)
+    }
+    // The transport writes these itself; a caller-supplied copy would give the
+    // message duplicate or conflicting values (e.g. two Subjects, a hidden Bcc).
+    if (RESERVED_HEADERS.has(name.toLowerCase())) {
+      throw new SmtpError(
+        'VALIDATE',
+        `header ${name} is set by the transport and cannot be overridden`,
+      )
     }
     assertNoLineBreaks(value, `header ${name} value`)
   }
