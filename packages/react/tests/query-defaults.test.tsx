@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@rstest/core'
 import { createKatalystQueryClient, shouldRetryKernelQuery } from '../src/index'
+import { ensureSharedPool, peekSharedPool } from '../src/multithreading'
 
 // SOTA v0.6 R-06: deterministic kernel errors must not be retried.
 
@@ -19,5 +20,16 @@ describe('kernel query retry policy (R-06)', () => {
     expect(createKatalystQueryClient().getDefaultOptions().queries?.retry).toBe(
       shouldRetryKernelQuery,
     )
+  })
+})
+
+describe('shared pool lifetime (R-01)', () => {
+  it('closes a pool that was created but never acquired', async () => {
+    // What a Suspense query does before its component commits: it asks for the
+    // pool and nothing ever holds it.
+    ensureSharedPool({ backend: 'fallback' })
+    expect(peekSharedPool()).not.toBeNull()
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    expect(peekSharedPool()).toBeNull()
   })
 })
