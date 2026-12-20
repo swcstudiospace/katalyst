@@ -334,14 +334,14 @@ export async function runFallbackKernel(
     }
     case 'map.clamp': {
       const [min, max] = params as [number, number]
+      // Mirrors the Rust kernel: NaN bounds are invalid parameters, not a panic.
+      if (Number.isNaN(min) || Number.isNaN(max)) {
+        throw new InvalidParamsError('map.clamp', 'min and max must not be NaN')
+      }
       if (min > max) {
         throw new InvalidParamsError('map.clamp', `min (${min}) must not exceed max (${max})`)
       }
       if (isF64) {
-        // Rust `f64::clamp` panics on NaN bounds.
-        if (Number.isNaN(min) || Number.isNaN(max)) {
-          throw new PanickedError('kernel panicked: assertion failed: min <= max (NaN bound)')
-        }
         // biome-ignore lint/complexity/useMathMinMax: mirrors Rust clamp exactly (a NaN element and -0 pass through as self, unlike Math.min/max)
         return mapPar(payload, hooks, (x) => (x < min ? min : x > max ? max : x))
       }
