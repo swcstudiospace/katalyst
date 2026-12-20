@@ -917,3 +917,7 @@ SPE-51279 (subs SPE-52117, SPE-52118, SPE-52119); Phase 5 SPE-52112
 - F2 (High, scout 6): PR #68 merged `88ed1b1`: AGPL-3.0-only LICENSE (owner decision), licence/repository in 18 manifests, licence guard in CI.
 - Mediums: PR #69 (DB-04, AUTH-03, STOR-01, STOR-07) and #70 (R-01) merged under the standing waiver. Open: 63 Mediums, UI-03 (High per scout text), re-review of the waived PRs.
 
+## Current position - 2026-12-20 (v0.7.0: 18 Mediums fixed)
+
+- PRs #72 (T1) and #73 (A-12) merged. Open: 61 Mediums, UI-03 (High per scout text), re-review of the waived PRs once Muse capacity returns.
+
