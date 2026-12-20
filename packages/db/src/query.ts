@@ -498,14 +498,17 @@ export function updateStatement(
   patch: Record<string, SqlValue | undefined>,
   condition?: Condition,
 ): Statement {
-  const keys = Object.keys(patch)
+  // `undefined` means "leave this column alone" (a partial-update patch such as
+  // `{ name: body.name }` must not wipe columns the caller did not send); write
+  // an explicit `null` to clear one.
+  const keys = Object.keys(patch).filter((k) => patch[k] !== undefined)
   assertKnownColumns(table, keys)
   if (keys.length === 0) {
     throw new Error('UpdateBuilder.set() needs at least one column')
   }
   const where = whereClause(condition)
   const sql = `UPDATE ${quoteIdentifier(table.name)} SET ${keys.map((k) => `${quoteIdentifier(k)} = ?`).join(', ')}${where.sql}`
-  return { sql, params: [...keys.map((k) => patch[k] ?? null), ...where.params] }
+  return { sql, params: [...keys.map((k) => patch[k] as SqlValue), ...where.params] }
 }
 
 export function deleteStatement(table: TableDef, condition?: Condition): Statement {
@@ -1010,6 +1013,7 @@ export class UpdateBuilder<T extends TableDef> {
   readonly #table: T
   #patch: Partial<RowOf<T>> = {}
   #condition: Condition | undefined
+  #all = false
 
   constructor(db: Database, table: T) {
     this.#db = db
@@ -1026,7 +1030,18 @@ export class UpdateBuilder<T extends TableDef> {
     return this
   }
 
+  /** Opt in to updating every row: without `where()` or `all()`, `run()` refuses. */
+  all(): this {
+    this.#all = true
+    return this
+  }
+
   run(): RunResult {
+    if (this.#condition === undefined && !this.#all) {
+      throw new Error(
+        'UpdateBuilder.run() needs a where() condition; call all() to update every row',
+      )
+    }
     const statement = updateStatement(
       this.#table,
       this.#patch as Record<string, SqlValue>,
@@ -1040,6 +1055,7 @@ export class DeleteBuilder<T extends TableDef> {
   readonly #db: Database
   readonly #table: T
   #condition: Condition | undefined
+  #all = false
 
   constructor(db: Database, table: T) {
     this.#db = db
@@ -1051,7 +1067,18 @@ export class DeleteBuilder<T extends TableDef> {
     return this
   }
 
+  /** Opt in to deleting every row: without `where()` or `all()`, `run()` refuses. */
+  all(): this {
+    this.#all = true
+    return this
+  }
+
   run(): RunResult {
+    if (this.#condition === undefined && !this.#all) {
+      throw new Error(
+        'DeleteBuilder.run() needs a where() condition; call all() to delete every row',
+      )
+    }
     const statement = deleteStatement(this.#table, this.#condition)
     return this.#db.run(statement.sql, [...statement.params])
   }

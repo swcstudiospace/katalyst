@@ -73,6 +73,14 @@ describe('smtp transport against the in-process double', () => {
     await expect(transport.send({ ...base, headers: { 'Bad Name': 'v' } })).rejects.toBeInstanceOf(
       SmtpError,
     )
+    // Headers the transport writes itself cannot be duplicated or overridden,
+    // whatever the casing. (SOTA MAIL-03)
+    for (const reserved of ['Subject', 'bcc', 'FROM', 'Content-Type', 'mime-version', 'Date']) {
+      await expect(transport.send({ ...base, headers: { [reserved]: 'x' } })).rejects.toMatchObject(
+        { name: 'SmtpError', command: 'VALIDATE' },
+      )
+    }
+    expect(double?.received ?? []).toHaveLength(0)
     // Angle-bracket breakout needs no line break: the address is
     // interpolated into MAIL FROM:<...> / RCPT TO:<...>, so
     // whitespace and brackets are rejected as well. (PR #34 F-1)

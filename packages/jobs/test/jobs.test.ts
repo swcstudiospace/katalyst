@@ -203,3 +203,24 @@ describe('fix-forward: in-process regressions', () => {
     expect(errors[0]).toMatchObject({ code: 'drain_limit_exceeded' })
   })
 })
+
+describe('close() honours its deadline (JOB-02)', () => {
+  it('returns once timeoutMs elapses even though a handler never settles', async () => {
+    const queue = createJobQueue()
+    let entered: () => void = () => undefined
+    const started = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    queue.register('hang', () => {
+      entered()
+      return new Promise<void>(() => undefined)
+    })
+    await queue.enqueue('hang', {})
+    void queue.drain()
+    await started
+
+    const startedAt = Date.now()
+    await queue.close({ timeoutMs: 100 })
+    expect(Date.now() - startedAt).toBeLessThan(2000)
+  })
+})

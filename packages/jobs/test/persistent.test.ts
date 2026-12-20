@@ -226,6 +226,26 @@ describe('persistent queue', () => {
     expect((caught as JobError).code).toBe('sqlite_unavailable')
   })
 
+  it('close() returns once timeoutMs elapses even though a handler never settles (JOB-02)', async () => {
+    const queue = createSqliteJobQueue(':memory:')
+    let entered: () => void = () => undefined
+    const started = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    queue.register('hang', () => {
+      entered()
+      return new Promise<void>(() => undefined)
+    })
+    await queue.enqueue('hang', {})
+    void queue.drain()
+    await started
+
+    const startedAt = Date.now()
+    await queue.close({ timeoutMs: 100 })
+    expect(Date.now() - startedAt).toBeLessThan(2000)
+    queue.dispose()
+  })
+
   it('skips unregistered earliest rows and still runs later known jobs', async () => {
     const path = tempDbPath()
     const first = createSqliteJobQueue(path)

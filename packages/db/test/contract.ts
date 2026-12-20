@@ -103,6 +103,43 @@ export function describeDatabaseContract(name: string, makeDb: () => Database): 
       db.close()
     })
 
+    it('refuses unscoped writes and leaves undefined patch keys alone (DB-02, DB-03)', () => {
+      const db = makeDb()
+      const typed = createDb(db)
+      db.exec(users.createSql())
+      typed
+        .insert(users)
+        .valuesMany([
+          { email: 'ada@example.com', name: 'Ada', age: 36 },
+          { email: 'grace@example.com', name: 'Grace', age: 45 },
+        ])
+        .run()
+
+      // A missing tenant/id predicate must not rewrite or empty the table.
+      expect(() => typed.update(users).set({ name: 'X' }).run()).toThrow(/where\(\)/)
+      expect(() => typed.delete(users).run()).toThrow(/where\(\)/)
+      expect(typed.select(users).all()).toHaveLength(2)
+
+      // A partial patch skips undefined; only an explicit null clears a column.
+      typed
+        .update(users)
+        .set({ name: 'Ada L.', age: undefined })
+        .where(eq(users.c.email, 'ada@example.com'))
+        .run()
+      expect(typed.select(users).where(eq(users.c.email, 'ada@example.com')).get()).toMatchObject({
+        name: 'Ada L.',
+        age: 36,
+      })
+      typed.update(users).set({ age: null }).where(eq(users.c.email, 'ada@example.com')).run()
+      expect(typed.select(users).where(eq(users.c.email, 'ada@example.com')).get()?.age).toBeNull()
+
+      // Touching every row is possible, but only on purpose.
+      expect(typed.update(users).set({ name: 'All' }).all().run().changes).toBe(2)
+      expect(typed.delete(users).all().run().changes).toBe(2)
+      expect(typed.select(users).all()).toHaveLength(0)
+      db.close()
+    })
+
     it('counts, tests existence, and filters by list membership', () => {
       const db = makeDb()
       const typed = createDb(db)

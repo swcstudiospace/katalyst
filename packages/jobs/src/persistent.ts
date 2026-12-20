@@ -9,7 +9,7 @@ import type {
   JobQueueOptions,
   QueueStats,
 } from './index'
-import { validateEnqueueOptions } from './index'
+import { settlesWithin, validateEnqueueOptions } from './index'
 
 /**
  * Persistent queue (v0.5.0): the same `JobQueue` surface and
@@ -440,7 +440,9 @@ class SqliteJobQueue implements PersistentJobQueue {
           return
         }
         try {
-          await this.drain()
+          if (!(await settlesWithin(this.drain(), deadline - Date.now()))) {
+            return
+          }
         } catch (error) {
           if (this.#disposed) {
             return
