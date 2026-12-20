@@ -48,14 +48,43 @@ let sharedPool: Pool | null = null
 let sharedRefCount = 0
 let closeTimer: ReturnType<typeof setTimeout> | null = null
 
-/** Create (or return) the shared pool without touching the refcount. */
-export function ensureSharedPool(options?: PoolOptions): Pool {
+/**
+ * Close the shared pool after the grace period if nobody holds it by then.
+ * `drain` lets work already submitted finish: the pool may have been created
+ * by a query that never committed, and that query's job is still running.
+ */
+function armCloseTimer(drain: boolean): void {
   if (closeTimer) {
     clearTimeout(closeTimer)
-    closeTimer = null
   }
+  const pool = sharedPool
+  if (!pool) {
+    closeTimer = null
+    return
+  }
+  closeTimer = setTimeout(() => {
+    closeTimer = null
+    if (sharedRefCount === 0 && sharedPool === pool) {
+      sharedPool = null
+      void pool.close(drain)
+    }
+  }, CLOSE_GRACE_MS)
+}
+
+/**
+ * Create (or return) the shared pool without touching the refcount. A pool
+ * nobody acquires (a Suspense render that never commits, a query that runs
+ * before its component mounts) is still closed after the grace period.
+ */
+export function ensureSharedPool(options?: PoolOptions): Pool {
   if (!sharedPool) {
     sharedPool = createPool(options)
+  }
+  if (sharedRefCount === 0) {
+    armCloseTimer(true)
+  } else if (closeTimer) {
+    clearTimeout(closeTimer)
+    closeTimer = null
   }
   return sharedPool
 }
@@ -64,6 +93,10 @@ export function ensureSharedPool(options?: PoolOptions): Pool {
 export function acquireSharedPool(options?: PoolOptions): Pool {
   const pool = ensureSharedPool(options)
   sharedRefCount++
+  if (closeTimer) {
+    clearTimeout(closeTimer)
+    closeTimer = null
+  }
   return pool
 }
 
@@ -71,14 +104,7 @@ export function acquireSharedPool(options?: PoolOptions): Pool {
 export function releaseSharedPool(): void {
   sharedRefCount = Math.max(0, sharedRefCount - 1)
   if (sharedRefCount === 0 && sharedPool) {
-    const pool = sharedPool
-    closeTimer = setTimeout(() => {
-      closeTimer = null
-      if (sharedRefCount === 0 && sharedPool === pool) {
-        sharedPool = null
-        void pool.close()
-      }
-    }, CLOSE_GRACE_MS)
+    armCloseTimer(false)
   }
 }
 
