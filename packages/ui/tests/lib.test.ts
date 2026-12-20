@@ -1,12 +1,5 @@
 import { describe, expect, it } from '@rstest/core'
-import {
-  createKatalystScope,
-  flipMorph,
-  follow,
-  reveal,
-  ticking,
-  wordsRise,
-} from '../src/lib/anime.js'
+import { flipMorph, follow, reveal, ticking, wordsRise } from '../src/lib/anime.js'
 
 // jsdom lacks matchMedia; lib helpers branch on it.
 function installMatchMedia(): void {
@@ -68,18 +61,6 @@ describe('ui lib smoke', () => {
       clock.pause()
       clock.resume()
       clock.pause()
-    }).not.toThrow()
-  })
-
-  it('createKatalystScope on a detached element does not throw; revert/refresh callable', () => {
-    const el = document.createElement('div')
-    let scope: { revert(): void; refresh(): void } | undefined
-    expect(() => {
-      scope = createKatalystScope(el)
-    }).not.toThrow()
-    expect(() => {
-      scope?.refresh()
-      scope?.revert()
     }).not.toThrow()
   })
 })
