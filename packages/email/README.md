@@ -29,9 +29,15 @@ await mailer.send({ to: 'ada@example.com', subject: 'Hi', text: 'Direct send' })
   SMTP client (EHLO/MAIL/RCPT/DATA, dot-stuffing, RFC 2047
   subjects, multipart/alternative when both bodies exist),
   contract-tested against an in-process SMTP double over a real
-  socket. It targets plain relays: **no STARTTLS, no SMTP AUTH**
-  in this v1 surface — a hardened/provider transport implements
-  the same interface rather than this one pretending.
+  socket. Connection security is explicit: `security: 'starttls'`
+  (submission port 587; fails closed if the server does not offer
+  it) or `'tls'` (implicit TLS, port 465) verify the server
+  certificate, `tlsOptions` passes `ca`/`servername`/`minVersion`
+  to `node:tls`, and `auth: { user, pass }` sends SMTP AUTH (PLAIN,
+  else LOGIN). The default `security: 'none'` is the plain-relay
+  shape for a trusted network, and refuses `auth` rather than send
+  credentials in the clear. Not covered: OAuth2/XOAUTH2, retry on
+  4xx replies, 8BITMIME negotiation.
 - Provider transports (SES/Resend-class) implement `MailTransport`
   and run the shared contract in `test/contract.ts`.
 

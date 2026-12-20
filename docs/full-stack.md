@@ -119,8 +119,9 @@ console.log(count)
 ```
 
 `@swcstudio/email` also ships an SMTP transport
-(`createSmtpTransport`) for plain relays, proven against an
-in-process SMTP double; `@swcstudio/jobs` adds cron schedules
+(`createSmtpTransport`) with STARTTLS, implicit TLS and SMTP AUTH
+(plain relays stay the default), proven against an in-process SMTP
+double over real TLS sockets; `@swcstudio/jobs` adds cron schedules
 (`parseCron`, `queue.schedule`) over the same pump.
 
 ## i18n — `@swcstudio/i18n`

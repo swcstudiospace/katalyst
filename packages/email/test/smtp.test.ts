@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from '@rstest/core'
 import { createMailer, createSmtpTransport, SmtpError } from '../src/index'
-import { type SmtpDouble, startSmtpDouble } from './smtp-double'
+import { createTlsMaterial, type SmtpDouble, startSmtpDouble } from './smtp-double'
 
 let double: SmtpDouble | undefined
 
@@ -127,5 +127,127 @@ describe('smtp transport against the in-process double', () => {
     await expect(
       mailer.send({ to: 'ghost@example.com', subject: 'Hi', text: 'x' }),
     ).rejects.toMatchObject({ code: 550, command: 'RCPT TO' })
+  })
+})
+
+describe('smtp transport security (MAIL-01)', () => {
+  const tlsMaterial = createTlsMaterial()
+  const trust = { ca: tlsMaterial.cert }
+  const message = { to: 'ada@example.com', subject: 'Secure', text: 'over the wire' }
+  const mailer = (transport: ReturnType<typeof createSmtpTransport>) =>
+    createMailer({ transport, from: 'no-reply@katalyst.dev' })
+
+  it('delivers over implicit TLS', async () => {
+    double = await startSmtpDouble({ implicitTls: tlsMaterial })
+    const sent = await mailer(
+      createSmtpTransport({
+        host: '127.0.0.1',
+        port: double.port,
+        security: 'tls',
+        tlsOptions: trust,
+      }),
+    ).send(message)
+    expect(sent.id).toBe('double-1')
+    expect(double.received[0]?.tls).toBe(true)
+  })
+
+  it('upgrades with STARTTLS before sending the envelope', async () => {
+    double = await startSmtpDouble({ startTls: tlsMaterial })
+    await mailer(
+      createSmtpTransport({
+        host: '127.0.0.1',
+        port: double.port,
+        security: 'starttls',
+        tlsOptions: trust,
+      }),
+    ).send(message)
+    expect(double.received[0]?.tls).toBe(true)
+    expect(double.commands.indexOf('STARTTLS')).toBeLessThan(
+      double.commands.findIndex((c) => c.startsWith('MAIL FROM')),
+    )
+  })
+
+  it('refuses to continue in plaintext when STARTTLS is not offered', async () => {
+    double = await startSmtpDouble()
+    await expect(
+      mailer(
+        createSmtpTransport({ host: '127.0.0.1', port: double.port, security: 'starttls' }),
+      ).send(message),
+    ).rejects.toMatchObject({ name: 'SmtpError', command: 'STARTTLS' })
+    expect(double.commands.some((c) => c.startsWith('MAIL FROM'))).toBe(false)
+    expect(double.received).toHaveLength(0)
+  })
+
+  it('rejects a server certificate the client does not trust', async () => {
+    double = await startSmtpDouble({ implicitTls: tlsMaterial })
+    await expect(
+      mailer(createSmtpTransport({ host: '127.0.0.1', port: double.port, security: 'tls' })).send(
+        message,
+      ),
+    ).rejects.toMatchObject({ name: 'SmtpError', command: 'CONNECT' })
+    expect(double.received).toHaveLength(0)
+  })
+
+  it('authenticates with AUTH PLAIN after the TLS upgrade', async () => {
+    double = await startSmtpDouble({
+      startTls: tlsMaterial,
+      auth: { user: 'ada', pass: 'correct horse' },
+    })
+    await mailer(
+      createSmtpTransport({
+        host: '127.0.0.1',
+        port: double.port,
+        security: 'starttls',
+        tlsOptions: trust,
+        auth: { user: 'ada', pass: 'correct horse' },
+      }),
+    ).send(message)
+    expect(double.received[0]?.authUser).toBe('ada')
+  })
+
+  it('falls back to AUTH LOGIN when PLAIN is not offered', async () => {
+    double = await startSmtpDouble({
+      implicitTls: tlsMaterial,
+      auth: { user: 'ada', pass: 'correct horse', mechanisms: ['LOGIN'] },
+    })
+    await mailer(
+      createSmtpTransport({
+        host: '127.0.0.1',
+        port: double.port,
+        security: 'tls',
+        tlsOptions: trust,
+        auth: { user: 'ada', pass: 'correct horse' },
+      }),
+    ).send(message)
+    expect(double.received[0]?.authUser).toBe('ada')
+  })
+
+  it('surfaces a rejected password as an AUTH error and sends nothing', async () => {
+    double = await startSmtpDouble({
+      implicitTls: tlsMaterial,
+      auth: { user: 'ada', pass: 'correct horse' },
+    })
+    await expect(
+      mailer(
+        createSmtpTransport({
+          host: '127.0.0.1',
+          port: double.port,
+          security: 'tls',
+          tlsOptions: trust,
+          auth: { user: 'ada', pass: 'wrong' },
+        }),
+      ).send(message),
+    ).rejects.toMatchObject({ name: 'SmtpError', command: 'AUTH', code: 535 })
+    expect(double.received).toHaveLength(0)
+  })
+
+  it('refuses credentials over a plaintext connection', () => {
+    expect(() =>
+      createSmtpTransport({
+        host: '127.0.0.1',
+        port: 25,
+        auth: { user: 'ada', pass: 'correct horse' },
+      }),
+    ).toThrow(/plaintext/)
   })
 })
