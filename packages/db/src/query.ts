@@ -443,6 +443,10 @@ export function selectStatement(table: TableDef, spec: SelectSpec = {}): Stateme
   }
   if (spec.limit !== undefined) {
     sql += ` LIMIT ${assertCount(spec.limit, 'limit')}`
+  } else if (spec.offset !== undefined) {
+    // SQLite rejects OFFSET without LIMIT; Postgres accepts either. The largest
+    // signed 64-bit integer means "no limit" on both.
+    sql += ' LIMIT 9223372036854775807'
   }
   if (spec.offset !== undefined) {
     sql += ` OFFSET ${assertCount(spec.offset, 'offset')}`

@@ -387,3 +387,26 @@ describe('oidc verifier', () => {
     ).rejects.toMatchObject({ code: 'oidc_discovery_failed' })
   })
 })
+
+describe('default fetch (AUTH-03)', () => {
+  it('never follows redirects: issuer and JWKS URLs were validated as https', async () => {
+    const seen: Array<unknown> = []
+    const original = globalThis.fetch
+    globalThis.fetch = ((url: string, init?: { redirect?: string }) => {
+      seen.push(init?.redirect)
+      return fakeFetch(String(url))
+    }) as unknown as typeof fetch
+    try {
+      const noFetchOption = createOidcVerifier({
+        issuer: ISSUER,
+        audience: AUDIENCE,
+        now: () => NOW,
+      })
+      await noFetchOption.verifyIdToken(makeToken(validClaims()))
+    } finally {
+      globalThis.fetch = original
+    }
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.every((redirect) => redirect === 'error')).toBe(true)
+  })
+})

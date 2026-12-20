@@ -49,6 +49,36 @@ describe('capability URL expiry (shared clock)', () => {
   })
 })
 
+describe('capability URL ttl validation (STOR-07)', () => {
+  it('rejects a ttl that is not a positive finite number', async () => {
+    const adapters = [
+      createMemoryStorage({ capabilitySecret: 's3cret' }),
+      createDiskStorage({ root: join(diskRoot, 'ttl'), capabilitySecret: 's3cret' }),
+    ]
+    for (const storage of adapters) {
+      for (const expiresInMs of [Number.NaN, -1, 0, Number.POSITIVE_INFINITY]) {
+        await expect(storage.capabilityUrl('a.txt', { expiresInMs })).rejects.toThrow(RangeError)
+      }
+    }
+  })
+})
+
+describe('disk adapter concurrent writes (STOR-01)', () => {
+  it('concurrent puts to one key leave one intact object and no temp files', async () => {
+    const root = join(diskRoot, 'concurrent')
+    const storage = createDiskStorage({ root })
+    const payloads = Array.from({ length: 24 }, (_, i) =>
+      new TextEncoder().encode(`${String(i).padStart(2, '0')}:${'x'.repeat(4096)}`),
+    )
+    await Promise.all(payloads.map((bytes) => storage.put('shared/key.txt', bytes)))
+    const stored = await storage.get('shared/key.txt')
+    expect(
+      payloads.some((bytes) => Buffer.from(bytes).equals(Buffer.from(stored as Uint8Array))),
+    ).toBe(true)
+    expect(readdirSync(join(root, 'shared')).filter((name) => name.includes('.tmp-'))).toEqual([])
+  })
+})
+
 describe('disk adapter sandbox', () => {
   it('keeps every object under the root and hides sidecars from listings', async () => {
     const root = join(diskRoot, 'sandbox')

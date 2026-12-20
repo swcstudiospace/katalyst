@@ -140,6 +140,29 @@ export function describeDatabaseContract(name: string, makeDb: () => Database): 
       db.close()
     })
 
+    it('offset works without a limit on every dialect (DB-04)', () => {
+      const db = makeDb()
+      const typed = createDb(db)
+      db.exec(users.createSql())
+      typed
+        .insert(users)
+        .valuesMany([
+          { email: 'a@example.com', name: 'A' },
+          { email: 'b@example.com', name: 'B' },
+          { email: 'c@example.com', name: 'C' },
+        ])
+        .run()
+      expect(
+        typed
+          .select(users)
+          .orderBy(users.c.name, 'asc')
+          .offset(1)
+          .all()
+          .map((row) => row.name),
+      ).toEqual(['B', 'C'])
+      db.close()
+    })
+
     it('counts, tests existence, and filters by list membership', () => {
       const db = makeDb()
       const typed = createDb(db)
