@@ -1,7 +1,7 @@
 import { InvalidCredentialsError } from '@swcstudio/auth'
 import { issuePath, validate } from '@swcstudio/validation'
 import { createFileRoute } from '@tanstack/react-router'
-import { getAuthService, sessionCookieHeader } from '../../auth'
+import { cookieIsSecure, getAuthService, sessionCookieHeader } from '../../auth'
 import { signInSchema } from '../../auth-schema'
 
 /**
@@ -42,7 +42,15 @@ export const Route = createFileRoute('/api/sign-in')({
           const { user, session } = await auth.signIn(parsed.data)
           return Response.json(
             { user },
-            { headers: { 'set-cookie': sessionCookieHeader(session.token, session.expiresAt) } },
+            {
+              headers: {
+                'set-cookie': sessionCookieHeader(
+                  session.token,
+                  session.expiresAt,
+                  cookieIsSecure(request),
+                ),
+              },
+            },
           )
         } catch (error) {
           if (error instanceof InvalidCredentialsError) {

@@ -1,5 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { clearedSessionCookieHeader, getServices, sessionTokenFromRequest } from '../../services'
+import {
+  clearedSessionCookieHeader,
+  cookieIsSecure,
+  getServices,
+  sessionTokenFromRequest,
+} from '../../services'
 
 /** Sign-out: revoke the session server-side and clear the cookie. Idempotent. */
 export const Route = createFileRoute('/api/sign-out')({
@@ -13,7 +18,7 @@ export const Route = createFileRoute('/api/sign-out')({
         }
         return Response.json(
           { signedOut: true },
-          { headers: { 'set-cookie': clearedSessionCookieHeader() } },
+          { headers: { 'set-cookie': clearedSessionCookieHeader(cookieIsSecure(request)) } },
         )
       },
     },

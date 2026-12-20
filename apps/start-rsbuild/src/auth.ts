@@ -58,17 +58,41 @@ export function readSessionToken(request: Request): string | null {
     }
     if (part.slice(0, eq).trim() === SESSION_COOKIE) {
       const value = part.slice(eq + 1).trim()
-      return value === '' ? null : decodeURIComponent(value)
+      if (value === '') {
+        return null
+      }
+      try {
+        return decodeURIComponent(value)
+      } catch {
+        // A malformed percent-escape is a bad cookie, not a server error.
+        return null
+      }
     }
   }
   return null
 }
 
-export function sessionCookieHeader(token: string, expiresAt: Date): string {
-  const maxAge = Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000))
-  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAge}`
+/**
+ * Whether cookies set for `request` carry `Secure`: on https, or in production
+ * (where the host is expected to terminate TLS). The same predicate as the CSRF
+ * cookie in middleware.ts and the HSTS header in security-headers.ts.
+ */
+export function cookieIsSecure(request?: Request): boolean {
+  return (
+    (request !== undefined && new URL(request.url).protocol === 'https:') ||
+    process.env.NODE_ENV === 'production'
+  )
 }
 
-export function clearedSessionCookieHeader(): string {
-  return `${SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`
+export function sessionCookieHeader(
+  token: string,
+  expiresAt: Date,
+  secure = cookieIsSecure(),
+): string {
+  const maxAge = Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000))
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`
+}
+
+export function clearedSessionCookieHeader(secure = cookieIsSecure()): string {
+  return `${SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`
 }

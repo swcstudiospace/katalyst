@@ -68,18 +68,38 @@ export function sessionTokenFromRequest(request: Request): string | undefined {
   for (const part of cookie.split(';')) {
     const [name, ...rest] = part.trim().split('=')
     if (name === SESSION_COOKIE) {
-      return decodeURIComponent(rest.join('='))
+      try {
+        return decodeURIComponent(rest.join('='))
+      } catch {
+        // A malformed percent-escape is a bad cookie, not a server error.
+        return undefined
+      }
     }
   }
   return undefined
 }
 
-export function sessionCookieHeader(token: string, expiresAt: Date): string {
-  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Expires=${expiresAt.toUTCString()}`
+/**
+ * Whether cookies set for `request` carry `Secure`: on https, or in production
+ * (where the host is expected to terminate TLS).
+ */
+export function cookieIsSecure(request?: Request): boolean {
+  return (
+    (request !== undefined && new URL(request.url).protocol === 'https:') ||
+    process.env.NODE_ENV === 'production'
+  )
 }
 
-export function clearedSessionCookieHeader(): string {
-  return `${SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`
+export function sessionCookieHeader(
+  token: string,
+  expiresAt: Date,
+  secure = cookieIsSecure(),
+): string {
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Expires=${expiresAt.toUTCString()}${secure ? '; Secure' : ''}`
+}
+
+export function clearedSessionCookieHeader(secure = cookieIsSecure()): string {
+  return `${SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`
 }
 
 /** The authenticated user for a request, or null — the one auth check every protected surface uses. */
