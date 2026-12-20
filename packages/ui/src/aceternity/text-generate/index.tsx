@@ -22,12 +22,15 @@ export function TextGenerate({ text, className, as = 'p' }: TextGenerateProps) {
   const Tag = as
   const scopeRef = useRef<HTMLSpanElement | null>(null)
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `text` keys the scope element below, so the animation must restart with it
   useEffect(() => {
     const scope = scopeRef.current
     if (!scope) return
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    wordsRise(scope)
-  }, [])
+    // `wordsRise` hands back its teardown; running it reverts the split on
+    // unmount, under StrictMode, and before a new `text` is animated.
+    return wordsRise(scope)
+  }, [text])
 
   const words = text.split(/\s+/).filter(Boolean)
   // Offset-derived keys: stable for the same text, unique for repeated words.

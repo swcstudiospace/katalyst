@@ -88,8 +88,8 @@ fresh against the lib helpers.
 - Licence: MIT (github.com/magicuidotdev/magicui).
 - Ported: typewriter reveal with per-character stagger, start delay, loop
   and cursor variants.
-- Changed: character stepping scheduled through `createKatalystScope()`
-  (reverts cleanly on unmount/resize) instead of ad-hoc timeouts; respects
+- Changed: character stepping scheduled through anime.js timers (reverted
+  on unmount) instead of ad-hoc timeouts; respects
   reduced-motion by rendering the full string instantly.
 - framer-motion removable: upstream used `useInView` + per-letter variants;
   an in-view `onScroll` trigger plus staggered opacity covers it — no spring
@@ -115,7 +115,7 @@ fresh against the lib helpers.
 - Ported: word-by-word opacity reveal on scroll into view, filter-blur
   variant omitted by default.
 - Changed: built directly on `wordsRise()` (splitText words, stagger 70,
-  onScroll sync 0.45) inside a `createKatalystScope()`; blur kept off per
+  onScroll sync 0.45), reverted on unmount; blur kept off per
   the paint-cost rule.
 - framer-motion removable: upstream used `useInView` + staggered variants;
   an onScroll trigger with stagger covers the identical effect — word reveal

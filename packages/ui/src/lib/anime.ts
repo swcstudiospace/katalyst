@@ -1,7 +1,7 @@
 /**
  * @swcstudio/ui — shared anime.js v4 motion helpers.
  *
- * Every ported component drives its motion through these six functions
+ * Every ported component drives its motion through these helper functions
  * instead of framer-motion. Patterns follow the motion-playbook:
  * field guide (docs/03-animejs-v4.md) and recipes (docs/08-recipes.md).
  *
@@ -21,7 +21,6 @@
 import {
   animate,
   createAnimatable,
-  createScope,
   createTimer,
   engine,
   onScroll,
@@ -29,47 +28,6 @@ import {
   stagger,
   type TextSplitter,
 } from 'animejs'
-
-/**
- * Owns every anime.js instance under `el`. The scope setup branches on the
- * `reduce` media query (reduced-motion runs layout only, no tweens), and a
- * debounced resize listener calls `refresh()` only when the viewport width
- * actually changed (mobile URL bars fire height-only resizes constantly).
- */
-export function createKatalystScope(el: HTMLElement | SVGElement): {
-  revert(): void
-  refresh(): void
-} {
-  const scope = createScope({
-    root: el,
-    mediaQueries: { reduce: '(prefers-reduced-motion: reduce)' },
-  }).add((self) => {
-    if (self?.matches.reduce) return
-  })
-
-  let width = window.innerWidth
-  let timer = 0
-  const onResize = () => {
-    window.clearTimeout(timer)
-    timer = window.setTimeout(() => {
-      if (Math.abs(window.innerWidth - width) < 2) return
-      width = window.innerWidth
-      scope.refresh()
-    }, 220)
-  }
-  window.addEventListener('resize', onResize)
-
-  return {
-    revert() {
-      window.removeEventListener('resize', onResize)
-      window.clearTimeout(timer)
-      scope.revert()
-    },
-    refresh() {
-      scope.refresh()
-    },
-  }
-}
 
 /**
  * Scroll-scrubbed pass-through: the block fades/slides in as it enters
@@ -107,9 +65,9 @@ export function reveal(el: Element, opts?: { hold?: number }): ReturnType<typeof
 
 /**
  * Headline words rising from below a clipping line, reading order, scrubbed
- * with the scroll at 0.45 smoothing. Wraps words via splitText; call
- * `split.revert` semantics aside, teardown is owned by the enclosing
- * createKatalystScope.
+ * with the scroll at 0.45 smoothing. Wraps words via splitText. Returns a
+ * cleanup that reverts the animation and the split; callers must run it on
+ * unmount.
  */
 export function wordsRise(el: Element): () => void {
   let split: TextSplitter
