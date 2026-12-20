@@ -155,11 +155,16 @@ class Verifier implements OidcVerifier {
     this.#fetch =
       options.fetch ??
       ((async (url: string, init?: { signal?: AbortSignal }) =>
+        // `redirect: 'error'`: the issuer and JWKS URLs were validated as https,
+        // so a redirect to http or an internal host must fail, not be followed.
         (
           globalThis as unknown as {
-            fetch: (u: string, i?: { signal?: AbortSignal }) => ReturnType<OidcFetch>
+            fetch: (
+              u: string,
+              i?: { signal?: AbortSignal; redirect?: 'error' },
+            ) => ReturnType<OidcFetch>
           }
-        ).fetch(url, init)) as OidcFetch)
+        ).fetch(url, { ...init, redirect: 'error' })) as OidcFetch)
     this.#fetchTimeoutMs =
       options.fetchTimeoutMs !== undefined && options.fetchTimeoutMs > 0
         ? options.fetchTimeoutMs

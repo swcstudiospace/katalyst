@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import {
@@ -76,7 +77,8 @@ export function createDiskStorage(options: DiskStorageOptions): StorageAdapter {
       const path = pathFor(key)
       const bytes = toBytes(data)
       await mkdir(dirname(path), { recursive: true })
-      const temp = `${path}.tmp-${process.pid}-${Date.now()}`
+      // A random suffix: two concurrent puts to one key must never share a temp file.
+      const temp = `${path}.tmp-${process.pid}-${randomUUID()}`
       await writeFile(temp, bytes)
       await rename(temp, path)
       const sidecar: Sidecar = { contentType: putOptions?.contentType ?? null }
@@ -132,9 +134,10 @@ export function createDiskStorage(options: DiskStorageOptions): StorageAdapter {
       return keys
     },
     stat: statKey,
-    capabilityUrl(key, urlOptions?: { expiresInMs?: number }): Promise<string | null> {
+    // async: a bad key or ttl rejects, as in every other adapter method.
+    async capabilityUrl(key, urlOptions?: { expiresInMs?: number }): Promise<string | null> {
       assertValidKey(key)
-      return Promise.resolve(signer.sign(key, urlOptions?.expiresInMs))
+      return signer.sign(key, urlOptions?.expiresInMs)
     },
     verifyCapabilityUrl(url): Promise<{ key: string } | null> {
       return Promise.resolve(signer.verify(url))

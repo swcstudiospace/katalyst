@@ -108,6 +108,9 @@ export class CapabilitySigner {
     if (!this.enabled) {
       return null
     }
+    if (!Number.isFinite(expiresInMs) || expiresInMs <= 0) {
+      throw new RangeError('expiresInMs must be a positive, finite number of milliseconds')
+    }
     const exp = this.#now().getTime() + expiresInMs
     const sig = this.#signature(key, exp)
     const encoded = Buffer.from(key, 'utf8').toString('base64url')
