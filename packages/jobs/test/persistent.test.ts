@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from '@rstest/core'
-import { createSqliteJobQueue } from '../src/index'
+import { createSqliteJobQueue, JobError } from '../src/index'
 import { createFakeClock, describeJobsContract } from './contract'
 
 /**
@@ -165,6 +165,65 @@ describe('persistent queue', () => {
     await reopened.drain()
     expect(seen).toEqual([true])
     reopened.dispose()
+  })
+
+  it('dead-letters a poison job whose claimants all die mid-handler, never running it again', async () => {
+    const path = tempDbPath()
+    let now = 1_000_000
+    const clock = { now: () => now }
+
+    // Two claimants (maxAttempts 2) each enter the handler and die before
+    // recording an outcome, as a process-killing job does.
+    for (let claimant = 1; claimant <= 2; claimant += 1) {
+      const queue = createSqliteJobQueue(path, { clock })
+      let entered: () => void = () => undefined
+      const started = new Promise<void>((resolve) => {
+        entered = resolve
+      })
+      queue.register('poison', () => {
+        entered()
+        return new Promise<void>(() => undefined)
+      })
+      if (claimant === 1) {
+        await queue.enqueue('poison', { n: 1 }, { maxAttempts: 2 })
+      }
+      void queue.drain()
+      await started
+      queue.dispose()
+      now += 31_000 // the 30 s claim lease lapses
+    }
+
+    const survivor = createSqliteJobQueue(path, { clock })
+    let runs = 0
+    survivor.register('poison', () => {
+      runs += 1
+    })
+    await survivor.drain()
+    expect(runs).toBe(0)
+    expect(survivor.deadLetters()).toHaveLength(1)
+    expect(survivor.deadLetters()[0]).toMatchObject({
+      name: 'poison',
+      attempts: 2,
+      error: { name: 'LeaseExpired' },
+    })
+    expect(survivor.stats()).toMatchObject({ deadLettered: 1, due: 0, waiting: 0 })
+    survivor.dispose()
+  })
+
+  it('opening a queue without node:sqlite fails with sqlite_unavailable (DB-01)', () => {
+    const original = process.getBuiltinModule
+    process.getBuiltinModule = ((id: string) =>
+      id === 'node:sqlite' ? undefined : original(id)) as typeof process.getBuiltinModule
+    let caught: unknown
+    try {
+      createSqliteJobQueue(':memory:')
+    } catch (error) {
+      caught = error
+    } finally {
+      process.getBuiltinModule = original
+    }
+    expect(caught).toBeInstanceOf(JobError)
+    expect((caught as JobError).code).toBe('sqlite_unavailable')
   })
 
   it('skips unregistered earliest rows and still runs later known jobs', async () => {
