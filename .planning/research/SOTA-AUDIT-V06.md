@@ -4,7 +4,7 @@
 - Scope ruling (HITL, Ove, 2026-12-19): **whole monorepo sweep**.
 - Method: six independent read-only scout sweeps (packages A/B/C/D, apps, cross-cutting).
   Scout subagents hit a host tool-policy limit mid-run and delivered their findings as final reports; the orchestrator verified every finding it fixed against the source and tests before landing a fix. Findings marked `[INFERENCE]` in the scout text rest on library-behaviour inference unless noted fixed.
-- Totals: **183 findings** — 26 High, 80 Medium, 77 Low. **16 fixed** in PR #50 (with regression tests); remaining High/Medium findings are deferred to Linear **SPE-52314** (backlog); Lows are accepted-with-reason.
+- Totals: **183 findings** — 26 High, 80 Medium, 77 Low. **16 fixed** in PR #50 (with regression tests) and **all 10 deferred High findings fixed** in v0.7.0 Phase 7 (PRs #54, #56, #57, #58, #59, #60); the 80 Medium findings remain in Linear **SPE-52314** (backlog); Lows are accepted-with-reason.
 - Fixes landed in this programme (incl. Wave 4 field findings discovered by the browser proof): PRs #46, #47, #48, #49, #50.
 
 ## Disposition summary
@@ -12,7 +12,8 @@
 | Disposition | Count |
 | --- | ---: |
 | FIXED (PR #50, with regression tests) | 16 |
-| ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (High) | 10 |
+| FIXED (v0.7.0 Phase 7, PRs #54, #56, #57, #58, #59, #60, with tests/proofs) | 10 |
+| ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (High) | 0 |
 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium) | 80 |
 | ACCEPT-WITH-REASON — Low-severity hygiene | 77 |
 
@@ -38,6 +39,21 @@
 | F3 | Medium | CI | build job runs root `pnpm check` |
 | F4 | Medium | turbo | `globalDependencies`: biome.json, pnpm-lock.yaml, turbo.json |
 | F5 | Medium | CI | workflow `permissions: contents: read`, concurrency cancel-in-progress, 30-min job timeouts (SHA pins noted below) |
+
+### v0.7.0 Phase 7 — the ten deferred High findings
+
+| ID | PR | Fix |
+| --- | --- | --- |
+| DB-01 | #57 | `node:sqlite` resolved through `process.getBuiltinModule` when a database/queue is opened, not at import; `sqlite_unavailable` error; dist imports with `--no-experimental-sqlite` |
+| JOB-01 | #57 | attempts counted in the claiming transaction; exhausted rows dead-letter (`LeaseExpired`) on next claim; a live claimant whose recording fails refunds its attempt; poison-job test |
+| CACHE-01 | #58 | sliding `indexTtlMs` PEXPIRE on LRU/expiry/tag indexes; opt-in stable `instanceId` keeps the bound across restarts; leak and restart tests |
+| MAIL-01 | #60 | `security: none|starttls|tls`, `auth` (PLAIN, LOGIN), `tlsOptions`; STARTTLS fails closed; auth refused over plaintext; 8 tests over real TLS sockets |
+| UI-01 | #59 | `trackPointer(container, layer)`; pointer listeners on the container; behaviour test (fails on old source) |
+| UI-02 | #59 | items keyed by pass + position; identity WeakMap deleted; re-render test (fails on old source) |
+| S1 | #54 | per-request CSP nonce (`ssr.nonce` + `script-src 'nonce-…'`); headless Chromium: 0 CSP violations vs 3 + pageerror on the old policy |
+| S2 | #54 | `./src/security-headers.ts` explicit extension; `node --experimental-strip-types server.ts` boots, `/api/health` 200 |
+| S3 | #54 | outbox off by default (404), signed-in only (401), scoped to the caller's own mail; http-proof asserts 401 anonymous, 200 with session |
+| F1 | #56 | `rust` CI job: `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (33 tests) |
 
 ### Wave 4 field findings fixed while proving the redesign (PRs #46–#49)
 
@@ -90,7 +106,7 @@
 ### Scout 2 — packages/db, auth, jobs, cache, storage, email — 45 findings (4 High, 21 Medium, 20 Low)
 | ID | Severity | Summary | Disposition |
 | --- | --- | --- | --- |
-| DB-01 | High | packages/db/src/index.ts:108, packages/jobs/src/index.ts:6, packages/db/src/sqlite.ts:1, packages/jobs/src/persistent.ts:1 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (High; needs a design/API change beyond v0.6; recorded, not silently accepted) |
+| DB-01 | High | packages/db/src/index.ts:108, packages/jobs/src/index.ts:6, packages/db/src/sqlite.ts:1, packages/jobs/src/persistent.ts:1 | FIXED — #57 (v0.7.0 Phase 7) |
 | DB-02 | Medium | packages/db/src/query.ts:496-523 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | DB-03 | Medium | packages/db/src/query.ts:501-508 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | DB-04 | Medium | packages/db/src/query.ts:444-449 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
@@ -109,13 +125,13 @@
 | AUTH-05 | Low | packages/auth/src/passwords.ts:33-36,64-102 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | AUTH-06 | Low | packages/auth/src/memory.ts:40-66 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | AUTH-07 | Low | packages/auth/test/contract.ts:33 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
-| JOB-01 | High | packages/jobs/src/persistent.ts:54,641-690,788-791 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (High; needs a design/API change beyond v0.6; recorded, not silently accepted) |
+| JOB-01 | High | packages/jobs/src/persistent.ts:54,641-690,788-791 | FIXED — #57 (v0.7.0 Phase 7) |
 | JOB-02 | Medium | packages/jobs/src/index.ts:308-334, packages/jobs/src/persistent.ts:403-466 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | JOB-03 | Medium | packages/jobs/src/cron.ts:93-122,137-153 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | JOB-04 | Low | packages/jobs/src/index.ts:404-411,462; packages/jobs/src/persistent.ts:790 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | JOB-05 | Low | packages/jobs/src/persistent.ts:12-45,1 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | JOB-06 | Low | packages/jobs/test/jobs.test.ts:101-112,197-199; packages/jobs/test/persistent.test.ts:216-218,543-545,561; packages/jobs/test/con | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
-| CACHE-01 | High | packages/cache/src/redis.ts:205-208,222-223,234-245,658-676,1173 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (High; needs a design/API change beyond v0.6; recorded, not silently accepted) |
+| CACHE-01 | High | packages/cache/src/redis.ts:205-208,222-223,234-245,658-676,1173 | FIXED — #58 (v0.7.0 Phase 7) |
 | CACHE-02 | Medium | packages/cache/src/redis.ts:495-496,636-676,1089-1138 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | CACHE-03 | Medium | packages/cache/src/redis.ts:805-866 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | CACHE-04 | Medium | packages/cache/src/redis.ts:1197-1760 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
@@ -129,7 +145,7 @@
 | STOR-05 | Low | packages/storage/src/memory.ts:30-48 vs packages/storage/src/disk.ts:87-93 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | STOR-06 | Low | packages/storage/src/disk.ts:37-44 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | STOR-07 | Low | packages/storage/src/index.ts:98-115 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
-| MAIL-01 | High | packages/email/src/smtp.ts:1-12,223-261 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (High; needs a design/API change beyond v0.6; recorded, not silently accepted) |
+| MAIL-01 | High | packages/email/src/smtp.ts:1-12,223-261 | FIXED — #60 (v0.7.0 Phase 7) |
 | MAIL-02 | Medium | packages/email/src/smtp.ts:79-84,161-201 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | MAIL-03 | Medium | packages/email/src/smtp.ts:149-160,170-172 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | MAIL-04 | Low | packages/email/src/index.ts:74-102 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
@@ -157,8 +173,8 @@
 ### Scout 4 — packages/ui, scene, brand, create-katalyst — 37 findings (2 High, 19 Medium, 16 Low)
 | ID | Severity | Summary | Disposition |
 | --- | --- | --- | --- |
-| UI-01 | High | — ui/src/aceternity/spotlight/index.tsx:26-35, ui/src/lib/anime.ts:209-235, spotlight/styles.css:25 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (High; needs a design/API change beyond v0.6; recorded, not silently accepted) |
-| UI-02 | High | — ui/src/magic/marquee/index.tsx:35-53,93-106 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (High; needs a design/API change beyond v0.6; recorded, not silently accepted) |
+| UI-01 | High | — ui/src/aceternity/spotlight/index.tsx:26-35, ui/src/lib/anime.ts:209-235, spotlight/styles.css:25 | FIXED — #59 (v0.7.0 Phase 7) |
+| UI-02 | High | — ui/src/magic/marquee/index.tsx:35-53,93-106 | FIXED — #59 (v0.7.0 Phase 7) |
 | UI-04 | Medium | — ui/src/aceternity/text-generate/index.tsx:25-30,44 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | UI-05 | Medium | — ui/src/magic/typing/index.tsx:46-54,62-67 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | UI-06 | Medium | — ui/src/aceternity/text-generate/index.tsx:43 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
@@ -198,9 +214,9 @@
 ### Scout 5 — apps/marketing, example, start-rsbuild, reference — 38 findings (3 High, 13 Medium, 22 Low)
 | ID | Severity | Summary | Disposition |
 | --- | --- | --- | --- |
-| S1 | High | CSP likely blocks TanStack Start's inline hydration script (start-rsbuild) | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (High; needs a design/API change beyond v0.6; recorded, not silently accepted) |
-| S2 | High | host.ts has an extensionless import under node --experimental-strip-types | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (High; needs a design/API change beyond v0.6; recorded, not silently accepted) |
-| S3 | High | Reference app's /api/outbox is unauthenticated and leaks emails | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (High; needs a design/API change beyond v0.6; recorded, not silently accepted) |
+| S1 | High | CSP likely blocks TanStack Start's inline hydration script (start-rsbuild) | FIXED — #54 (v0.7.0 Phase 7) |
+| S2 | High | host.ts has an extensionless import under node --experimental-strip-types | FIXED — #54 (v0.7.0 Phase 7) |
+| S3 | High | Reference app's /api/outbox is unauthenticated and leaks emails | FIXED — #54 (v0.7.0 Phase 7) |
 | S4 | Medium | Reference has no CSRF, rate limit or security headers | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | S5 | Medium | Session cookies never carry Secure | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | S6 | Medium | Upload routes are unauthenticated, overwrite by filename, and buffer before limiting | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
@@ -240,7 +256,7 @@
 ### Scout 6 — cross-cutting: CI, infra, docs, tools, scripts, root config — 25 findings (1 High, 10 Medium, 14 Low)
 | ID | Severity | Summary | Disposition |
 | --- | --- | --- | --- |
-| F1 | High | .github/workflows/ci.yml:28-39,57-65, packages/multithreading/package.json:41-49 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (High; needs a design/API change beyond v0.6; recorded, not silently accepted) |
+| F1 | High | .github/workflows/ci.yml:28-39,57-65, packages/multithreading/package.json:41-49 | FIXED — #56 (v0.7.0 Phase 7) |
 | F6 | Medium | ci.yml:28-31,57-60,99-102 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | F7 | Medium | ci.yml:57 vs packages/multithreading/Cargo.toml:8 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | F8 | Medium | README.md:156-163,166-168,174-176 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
