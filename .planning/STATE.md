@@ -912,3 +912,8 @@ SPE-51279 (subs SPE-52117, SPE-52118, SPE-52119); Phase 5 SPE-52112
 - Mediums fixed in PRs #62 (M-07, M-08, R-06), #63 (A-07 partial, A-09), #64 (DB-02, DB-03, JOB-02, MAIL-03), #65 (S5, S7), #66 (UI-04, UI-12). Merged on green CI under a standing owner waiver (HITL 2026-12-20) while every review leg fails (Claude credits exhausted).
 - Open: 67 Mediums, UI-03 (High per scout text; needs visual verification), re-review of the waived PRs once Muse capacity returns. Notion workspace is read-only (payment failed); Linear is current.
 
+## Current position - 2026-12-20 (v0.7.0: F2 licence + 16 Mediums fixed)
+
+- F2 (High, scout 6): PR #68 merged `88ed1b1`: AGPL-3.0-only LICENSE (owner decision), licence/repository in 18 manifests, licence guard in CI.
+- Mediums: PR #69 (DB-04, AUTH-03, STOR-01, STOR-07) and #70 (R-01) merged under the standing waiver. Open: 63 Mediums, UI-03 (High per scout text), re-review of the waived PRs.
+

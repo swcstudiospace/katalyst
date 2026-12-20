@@ -4,7 +4,7 @@
 - Scope ruling (HITL, Ove, 2026-12-19): **whole monorepo sweep**.
 - Method: six independent read-only scout sweeps (packages A/B/C/D, apps, cross-cutting).
   Scout subagents hit a host tool-policy limit mid-run and delivered their findings as final reports; the orchestrator verified every finding it fixed against the source and tests before landing a fix. Findings marked `[INFERENCE]` in the scout text rest on library-behaviour inference unless noted fixed.
-- Totals: **183 findings** — 26 High, 80 Medium, 77 Low. **16 fixed** in PR #50 (with regression tests) and **all 10 deferred High findings fixed** in v0.7.0 Phase 7 (PRs #54, #56, #57, #58, #59, #60); 12 Medium findings are fixed (PRs #62-#66), 1 is partly fixed, and the other 67 remain in Linear **SPE-52314** (backlog). UI-03 is rated High in the scout 4 text (the inventory above lists it without a severity); it is open; Lows are accepted-with-reason.
+- Totals: **183 findings** — 26 High, 80 Medium, 77 Low. **16 fixed** in PR #50 (with regression tests) and **all 10 deferred High findings fixed** in v0.7.0 Phase 7 (PRs #54, #56, #57, #58, #59, #60); 16 Medium findings are fixed (PRs #62-#66, #69, #70), 1 is partly fixed, and the other 63 remain in Linear **SPE-52314** (backlog). UI-03 is rated High in the scout 4 text (the inventory above lists it without a severity); it is open; Lows are accepted-with-reason.
 - Fixes landed in this programme (incl. Wave 4 field findings discovered by the browser proof): PRs #46, #47, #48, #49, #50.
 
 ## Disposition summary
@@ -14,10 +14,11 @@
 | FIXED (PR #50, with regression tests) | 16 |
 | FIXED (v0.7.0 Phase 7, PRs #54, #56, #57, #58, #59, #60, with tests/proofs) | 10 |
 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (High) | 0 |
-| FIXED (v0.7.0 Phase 7: PRs #62-#66) | 12 |
+| FIXED (v0.7.0 Phase 7: PRs #62-#66, #69, #70) | 16 |
 | PARTIAL (A-07) | 1 |
-| ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium) | 67 |
-| ACCEPT-WITH-REASON — Low-severity hygiene | 77 |
+| ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium) | 63 |
+| FIXED — Low (STOR-07, #69) | 1 |
+| ACCEPT-WITH-REASON — Low-severity hygiene | 76 |
 
 ## Fixes landed
 
@@ -74,6 +75,12 @@
 | S7 | #65 | malformed session cookie reads as no session, not a 500 (both apps) |
 | UI-04 | #66 | `TextGenerate` runs its teardown and restarts on new text |
 | UI-12 | #66 | dead `createKatalystScope` deleted with its test and doc claims |
+| F2 (High) | #68 | `LICENSE` (AGPL-3.0-only, owner decision), `license` + `repository` in all 18 publishable manifests, Rust workspace licence aligned, `scripts/check-licence.sh` + `licence-guard` CI job. F2 is a High in the scout 6 text that the inventory above does not list. |
+| DB-04 | #69 | `OFFSET` without `LIMIT` emits `LIMIT 9223372036854775807` first (valid on SQLite and Postgres) |
+| AUTH-03 | #69 | default OIDC fetch uses `redirect: 'error'` |
+| STOR-01 | #69 | disk `put` temp files get a random UUID suffix |
+| STOR-07 | #69 | capability ttl must be positive and finite; disk `capabilityUrl` is async so it rejects like the other adapters |
+| R-01 | #70 | the shared pool's grace timer is armed whenever the pool is handed out at refcount 0 (drain close) |
 
 R-05 (`staleTime: undefined` overriding the default) was an unverified inference: a remount test passes on the old source, so it is not a bug.
 
@@ -110,7 +117,7 @@ R-05 (`staleTime: undefined` overriding the default) was an unverified inference
 | N-02 | Low |  | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | N-03 | Low | [INFERENCE] | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | N-04 | Low |  | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
-| R-01 | Medium | — shared pool can leak | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
+| R-01 | Medium | — shared pool can leak | FIXED — #70 (v0.7.0 Phase 7) |
 | R-02 | Medium |  | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | R-03 | Medium |  | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | R-04 | Low |  | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
@@ -131,7 +138,7 @@ R-05 (`staleTime: undefined` overriding the default) was an unverified inference
 | DB-01 | High | packages/db/src/index.ts:108, packages/jobs/src/index.ts:6, packages/db/src/sqlite.ts:1, packages/jobs/src/persistent.ts:1 | FIXED — #57 (v0.7.0 Phase 7) |
 | DB-02 | Medium | packages/db/src/query.ts:496-523 | FIXED — #64 (v0.7.0 Phase 7) |
 | DB-03 | Medium | packages/db/src/query.ts:501-508 | FIXED — #64 (v0.7.0 Phase 7) |
-| DB-04 | Medium | packages/db/src/query.ts:444-449 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
+| DB-04 | Medium | packages/db/src/query.ts:444-449 | FIXED — #69 (v0.7.0 Phase 7) |
 | DB-05 | Medium | packages/db/src/schema.ts:83,121-122,194-198; packages/db/src/sqlite.ts | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | DB-06 | Medium | packages/db/src/migrate.ts:56-65 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | DB-07 | Medium | packages/db/src/migrate.ts:96-134 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
@@ -142,7 +149,7 @@ R-05 (`staleTime: undefined` overriding the default) was an unverified inference
 | DB-12 | Low | packages/db/src/sqlite.ts:25-58 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | AUTH-01 | Medium | packages/auth/src/rate-limit.ts:86-146,221-227 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | AUTH-02 | Medium | packages/auth/src/index.ts:207-225 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
-| AUTH-03 | Medium | packages/auth/src/oidc.ts:157-166,195-200 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
+| AUTH-03 | Medium | packages/auth/src/oidc.ts:157-166,195-200 | FIXED — #69 (v0.7.0 Phase 7) |
 | AUTH-04 | Low | packages/auth/src/oidc.ts:405-408,478 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | AUTH-05 | Low | packages/auth/src/passwords.ts:33-36,64-102 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | AUTH-06 | Low | packages/auth/src/memory.ts:40-66 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
@@ -160,13 +167,13 @@ R-05 (`staleTime: undefined` overriding the default) was an unverified inference
 | CACHE-05 | Medium | packages/cache/src/index.ts:198-205 vs packages/cache/src/redis.ts:636 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | CACHE-06 | Low | packages/cache/test/redis.test.ts:1-130,247-292 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | CACHE-07 | Low | packages/cache/src/index.ts:339-352 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
-| STOR-01 | Medium | packages/storage/src/disk.ts:79-85 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
+| STOR-01 | Medium | packages/storage/src/disk.ts:79-85 | FIXED — #69 (v0.7.0 Phase 7) |
 | STOR-02 | Medium | packages/storage/src/disk.ts:82-83,119 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | STOR-03 | Medium | packages/storage/src/s3.ts (whole file, #request at 376-487) | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | STOR-04 | Medium | packages/storage/src/s3.ts:182-330,512-593,675-720 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | STOR-05 | Low | packages/storage/src/memory.ts:30-48 vs packages/storage/src/disk.ts:87-93 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | STOR-06 | Low | packages/storage/src/disk.ts:37-44 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
-| STOR-07 | Low | packages/storage/src/index.ts:98-115 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
+| STOR-07 | Low | packages/storage/src/index.ts:98-115 | FIXED — #69 (v0.7.0 Phase 7) |
 | MAIL-01 | High | packages/email/src/smtp.ts:1-12,223-261 | FIXED — #60 (v0.7.0 Phase 7) |
 | MAIL-02 | Medium | packages/email/src/smtp.ts:79-84,161-201 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | MAIL-03 | Medium | packages/email/src/smtp.ts:149-160,170-172 | FIXED — #64 (v0.7.0 Phase 7) |
