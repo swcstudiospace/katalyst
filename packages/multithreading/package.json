@@ -58,5 +58,11 @@
     "index.d.ts",
     "wasm",
     "*.node"
-  ]
+  ],
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/swcstudiospace/katalyst.git",
+    "directory": "packages/multithreading"
+  }
 }
