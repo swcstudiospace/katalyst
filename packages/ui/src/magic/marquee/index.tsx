@@ -31,27 +31,6 @@ function teardown(handle: unknown): void {
   }
 }
 
-/** Stable keys from node identity/value — never the array index. */
-const marqueeKeys = new WeakMap<object, string>()
-let marqueeKeySeq = 0
-
-function marqueeKey(item: ReactNode, pass: string, seen: Map<string, number>): string {
-  let base: string
-  if (item !== null && typeof item === 'object') {
-    let k = marqueeKeys.get(item)
-    if (k === undefined) {
-      k = `n${marqueeKeySeq++}`
-      marqueeKeys.set(item, k)
-    }
-    base = k
-  } else {
-    base = `${typeof item}:${String(item)}`
-  }
-  const n = seen.get(base) ?? 0
-  seen.set(base, n + 1)
-  return n === 0 ? `${pass}-${base}` : `${pass}-${base}-${n}`
-}
-
 /**
  * Infinite logo/testimonial row. The loop is a CSS keyframe (transform only);
  * arrival is a one-shot `reveal(el)` entrance. Content is laid out statically
@@ -76,9 +55,6 @@ export function Marquee({
     }
   }, [])
 
-  const firstKeys = new Map<string, number>()
-  const secondKeys = new Map<string, number>()
-
   return (
     <section
       ref={ref}
@@ -90,14 +66,19 @@ export function Marquee({
     >
       <div className="magic-marquee__viewport">
         <div className="magic-marquee__track">
-          {items.map((item) => (
-            <div key={marqueeKey(item, 'main', firstKeys)} className="magic-marquee__item">
+          {/* Position is the identity of an item in this caller-ordered row (JSX
+              elements are new objects every render, so keying by element identity
+              would remount every item on every parent render). */}
+          {items.map((item, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: position is the item's identity, see above
+            <div key={`main-${index}`} className="magic-marquee__item">
               {item}
             </div>
           ))}
-          {items.map((item) => (
+          {items.map((item, index) => (
             <div
-              key={marqueeKey(item, 'loop', secondKeys)}
+              // biome-ignore lint/suspicious/noArrayIndexKey: position is the item's identity, see above
+              key={`loop-${index}`}
               className="magic-marquee__item"
               aria-hidden="true"
             >
