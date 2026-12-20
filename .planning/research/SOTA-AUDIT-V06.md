@@ -4,7 +4,7 @@
 - Scope ruling (HITL, Ove, 2026-12-19): **whole monorepo sweep**.
 - Method: six independent read-only scout sweeps (packages A/B/C/D, apps, cross-cutting).
   Scout subagents hit a host tool-policy limit mid-run and delivered their findings as final reports; the orchestrator verified every finding it fixed against the source and tests before landing a fix. Findings marked `[INFERENCE]` in the scout text rest on library-behaviour inference unless noted fixed.
-- Totals: **183 findings** — 26 High, 80 Medium, 77 Low. **16 fixed** in PR #50 (with regression tests) and **all 10 deferred High findings fixed** in v0.7.0 Phase 7 (PRs #54, #56, #57, #58, #59, #60); the 80 Medium findings remain in Linear **SPE-52314** (backlog); Lows are accepted-with-reason.
+- Totals: **183 findings** — 26 High, 80 Medium, 77 Low. **16 fixed** in PR #50 (with regression tests) and **all 10 deferred High findings fixed** in v0.7.0 Phase 7 (PRs #54, #56, #57, #58, #59, #60); 12 Medium findings are fixed (PRs #62-#66), 1 is partly fixed, and the other 67 remain in Linear **SPE-52314** (backlog). UI-03 is rated High in the scout 4 text (the inventory above lists it without a severity); it is open; Lows are accepted-with-reason.
 - Fixes landed in this programme (incl. Wave 4 field findings discovered by the browser proof): PRs #46, #47, #48, #49, #50.
 
 ## Disposition summary
@@ -14,7 +14,9 @@
 | FIXED (PR #50, with regression tests) | 16 |
 | FIXED (v0.7.0 Phase 7, PRs #54, #56, #57, #58, #59, #60, with tests/proofs) | 10 |
 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (High) | 0 |
-| ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium) | 80 |
+| FIXED (v0.7.0 Phase 7: PRs #62-#66) | 12 |
+| PARTIAL (A-07) | 1 |
+| ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium) | 67 |
 | ACCEPT-WITH-REASON — Low-severity hygiene | 77 |
 
 ## Fixes landed
@@ -55,6 +57,26 @@
 | S3 | #54 | outbox off by default (404), signed-in only (401), scoped to the caller's own mail; http-proof asserts 401 anonymous, 200 with session |
 | F1 | #56 | `rust` CI job: `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (33 tests) |
 
+### v0.7.0 Phase 7 — Medium findings fixed so far
+
+| ID | PR | Fix |
+| --- | --- | --- |
+| M-07 | #62 | NaN `map.clamp` bounds are `InvalidParams` in Rust and the fallback (contract test on every backend) |
+| M-08 | #62 | native load failure is a `BackendUnavailableError` with the loader error as `cause`; `auto` degrades only for it |
+| R-06 | #62 | kernel queries retry only `QueueFull` |
+| A-07 | #63 | partial: node image drops to `USER node` with `NODE_ENV=production` after the build; Deno runs with `--allow-net --allow-env --allow-read` (proven to serve SSR) |
+| A-09 | #63 | build-output test uses a fixture `dist`, passes on a clean tree |
+| DB-02 | #64 | `update()`/`delete()` refuse without `where()`; `.all()` opts in (sync and Postgres builders) |
+| DB-03 | #64 | `undefined` patch keys are skipped; only an explicit `null` clears a column |
+| JOB-02 | #64 | `close({ timeoutMs })` races `drain()` against the deadline (both queues) |
+| MAIL-03 | #64 | reserved headers cannot be set through custom headers |
+| S5 | #65 | session cookies carry `Secure` on https or in production (both apps) |
+| S7 | #65 | malformed session cookie reads as no session, not a 500 (both apps) |
+| UI-04 | #66 | `TextGenerate` runs its teardown and restarts on new text |
+| UI-12 | #66 | dead `createKatalystScope` deleted with its test and doc claims |
+
+R-05 (`staleTime: undefined` overriding the default) was an unverified inference: a remount test passes on the old source, so it is not a bug.
+
 ### Wave 4 field findings fixed while proving the redesign (PRs #46–#49)
 
 | ID | Severity | Finding | Fix |
@@ -75,8 +97,8 @@
 | F-02 | Medium | — packages/multithreading/test/pool.test.ts:124-142 progress flake is a real race | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | M-04 | Medium | — the fallback only yields microtasks | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | M-06 | Medium | — i32 reduce.product overflow differs by backend | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
-| M-07 | Medium | — NaN map.clamp bounds panic instead of returning InvalidParams | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
-| M-08 | Medium | — swallowed errors | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
+| M-07 | Medium | — NaN map.clamp bounds panic instead of returning InvalidParams | FIXED — #62 (v0.7.0 Phase 7) |
+| M-08 | Medium | — swallowed errors | FIXED — #62 (v0.7.0 Phase 7) |
 | M-09 | Low |  | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | M-10 | Low |  | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | M-11 | Low |  | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
@@ -93,7 +115,7 @@
 | R-03 | Medium |  | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | R-04 | Low |  | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | R-05 | Medium | [INFERENCE] | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
-| R-06 | Medium |  | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
+| R-06 | Medium |  | FIXED — #62 (v0.7.0 Phase 7) |
 | R-07 | Low |  | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | R-08 | Medium |  | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | R-09 | Medium |  | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
@@ -107,8 +129,8 @@
 | ID | Severity | Summary | Disposition |
 | --- | --- | --- | --- |
 | DB-01 | High | packages/db/src/index.ts:108, packages/jobs/src/index.ts:6, packages/db/src/sqlite.ts:1, packages/jobs/src/persistent.ts:1 | FIXED — #57 (v0.7.0 Phase 7) |
-| DB-02 | Medium | packages/db/src/query.ts:496-523 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
-| DB-03 | Medium | packages/db/src/query.ts:501-508 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
+| DB-02 | Medium | packages/db/src/query.ts:496-523 | FIXED — #64 (v0.7.0 Phase 7) |
+| DB-03 | Medium | packages/db/src/query.ts:501-508 | FIXED — #64 (v0.7.0 Phase 7) |
 | DB-04 | Medium | packages/db/src/query.ts:444-449 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | DB-05 | Medium | packages/db/src/schema.ts:83,121-122,194-198; packages/db/src/sqlite.ts | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | DB-06 | Medium | packages/db/src/migrate.ts:56-65 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
@@ -126,7 +148,7 @@
 | AUTH-06 | Low | packages/auth/src/memory.ts:40-66 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | AUTH-07 | Low | packages/auth/test/contract.ts:33 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | JOB-01 | High | packages/jobs/src/persistent.ts:54,641-690,788-791 | FIXED — #57 (v0.7.0 Phase 7) |
-| JOB-02 | Medium | packages/jobs/src/index.ts:308-334, packages/jobs/src/persistent.ts:403-466 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
+| JOB-02 | Medium | packages/jobs/src/index.ts:308-334, packages/jobs/src/persistent.ts:403-466 | FIXED — #64 (v0.7.0 Phase 7) |
 | JOB-03 | Medium | packages/jobs/src/cron.ts:93-122,137-153 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | JOB-04 | Low | packages/jobs/src/index.ts:404-411,462; packages/jobs/src/persistent.ts:790 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | JOB-05 | Low | packages/jobs/src/persistent.ts:12-45,1 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
@@ -147,7 +169,7 @@
 | STOR-07 | Low | packages/storage/src/index.ts:98-115 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | MAIL-01 | High | packages/email/src/smtp.ts:1-12,223-261 | FIXED — #60 (v0.7.0 Phase 7) |
 | MAIL-02 | Medium | packages/email/src/smtp.ts:79-84,161-201 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
-| MAIL-03 | Medium | packages/email/src/smtp.ts:149-160,170-172 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
+| MAIL-03 | Medium | packages/email/src/smtp.ts:149-160,170-172 | FIXED — #64 (v0.7.0 Phase 7) |
 | MAIL-04 | Low | packages/email/src/index.ts:74-102 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | MAIL-05 | Low | packages/email/src/smtp.ts:224-262 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | MAIL-06 | Low | packages/email/test/smtp-double.ts:26,87 | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
@@ -155,8 +177,8 @@
 ### Scout 3 — packages/i18n, validation, seo, observability, deploy, ai — 14 findings (4 Medium, 10 Low)
 | ID | Severity | Summary | Disposition |
 | --- | --- | --- | --- |
-| A-07 | Medium | — deploy/src/index.ts:57-70, 94-103. The Docker targets run as root with COPY . . before install. | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
-| A-09 | Medium | — deploy/test/deploy.test.ts:19-28. A deploy test depends on another package's build output. | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
+| A-07 | Medium | — deploy/src/index.ts:57-70, 94-103. The Docker targets run as root with COPY . . before install. | PARTIAL — #63 (non-root user, NODE_ENV, scoped Deno permissions; manifest-first COPY, multi-stage build and a digest-pinned base image remain) |
+| A-09 | Medium | — deploy/test/deploy.test.ts:19-28. A deploy test depends on another package's build output. | FIXED — #63 (v0.7.0 Phase 7) |
 | A-10 | Low | [INFERENCE] — deploy/src/index.ts:116-125. The vercel target mixes root-relative and app-relative paths. | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | A-11 | Low | — deploy/src/index.ts:184-191. | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | A-12 | Medium | — packages/ai/src/index.ts:25-40. The facade drops errors, signals and results. | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
@@ -175,7 +197,7 @@
 | --- | --- | --- | --- |
 | UI-01 | High | — ui/src/aceternity/spotlight/index.tsx:26-35, ui/src/lib/anime.ts:209-235, spotlight/styles.css:25 | FIXED — #59 (v0.7.0 Phase 7) |
 | UI-02 | High | — ui/src/magic/marquee/index.tsx:35-53,93-106 | FIXED — #59 (v0.7.0 Phase 7) |
-| UI-04 | Medium | — ui/src/aceternity/text-generate/index.tsx:25-30,44 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
+| UI-04 | Medium | — ui/src/aceternity/text-generate/index.tsx:25-30,44 | FIXED — #66 (v0.7.0 Phase 7) |
 | UI-05 | Medium | — ui/src/magic/typing/index.tsx:46-54,62-67 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | UI-06 | Medium | — ui/src/aceternity/text-generate/index.tsx:43 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | UI-07 | Medium | — ui/src/aceternity/typewriter/index.tsx:75,79,86 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
@@ -183,7 +205,7 @@
 | UI-09 | Medium | — ui/src/aceternity/infinite-cards/index.tsx:38-40,63-143,67,71-80 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | UI-10 | Medium | — ui/src/lib/anime.ts:228-235 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | UI-11 | Medium | — ui/src/lib/anime.ts:258-306 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
-| UI-12 | Medium | — ui/src/lib/anime.ts:39-72 (dead code) | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
+| UI-12 | Medium | — ui/src/lib/anime.ts:39-72 (dead code) | FIXED — #66 (v0.7.0 Phase 7) |
 | UI-13 | Medium | — duplication: teardown(handle: unknown) plus as unknown | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | UI-15 | Medium | — tests: ui/tests/lib.test.ts, ui/tests/ports.test.tsx | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | UI-16 | Medium | — typing: ui/tsconfig.json:18, scene/tsconfig.json:14-15, create-katalyst/tsconfig.json:13-14 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
@@ -218,9 +240,9 @@
 | S2 | High | host.ts has an extensionless import under node --experimental-strip-types | FIXED — #54 (v0.7.0 Phase 7) |
 | S3 | High | Reference app's /api/outbox is unauthenticated and leaks emails | FIXED — #54 (v0.7.0 Phase 7) |
 | S4 | Medium | Reference has no CSRF, rate limit or security headers | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
-| S5 | Medium | Session cookies never carry Secure | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
+| S5 | Medium | Session cookies never carry Secure | FIXED — #65 (v0.7.0 Phase 7) |
 | S6 | Medium | Upload routes are unauthenticated, overwrite by filename, and buffer before limiting | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
-| S7 | Medium | Malformed session cookie gives a 500 instead of 401 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
+| S7 | Medium | Malformed session cookie gives a 500 instead of 401 | FIXED — #65 (v0.7.0 Phase 7) |
 | S9 | Medium | Marketing ships COOP/COEP only, plus a CDN polyfill with no SRI | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | C1 | Medium | Scroll-reveal animations are never reverted | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | D1 | Medium | start-rsbuild and reference are near-copies and already drifted | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |

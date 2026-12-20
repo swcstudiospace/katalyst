@@ -907,3 +907,8 @@ SPE-51279 (subs SPE-52117, SPE-52118, SPE-52119); Phase 5 SPE-52112
 - Proofs: S1 verified in headless Chromium (0 CSP violations vs 3 + pageerror on the old policy); UI-01/UI-02 tests fail on the old source; DB-01 dist imports under `--no-experimental-sqlite`; JOB-01 poison-job test; CACHE-01 leak/restart tests; MAIL-01 over real TLS sockets.
 - Open: 80 Medium findings (Linear SPE-52314); re-run Muse on the five waived PRs once review capacity is restored. Host note: a Muse fix-loop bot pushes to PR branches, so rebase before pushing.
 
+## Current position - 2026-12-20 (v0.7.0: 12 Mediums fixed)
+
+- Mediums fixed in PRs #62 (M-07, M-08, R-06), #63 (A-07 partial, A-09), #64 (DB-02, DB-03, JOB-02, MAIL-03), #65 (S5, S7), #66 (UI-04, UI-12). Merged on green CI under a standing owner waiver (HITL 2026-12-20) while every review leg fails (Claude credits exhausted).
+- Open: 67 Mediums, UI-03 (High per scout text; needs visual verification), re-review of the waived PRs once Muse capacity returns. Notion workspace is read-only (payment failed); Linear is current.
+

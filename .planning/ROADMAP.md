@@ -530,10 +530,10 @@ CACHE-01, #59 UI-01 + UI-02, #60 MAIL-01. #55 and #56 merged at Muse 5/5;
 #54, #57, #58, #59, #60 merged on green CI under an owner waiver
 (2026-12-20) because the review hierarchy could not score any PR (Claude
 credits exhausted; DeepSeek, Qwen, OpenRouter returned no verdict). The
-80 Medium findings are not started.
+12 Medium findings are fixed (#62 multithreading/react, #63 deploy, #64 db/jobs/email, #65 apps, #66 ui; #62-#66 merged under the standing owner waiver, HITL 2026-12-20), 1 partly (A-07); 67 remain.
 
 ### Phase 8: Close-out (SPE-52535) — pending
 
-Remaining: the 80 Medium findings; re-run Muse on #54/#57/#58/#59/#60
+Remaining: 67 Medium findings (and UI-03, rated High in the scout text); re-run Muse on #54/#57/#58/#59/#60/#62-#66
 once review capacity is restored.
 
