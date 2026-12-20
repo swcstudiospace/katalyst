@@ -4,8 +4,8 @@
 //! single element, sizes straddling the 8192-element chunk boundary,
 //! and a large (1M+) array.
 
-use katalyst_kernels::pool::{Pool, PoolConfig};
-use katalyst_kernels::{ArrayData, KernelOutput, KernelParams, Scalar};
+use katalyst_kernels::pool::{Pool, PoolConfig, PoolError};
+use katalyst_kernels::{ArrayData, KernelError, KernelOutput, KernelParams, Scalar};
 
 /// Deterministic pseudo-random data (LCG) — no external rand crate.
 fn gen_f64(n: usize) -> Vec<f64> {
@@ -213,6 +213,24 @@ fn batch_sort_matches_sequential() {
             out,
             KernelOutput::Array(ArrayData::I32(expected)),
             "i32 sort n={n}"
+        );
+    }
+    pool.shutdown(true);
+}
+
+#[test]
+fn clamp_rejects_nan_bounds_instead_of_panicking() {
+    let pool = Pool::new(PoolConfig::default()).unwrap();
+    for params in [
+        KernelParams::Two(f64::NAN, 1.0),
+        KernelParams::Two(0.0, f64::NAN),
+    ] {
+        let err = pool
+            .run("map.clamp", 1, ArrayData::F64(vec![1.0]), params)
+            .unwrap_err();
+        assert!(
+            matches!(err, PoolError::Kernel(KernelError::InvalidParams { .. })),
+            "NaN bound must be InvalidParams, got {err:?}"
         );
     }
     pool.shutdown(true);

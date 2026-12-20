@@ -11,7 +11,7 @@
  */
 
 import { AutoPool } from './auto'
-import { KatalystError } from './errors'
+import { BackendUnavailableError, KatalystError } from './errors'
 import { FallbackPool } from './fallback'
 import { NativePool } from './native'
 import { registerPoolFactory } from './pools'
@@ -41,7 +41,12 @@ export function createPool(options?: PoolOptions): Pool {
       let native: NativePool | null = null
       try {
         native = new NativePool(options)
-      } catch {
+      } catch (error) {
+        // Only an unloadable binding degrades to the fallback. Anything else
+        // (e.g. options the native pool rejects) is a real error the caller must see.
+        if (!(error instanceof BackendUnavailableError)) {
+          throw error
+        }
         native = null
       }
       return new AutoPool(native, new FallbackPool(options))

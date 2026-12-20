@@ -11,7 +11,7 @@
  */
 
 import { createRequire } from 'node:module'
-import { KatalystError } from './errors'
+import { BackendUnavailableError } from './errors'
 import type { KernelPayload, PoolStats } from './types'
 
 /** Structural surface of one Phase 4 `KatalystPool` handle. */
@@ -42,10 +42,12 @@ export function loadNativeBinding(): NativeBindingModule {
     // Loaded via createRequire so bundlers leave it (and its .node
     // resolution) untouched at runtime.
     return require('../index.cjs') as NativeBindingModule
-  } catch {
-    throw new KatalystError(
-      'Kernel',
-      "the native binding is unavailable (the package's napi artifact has not been built — run the package build)",
+  } catch (error) {
+    // The loader's own error (missing artifact, ABI mismatch, absent symbol) is the
+    // diagnosis; keep it as the cause instead of dropping it.
+    throw new BackendUnavailableError(
+      "the native binding is unavailable (the package's napi artifact has not been built, or failed to load — run the package build)",
+      { cause: error },
     )
   }
 }

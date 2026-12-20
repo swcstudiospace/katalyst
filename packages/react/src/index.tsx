@@ -7,13 +7,23 @@ export const isDevEnv =
   (globalThis as { process?: { env?: { NODE_ENV?: string } } }).process?.env?.NODE_ENV !==
   'production'
 
-/** The framework's shared QueryClient conventions: 30s freshness, one retry. */
+/**
+ * Retry policy for kernel queries: one retry, and only for `QueueFull`
+ * (transient backpressure). Every other `KatalystError` (`InvalidParams`,
+ * `TypeMismatch`, `Panicked`, ...) is deterministic, so retrying would run
+ * the kernel twice and delay the error boundary for nothing.
+ */
+export function shouldRetryKernelQuery(failureCount: number, error: unknown): boolean {
+  return failureCount < 1 && (error as { code?: unknown } | null)?.code === 'QueueFull'
+}
+
+/** The framework's shared QueryClient conventions: 30s freshness, one retry for QueueFull only. */
 export function createKatalystQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
       queries: {
         staleTime: 30_000,
-        retry: 1,
+        retry: shouldRetryKernelQuery,
       },
     },
   })

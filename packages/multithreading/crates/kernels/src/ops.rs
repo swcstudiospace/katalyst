@@ -128,6 +128,14 @@ fn map_clamp(
     params: &KernelParams,
 ) -> Result<KernelOutput, KernelError> {
     let (min, max) = params.two("map.clamp")?;
+    // `f64::clamp` panics on NaN bounds (and a panic traps a whole WASM
+    // instance), so NaN is rejected up front like an inverted range.
+    if min.is_nan() || max.is_nan() {
+        return Err(KernelError::InvalidParams {
+            kernel: "map.clamp".to_string(),
+            message: "min and max must not be NaN".to_string(),
+        });
+    }
     if min > max {
         return Err(KernelError::InvalidParams {
             kernel: "map.clamp".to_string(),

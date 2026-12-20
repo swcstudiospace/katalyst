@@ -500,6 +500,16 @@ function contractSuite(name: string, makePool: () => Pool | Promise<Pool>): void
         .run('map.clamp', new Float64Array([1]), { params: [2, 1] })
         .catch((e: unknown) => e)
       expect((clampErr as KatalystError).code).toBe('InvalidParams')
+      // NaN bounds are invalid parameters on every backend, never a panic (SOTA M-07).
+      for (const bounds of [
+        [Number.NaN, 1],
+        [0, Number.NaN],
+      ]) {
+        const nanErr = await pool
+          .run('map.clamp', new Float64Array([1]), { params: bounds })
+          .catch((e: unknown) => e)
+        expect((nanErr as KatalystError).code).toBe('InvalidParams')
+      }
       const minErr = await pool.run('reduce.min', new Float64Array([])).catch((e: unknown) => e)
       expect((minErr as KatalystError).code).toBe('InvalidInput')
       await pool.close()

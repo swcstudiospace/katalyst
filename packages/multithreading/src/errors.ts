@@ -27,8 +27,8 @@ export type KatalystErrorCode =
 export class KatalystError extends Error {
   readonly code: KatalystErrorCode
 
-  constructor(code: KatalystErrorCode, message: string) {
-    super(message)
+  constructor(code: KatalystErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options)
     this.name = new.target.name
     this.code = code
   }
@@ -54,8 +54,8 @@ export class ClosedError extends KatalystError {
  * rather than silently routed to the fallback (SOTA-V06 M-01).
  */
 export class BackendUnavailableError extends KatalystError {
-  constructor(message = 'requested backend is unavailable') {
-    super('BackendUnavailable', message)
+  constructor(message = 'requested backend is unavailable', options?: ErrorOptions) {
+    super('BackendUnavailable', message, options)
   }
 }
 
