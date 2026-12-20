@@ -4,7 +4,7 @@
 - Scope ruling (HITL, Ove, 2026-12-19): **whole monorepo sweep**.
 - Method: six independent read-only scout sweeps (packages A/B/C/D, apps, cross-cutting).
   Scout subagents hit a host tool-policy limit mid-run and delivered their findings as final reports; the orchestrator verified every finding it fixed against the source and tests before landing a fix. Findings marked `[INFERENCE]` in the scout text rest on library-behaviour inference unless noted fixed.
-- Totals: **183 findings** — 26 High, 80 Medium, 77 Low. **16 fixed** in PR #50 (with regression tests) and **all 10 deferred High findings fixed** in v0.7.0 Phase 7 (PRs #54, #56, #57, #58, #59, #60); 16 Medium findings are fixed (PRs #62-#66, #69, #70), 1 is partly fixed, and the other 63 remain in Linear **SPE-52314** (backlog). UI-03 is rated High in the scout 4 text (the inventory above lists it without a severity); it is open; Lows are accepted-with-reason.
+- Totals: **183 findings** — 26 High, 80 Medium, 77 Low. **16 fixed** in PR #50 (with regression tests) and **all 10 deferred High findings fixed** in v0.7.0 Phase 7 (PRs #54, #56, #57, #58, #59, #60); 18 Medium findings are fixed (PRs #62-#66, #69, #70, #72, #73), 1 is partly fixed, and the other 61 remain in Linear **SPE-52314** (backlog). UI-03 is rated High in the scout 4 text (the inventory above lists it without a severity); it is open; Lows are accepted-with-reason.
 - Fixes landed in this programme (incl. Wave 4 field findings discovered by the browser proof): PRs #46, #47, #48, #49, #50.
 
 ## Disposition summary
@@ -14,9 +14,9 @@
 | FIXED (PR #50, with regression tests) | 16 |
 | FIXED (v0.7.0 Phase 7, PRs #54, #56, #57, #58, #59, #60, with tests/proofs) | 10 |
 | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (High) | 0 |
-| FIXED (v0.7.0 Phase 7: PRs #62-#66, #69, #70) | 16 |
+| FIXED (v0.7.0 Phase 7: PRs #62-#66, #69, #70, #72, #73) | 18 |
 | PARTIAL (A-07) | 1 |
-| ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium) | 63 |
+| ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium) | 61 |
 | FIXED — Low (STOR-07, #69) | 1 |
 | ACCEPT-WITH-REASON — Low-severity hygiene | 76 |
 
@@ -81,6 +81,8 @@
 | STOR-01 | #69 | disk `put` temp files get a random UUID suffix |
 | STOR-07 | #69 | capability ttl must be positive and finite; disk `capabilityUrl` is async so it rejects like the other adapters |
 | R-01 | #70 | the shared pool's grace timer is armed whenever the pool is handed out at refcount 0 (drain close) |
+| T1 | #72 | `tests` added to the marketing and example tsconfig `include`; tsc passes with no new errors |
+| A-12 | #73 | `stream()` reads `fullStream`: provider errors error the returned stream (+ `onError`), `abortSignal` forwarded, `generate()` returns `finishReason` and `usage` |
 
 R-05 (`staleTime: undefined` overriding the default) was an unverified inference: a remount test passes on the old source, so it is not a bug.
 
@@ -188,7 +190,7 @@ R-05 (`staleTime: undefined` overriding the default) was an unverified inference
 | A-09 | Medium | — deploy/test/deploy.test.ts:19-28. A deploy test depends on another package's build output. | FIXED — #63 (v0.7.0 Phase 7) |
 | A-10 | Low | [INFERENCE] — deploy/src/index.ts:116-125. The vercel target mixes root-relative and app-relative paths. | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | A-11 | Low | — deploy/src/index.ts:184-191. | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
-| A-12 | Medium | — packages/ai/src/index.ts:25-40. The facade drops errors, signals and results. | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
+| A-12 | Medium | — packages/ai/src/index.ts:25-40. The facade drops errors, signals and results. | FIXED — #73 (v0.7.0 Phase 7) |
 | A-13 | Medium | — packages/ai/package.json (dependencies.ai). | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | A-14 | Low | — packages/ai conventions and docs. | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
 | A-17 | Low | — i18n/src/index.ts:133,150,152. Intl objects are rebuilt on every call. | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
@@ -256,7 +258,7 @@ R-05 (`staleTime: undefined` overriding the default) was an unverified inference
 | A1 | Medium | No <main> landmark or skip link in marketing and example | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | A2 | Medium | Primary and form buttons fail AA contrast | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | A3 | Medium | Signup form errors are not linked to the input | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
-| T1 | Medium | Tests are never type-checked in marketing or example | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
+| T1 | Medium | Tests are never type-checked in marketing or example | FIXED — #72 (v0.7.0 Phase 7) |
 | T2 | Medium | start-rsbuild tests need a prior build, and nothing boots the server | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | T3 | Medium | Marketing tests are coupled to repo-root artefacts, and several behaviours are untested | ACCEPT-WITH-REASON — deferred to Linear SPE-52314 (Medium; outside this pass's verified fix set) |
 | S8 | Low | Weak schemas. | ACCEPT-WITH-REASON — Low-severity hygiene; no behavioural risk evidenced |
