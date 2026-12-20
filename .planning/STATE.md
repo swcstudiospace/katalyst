@@ -899,3 +899,11 @@ SPE-51279 (subs SPE-52117, SPE-52118, SPE-52119); Phase 5 SPE-52112
 - Records: Linear SPE-51272/51274/51275/51279/52112 + subs Done; Notion milestone + phase pages updated; ROADMAP/PLAN phase table + phase summaries written.
 - Host note: estate load average 30–67 throughout the run; timing-sensitive Playwright/SwiftShader steps verified as load-bound (desktop local proof passed; multithreading contract tests pass with --testTimeout 120000).
 - Milestone status: **v0.6.0 Marketing Redesign COMPLETE (2026-12-19)**.
+
+## Current position - 2026-12-20 (v0.7.0 SOTA Hardening: all 10 Highs landed, 80 Mediums open)
+
+- Phase 6 (SPE-52528): PR #52 merged `da3b4e6` (owner waiver; driver 0/5 on the two API keys added to a `pull_request` workflow). PR #28 superseded and closed; template-delta PR #53 closed by owner decision.
+- Phase 7: High findings fixed in PRs #54 (apps S1-S3), #55 (multithreading contract timeout), #56 (Rust CI job F1), #57 (DB-01, JOB-01), #58 (CACHE-01), #59 (UI-01, UI-02), #60 (MAIL-01). #55/#56 merged at Muse 5/5; #54, #57, #58, #59, #60 merged on green CI under an owner waiver (HITL 2026-12-20) after every review leg failed (Claude credits exhausted; DeepSeek returned empty content; Qwen and OpenRouter no verdict).
+- Proofs: S1 verified in headless Chromium (0 CSP violations vs 3 + pageerror on the old policy); UI-01/UI-02 tests fail on the old source; DB-01 dist imports under `--no-experimental-sqlite`; JOB-01 poison-job test; CACHE-01 leak/restart tests; MAIL-01 over real TLS sockets.
+- Open: 80 Medium findings (Linear SPE-52314); re-run Muse on the five waived PRs once review capacity is restored. Host note: a Muse fix-loop bot pushes to PR branches, so rebase before pushing.
+

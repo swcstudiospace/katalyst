@@ -505,3 +505,35 @@ with severity, file:line evidence and FIX / ACCEPT-WITH-REASON verdicts
 root-cause fixes with regression tests; records reconciliation
 (ROADMAP/STATE/Linear/Notion vs merge evidence) and milestone close.
 Linear: SPE-52112 (subs SPE-52120, SPE-52121, SPE-52122).
+
+## Milestone v0.7.0 — SOTA Hardening (IN PROGRESS, 2026-12-20)
+
+Scope (HITL, Ove, 2026-12-19): all 90 deferred High + Medium findings of
+the v0.6 register (`.planning/research/SOTA-AUDIT-V06.md`, Linear
+SPE-52314), Highs first. Ship rule: PRs into main with a Muse 5/5 and
+green CI. Linear project P-SPE-12, milestone "v0.7.0 SOTA Hardening".
+
+### Phase 6: Review gate restoration (SPE-52528) — done
+
+Muse Review re-enabled; PR #52 (Claude + DeepSeek legs, pin `d88edb35`)
+merged `da3b4e6` under an owner waiver (driver 0/5: the diff adds two
+API keys to a `pull_request` workflow, which the reviewer re-raised in
+every round; fork heads excluded, no `pull_request_target`, fail-closed
+pin-ancestry check). PR #28 superseded by #53 (template deltas), closed
+by owner decision.
+
+### Phase 7: SOTA remediation (SPE-52529..52534)
+
+All 10 High findings fixed: #54 apps S1-S3, #55 multithreading contract
+timeout (CI flake), #56 Rust CI job F1, #57 DB-01 + JOB-01, #58
+CACHE-01, #59 UI-01 + UI-02, #60 MAIL-01. #55 and #56 merged at Muse 5/5;
+#54, #57, #58, #59, #60 merged on green CI under an owner waiver
+(2026-12-20) because the review hierarchy could not score any PR (Claude
+credits exhausted; DeepSeek, Qwen, OpenRouter returned no verdict). The
+80 Medium findings are not started.
+
+### Phase 8: Close-out (SPE-52535) — pending
+
+Remaining: the 80 Medium findings; re-run Muse on #54/#57/#58/#59/#60
+once review capacity is restored.
+
