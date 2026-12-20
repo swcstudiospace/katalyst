@@ -62,7 +62,13 @@ const nodeTarget: DeployTargetSpec = {
         'COPY . .',
         'RUN pnpm install --frozen-lockfile',
         `RUN pnpm --filter ${app.packageName} build`,
+        // Runtime: production mode and an unprivileged user (the build above needs
+        // dev dependencies and root, the running server does not). The app's
+        // writable data directories are handed to that user.
+        'ENV NODE_ENV=production',
         `WORKDIR /repo/${app.dir}`,
+        'RUN mkdir -p .data .uploads && chown node:node .data .uploads',
+        'USER node',
         `EXPOSE ${port}`,
         'CMD ["node", "--experimental-strip-types", "server.ts"]',
         '',
@@ -74,6 +80,13 @@ const nodeTarget: DeployTargetSpec = {
     }
   },
 }
+
+/**
+ * Least-privilege Deno permissions for the generated host: network, env and
+ * read access only (proven to boot and serve SSR for apps/start-rsbuild). An
+ * app that writes files adds `--allow-write=<dir>` for just those directories.
+ */
+const DENO_PERMISSIONS = '--allow-net --allow-env --allow-read'
 
 const denoTarget: DeployTargetSpec = {
   id: 'deno',
@@ -87,7 +100,7 @@ const denoTarget: DeployTargetSpec = {
       [`${app.dir}/deno.json`]: `${JSON.stringify(
         {
           tasks: {
-            start: 'deno run --allow-all server.ts',
+            start: `deno run ${DENO_PERMISSIONS} server.ts`,
             build: `pnpm --filter ${app.packageName} build`,
           },
         },
@@ -101,7 +114,9 @@ const denoTarget: DeployTargetSpec = {
         'COPY . .',
         `WORKDIR /repo/${app.dir}`,
         `EXPOSE ${port}`,
-        'CMD ["deno", "run", "--allow-all", "server.ts"]',
+        `CMD ["deno", "run", ${DENO_PERMISSIONS.split(' ')
+          .map((flag) => `"${flag}"`)
+          .join(', ')}, "server.ts"]`,
         '',
       ].join('\n'),
     }

@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from '@rstest/core'
@@ -15,15 +16,33 @@ describe('template integration (apps/start-rsbuild)', () => {
     const committed = readFileSync(join(repoRoot, 'apps/start-rsbuild/vercel.json'), 'utf8')
     expect(committed).toBe(generated)
   })
+})
 
-  it('the template build output satisfies the node and vercel contracts on disk', () => {
-    // dist/ is produced by the template build; turbo.json declares
-    // @swcstudio/start-rsbuild#build as a dependency of this
-    // package's test task, so the ordering holds for filtered and
-    // scheduled runs alike, not just the full battery. (SOTA-V04-03)
-    const appDir = join(repoRoot, 'apps/start-rsbuild')
-    expect(verifyBuildOutputOnDisk('node', appDir)).toMatchObject({ ok: true, missing: [] })
-    expect(verifyBuildOutputOnDisk('vercel', appDir)).toMatchObject({ ok: true, missing: [] })
-    expect(verifyBuildOutputOnDisk('static', appDir)).toMatchObject({ ok: true, missing: [] })
+describe('build output contract on disk', () => {
+  // A fixture dist, not another package's build output: this test must pass
+  // on a clean tree, in isolation. (SOTA-V06 A-09)
+  const appWithBuild = (): string => {
+    const appDir = mkdtempSync(join(tmpdir(), 'katalyst-deploy-'))
+    mkdirSync(join(appDir, 'dist', 'server'), { recursive: true })
+    mkdirSync(join(appDir, 'dist', 'client'), { recursive: true })
+    writeFileSync(join(appDir, 'dist', 'server', 'index.js'), '')
+    return appDir
+  }
+
+  it('a complete build satisfies the node, vercel and static contracts', () => {
+    const appDir = appWithBuild()
+    for (const target of ['node', 'vercel', 'static'] as const) {
+      expect(verifyBuildOutputOnDisk(target, appDir)).toMatchObject({ ok: true, missing: [] })
+    }
+  })
+
+  it('a client-only build fails the server targets and names the missing entry', () => {
+    const appDir = appWithBuild()
+    rmSync(join(appDir, 'dist', 'server'), { recursive: true })
+    expect(verifyBuildOutputOnDisk('node', appDir)).toMatchObject({
+      ok: false,
+      missing: ['dist/server/index.js'],
+    })
+    expect(verifyBuildOutputOnDisk('static', appDir)).toMatchObject({ ok: true })
   })
 })
