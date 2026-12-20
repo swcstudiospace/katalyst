@@ -7,7 +7,11 @@ import {
   securityHeadersMiddleware,
   shouldMintCsrfCookies,
 } from '../src/middleware'
-import { applySecurityHeaders } from '../src/security-headers'
+import {
+  applySecurityHeaders,
+  contentSecurityPolicy,
+  createCspNonce,
+} from '../src/security-headers'
 import { requestMiddleware } from '../src/start'
 
 // Middleware behaviour tests (finding 24). The limiter tests run
@@ -85,6 +89,17 @@ describe('security response headers (finding 19)', () => {
     const secure = new Headers()
     applySecurityHeaders(secure, request({ url: 'https://localhost/' }))
     expect(secure.get('strict-transport-security')).toContain('max-age=31536000')
+  })
+
+  it('admits exactly the request nonce in script-src', () => {
+    const nonce = createCspNonce()
+    expect(nonce).toMatch(/^[A-Za-z0-9+/]{22}==$/)
+    expect(createCspNonce()).not.toBe(nonce)
+
+    const headers = new Headers()
+    applySecurityHeaders(headers, request({ url: 'http://localhost/' }), nonce)
+    expect(headers.get('content-security-policy')).toContain(`script-src 'self' 'nonce-${nonce}'`)
+    expect(contentSecurityPolicy()).toContain("script-src 'self';")
   })
 })
 

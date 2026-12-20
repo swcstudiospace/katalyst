@@ -1,7 +1,11 @@
 import { readFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import serverEntry from './dist/server/index.js'
-import { applySecurityHeaders } from './src/security-headers'
+// Explicit `.ts`: host.ts runs unbundled under `node --experimental-strip-types`
+// (server.ts), which resolves only full file names. tsconfig enables
+// `rewriteRelativeImportExtensions`, which accepts `.ts` imports without
+// requiring `noEmit` and rewrites them to `.js` if tsc ever emits.
+import { applySecurityHeaders } from './src/security-headers.ts'
 
 // Static-asset + SSR fallthrough handler for the Rsbuild-built TanStack
 // Start app (SPE-46108 fallback; hardened in v0.3 Phase 4). Built client
@@ -45,6 +49,44 @@ export function resolveAsset(pathname: string): string | null {
   return join(clientDir, ...segments)
 }
 
+// An inline <script> (no src attribute): the code Start's SSR inlines.
+const inlineScript = /<script(?![^>]*\ssrc=)[^>]*>/i
+
+/**
+ * Security headers for a response that bypassed securityHeadersMiddleware.
+ * A response the middleware handled already carries its per-request nonce
+ * CSP; re-applying the nonce-less policy would block Start's inline
+ * hydration scripts, so it is returned untouched. Anything else (framework-
+ * level 404s, errors raised before the chain runs) gets the shared set with
+ * the nonce-less CSP, except HTML that holds inline scripts: no nonce can be
+ * retrofitted onto already-rendered markup without also admitting whatever
+ * script it contains, and `script-src 'self'` would block it, so that HTML
+ * gets every header but the CSP.
+ */
+export async function withFallbackSecurityHeaders(
+  response: Response,
+  request: Request,
+): Promise<Response> {
+  if (response.headers.has('content-security-policy')) {
+    return response
+  }
+  const headers = new Headers(response.headers)
+  applySecurityHeaders(headers, request)
+  let body: BodyInit | null = response.body
+  if (response.body !== null && headers.get('content-type')?.includes('text/html')) {
+    const bytes = await response.arrayBuffer()
+    if (inlineScript.test(new TextDecoder().decode(bytes))) {
+      headers.delete('content-security-policy')
+    }
+    body = bytes
+  }
+  return new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
+}
+
 export async function fetchHandler(request: Request): Promise<Response> {
   const { pathname } = new URL(request.url)
   const asset = resolveAsset(pathname)
@@ -66,5 +108,5 @@ export async function fetchHandler(request: Request): Promise<Response> {
       return new Response('Not Found', { status: 404, headers })
     }
   }
-  return serverEntry.fetch(request)
+  return withFallbackSecurityHeaders(await serverEntry.fetch(request), request)
 }

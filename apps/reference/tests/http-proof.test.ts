@@ -54,6 +54,7 @@ describe('reference app over HTTP', () => {
         PORT: String(PORT),
         DEMO_AUTH_EMAIL: EMAIL,
         DEMO_AUTH_PASSWORD: PASSWORD,
+        REF_EXPOSE_OUTBOX: '1',
         REF_DB_PATH: join(scratch, 'reference.db'),
         REF_UPLOAD_DIR: join(scratch, 'uploads'),
       },
@@ -99,7 +100,12 @@ describe('reference app over HTTP', () => {
     expect(list.notes[0]?.body).toBe('first reference note')
     expect(list.notes[0]?.author).toBe(EMAIL)
 
-    const outbox = (await (await fetch(`${BASE}/api/outbox`)).json()) as {
+    // The capture outbox leaks recipients and bodies: anonymous reads are refused.
+    expect((await fetch(`${BASE}/api/outbox`)).status).toBe(401)
+
+    const outbox = (await (
+      await fetch(`${BASE}/api/outbox`, { headers: { cookie: session } })
+    ).json()) as {
       messages: Array<{ to: Array<string>; subject: string; text?: string }>
     }
     expect(outbox.messages).toHaveLength(1)
