@@ -11,7 +11,7 @@ function createMockModel(): MockLanguageModelV3 {
   return new MockLanguageModelV3({
     doGenerate: async () => ({
       content: [{ type: 'text', text: 'mock summary' }],
-      finishReason: 'stop',
+      finishReason: { unified: 'length', raw: 'length' },
       usage,
       warnings: [],
     }),
@@ -45,5 +45,47 @@ describe('@swcstudio/ai facade', () => {
     }
     expect(text).toBe('mock summary')
     expect(model.doStreamCalls).toHaveLength(1)
+  })
+
+  it('returns the finish reason and usage', async () => {
+    const result = await generate({ model: createMockModel(), prompt: 'Summarise Katalyst' })
+    expect(result.usage.totalTokens).toBe(5)
+    // The mock stops on a length limit; callers can now see the truncation.
+    expect(result.finishReason).toBe('length')
+  })
+
+  it('rejects when the model rejects', async () => {
+    const model = new MockLanguageModelV3({
+      doGenerate: async () => {
+        throw new Error('provider down')
+      },
+    })
+    await expect(generate({ model, prompt: 'x' })).rejects.toThrow('provider down')
+  })
+
+  it('forwards the abort signal to the model', async () => {
+    const model = createMockModel()
+    const controller = new AbortController()
+    await generate({ model, prompt: 'x', abortSignal: controller.signal })
+    expect(model.doGenerateCalls[0]?.abortSignal).toBe(controller.signal)
+  })
+
+  it('errors the stream when the provider fails mid-stream instead of ending silently', async () => {
+    const model = new MockLanguageModelV3({
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          chunks: [
+            { type: 'text-start', id: 'text-1' },
+            { type: 'text-delta', id: 'text-1', delta: 'partial ' },
+            { type: 'error', error: new Error('upstream failed') },
+          ],
+        }),
+      }),
+    })
+    const seen: Array<unknown> = []
+    const reader = stream({ model, prompt: 'x', onError: (error) => seen.push(error) }).getReader()
+    expect((await reader.read()).value).toBe('partial ')
+    await expect(reader.read()).rejects.toThrow('upstream failed')
+    expect(seen).toHaveLength(1)
   })
 })
