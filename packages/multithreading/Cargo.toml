@@ -4,7 +4,7 @@ members = ["crates/kernels", "crates/native", "crates/wasm"]
 
 [workspace.package]
 edition = "2021"
-license = "MIT"
+license = "AGPL-3.0-only"
 rust-version = "1.88"
 
 [workspace.dependencies]

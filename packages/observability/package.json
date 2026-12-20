@@ -14,11 +14,17 @@
   "files": [
     "dist"
   ],
+  "license": "AGPL-3.0-only",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "name": "@swcstudio/observability",
   "publishConfig": {
     "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/swcstudiospace/katalyst.git",
+    "directory": "packages/observability"
   },
   "scripts": {
     "build": "rslib build",
