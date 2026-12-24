@@ -27,20 +27,14 @@ class SqliteDatabase implements Database {
   readonly #db: DatabaseSync
   #txDepth = 0
 
-  constructor(path: string, busyTimeoutMs = 5000) {
+  constructor(path: string) {
     this.#db = openSqlite(path)
-    // Wait, bounded (`busyTimeoutMs`, default 5s), for another
-    // writer's lock instead of failing at once. Set at open, before
-    // any transaction, so it is never a no-op inside one (SQLite
-    // ignores this PRAGMA mid-transaction; `openSqlite` never opens
-    // one). This bounds each statement/transaction, not a whole
-    // multi-migration run (N transactions can wait up to
-    // N × timeout). A lock held longer surfaces as a busy error,
+    // Wait, bounded (5s), for another writer's lock instead of failing at
+    // once. Set at open, before any transaction, so it is never a no-op
+    // inside one. A lock held longer than this surfaces as a busy error,
     // which `migrate`/`rollback` convert to `MigrationError`
-    // (`migration_busy`) for the caller to retry; retries are safe
-    // (each migration and the checksum adoption are transactional).
-    const timeout = Math.max(0, Math.trunc(busyTimeoutMs))
-    this.#db.exec(`PRAGMA busy_timeout = ${timeout}`)
+    // (`migration_busy`) for the caller to retry.
+    this.#db.exec('PRAGMA busy_timeout = 5000')
     this.#db.exec('PRAGMA foreign_keys = ON')
   }
 
@@ -122,14 +116,6 @@ class SqliteDatabase implements Database {
  * an ephemeral database (the CI/test shape). The parent directory
  * of a file path must already exist.
  */
-export interface SqliteDatabaseOptions {
-  /** Per-statement SQLite lock wait in ms. Default 5000. */
-  busyTimeoutMs?: number
-}
-
-export function createSqliteDatabase(
-  path = ':memory:',
-  options?: SqliteDatabaseOptions,
-): Database {
-  return new SqliteDatabase(path, options?.busyTimeoutMs ?? 5000)
+export function createSqliteDatabase(path = ':memory:'): Database {
+  return new SqliteDatabase(path)
 }

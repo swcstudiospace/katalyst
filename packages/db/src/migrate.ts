@@ -102,11 +102,6 @@ export function migrationChecksum(migration: Migration): string {
 }
 
 function matchesLedger(migration: Migration, recorded: string): boolean {
-  // An empty recorded value matches nothing: it must never be
-  // accepted via an accidental `acceptedChecksums: ['']`.
-  if (recorded === '') {
-    return false
-  }
   if (recorded === migrationChecksum(migration)) {
     return true
   }
@@ -117,53 +112,20 @@ function matchesLedger(migration: Migration, recorded: string): boolean {
   )
 }
 
-/**
- * Structured driver codes only — never free-text substrings, so a
- * user migration whose SQL or message merely mentions "busy",
- * "locked" or "duplicate key" is not misclassified. Covers
- * node:sqlite (`errcode`, incl. extended codes), Postgres
- * (SQLSTATE `code`) and MySQL (`errno`/`code`).
- */
-function errorCodes(error: unknown): Array<string | number> {
-  if (!(error instanceof Error)) {
-    return []
+function errorText(error: unknown): string {
+  if (error instanceof Error) {
+    const code = (error as { code?: unknown }).code
+    return `${error.name} ${error.message} ${typeof code === 'string' || typeof code === 'number' ? code : ''}`
   }
-  const e = error as { code?: unknown; errcode?: unknown; errno?: unknown }
-  const codes: Array<string | number> = []
-  for (const value of [e.code, e.errcode, e.errno]) {
-    if (typeof value === 'string' || typeof value === 'number') {
-      codes.push(value)
-    }
-  }
-  return codes
+  return String(error)
 }
 
 function isBusyError(error: unknown): boolean {
-  for (const code of errorCodes(error)) {
-    if (code === 'SQLITE_BUSY' || code === 'SQLITE_LOCKED' || code === '55P03') {
-      return true
-    }
-    // SQLite primary result codes 5 (BUSY) / 6 (LOCKED), also the
-    // low byte of extended codes (e.g. BUSY_SNAPSHOT).
-    if (typeof code === 'number' && ((code & 0xff) === 5 || (code & 0xff) === 6)) {
-      return true
-    }
-  }
-  return false
+  return /busy|locked/i.test(errorText(error))
 }
 
 function isUniqueViolation(error: unknown): boolean {
-  for (const code of errorCodes(error)) {
-    if (code === '23505' || code === 'ER_DUP_ENTRY' || code === 1062) {
-      return true
-    }
-    // SQLite extended codes: 1555 (CONSTRAINT_PRIMARYKEY),
-    // 2067 (CONSTRAINT_UNIQUE); bare 19 also covers FK/NOT NULL.
-    if (code === 1555 || code === 2067) {
-      return true
-    }
-  }
-  return false
+  return /unique|primary key|duplicate key/i.test(errorText(error))
 }
 
 function busyMigrationError(error: unknown): MigrationError {
@@ -226,64 +188,72 @@ export function migrate(
       outdated.push([migration, row.checksum, checksum])
     }
   }
-  if (outdated.length > 0) {
-    // Adopt every outdated row in ONE transaction: a failure on any
-    // row rolls the whole adoption back, so a failed migrate never
-    // leaves the ledger half-adopted. Each row is conditional on the
-    // value just read; a bounded retry re-reads and re-validates, so
-    // a concurrent legitimate adoption (to this checksum, or to
-    // another value this runner accepts) is adopted from, while a
-    // move to a divergent value — or a concurrent adoption to a
-    // different revision this runner does not accept — fails loudly
-    // with nothing moved.
+  for (const [migration, recorded, checksum] of outdated) {
+    // Re-read and move the row inside one transaction, conditional on
+    // the value just read, so a concurrent runner's move is never
+    // clobbered and a failure here rolls the update back.
     try {
       db.transaction(() => {
-        for (const [migration, , checksum] of outdated) {
-          for (let attempt = 0; attempt < 3; attempt++) {
-            const row = db.get<LedgerRow>(
-              `SELECT checksum FROM "${LEDGER}" WHERE id = ?`,
-              [migration.id],
-            )
-            if (row === undefined) {
-              throw new MigrationError(
-                'migration_ledger_missing',
-                `Migration ${migration.id} ledger row disappeared during checksum adoption`,
-              )
-            }
-            if (row.checksum === checksum) {
-              break
-            }
-            if (!matchesLedger(migration, row.checksum)) {
-              throw new MigrationChecksumError(migration.id)
-            }
+        const row = db.get<LedgerRow>(
+          `SELECT checksum FROM "${LEDGER}" WHERE id = ?`,
+          [migration.id],
+        )
+        if (row === undefined || row.checksum === checksum) {
+          return
+        }
+        if (!matchesLedger(migration, row.checksum)) {
+          // A concurrent runner moved this row off the value this
+          // runner accepted. If it moved the row this runner had
+          // already accepted (recorded), the migration was adopted
+          // by that runner: do not clobber or fail on its value.
+          if (row.checksum !== recorded && matchesLedger(migration, recorded)) {
             const moved = db.run(
               `UPDATE "${LEDGER}" SET checksum = ? WHERE id = ? AND checksum = ?`,
-              [checksum, migration.id, row.checksum],
+              [checksum, migration.id, recorded],
             )
-            if (moved.changes !== 0) {
-              break
+            if (moved.changes === 0) {
+              // The row no longer holds `recorded`: this runner has
+              // NOT adopted it unless the row now holds exactly this
+              // runner's checksum. A row moved to another merely
+              // acceptable value (source hash / acceptedChecksums) by
+              // a writer outside `migrate` must fail loudly here, not
+              // be reported as adopted by this migrate.
+              const current = db.get<LedgerRow>(
+                `SELECT checksum FROM "${LEDGER}" WHERE id = ?`,
+                [migration.id],
+              )
+              if (current?.checksum === checksum) {
+                return
+              }
+              throw new MigrationChecksumError(migration.id)
             }
-            // Rewritten between SELECT and UPDATE: loop re-reads and
-            // re-validates the value now present.
+            return
           }
-          // Exhausting the bounded retry without landing on
-          // `checksum` means the row kept moving under us.
-          const settled = db.get<LedgerRow>(
+          throw new MigrationChecksumError(migration.id)
+        }
+        const moved = db.run(`UPDATE "${LEDGER}" SET checksum = ? WHERE id = ? AND checksum = ?`, [
+          checksum,
+          migration.id,
+          row.checksum,
+        ])
+        if (moved.changes === 0) {
+          // Concurrently deleted or rewritten between SELECT and
+          // UPDATE: only a row now holding exactly `checksum` (a
+          // concurrent adopter) may be left alone.
+          const current = db.get<LedgerRow>(
             `SELECT checksum FROM "${LEDGER}" WHERE id = ?`,
             [migration.id],
           )
-          if (settled?.checksum !== checksum) {
-            if (settled === undefined) {
-              throw new MigrationError(
-                'migration_ledger_missing',
-                `Migration ${migration.id} ledger row disappeared during checksum adoption`,
-              )
-            }
-            // The retry loop above breaks only on success or on
-            // `checksum`; reaching here with an acceptable value
-            // means attempts ran out while it kept moving.
-            throw new MigrationChecksumError(migration.id)
+          if (current?.checksum === checksum) {
+            return
           }
+          if (current === undefined) {
+            throw new MigrationError(
+              'migration_ledger_missing',
+              `Migration ${migration.id} ledger row disappeared during checksum adoption`,
+            )
+          }
+          throw new MigrationChecksumError(migration.id)
         }
       })
     } catch (error) {
@@ -301,10 +271,6 @@ export function migrate(
   const appliedNow: Array<string> = []
   for (const migration of pending) {
     let ran: boolean
-    // Set only around the ledger INSERT: a unique violation from
-    // `up()` (user tables) must never be swallowed as a concurrent
-    // ledger-row collision.
-    let insertingLedgerRow = false
     try {
       ran = db.transaction(() => {
         // Another runner may have applied it since the snapshot above.
@@ -318,7 +284,6 @@ export function migrate(
           return false
         }
         migration.up(db)
-        insertingLedgerRow = true
         db.run(`INSERT INTO "${LEDGER}" (id, name, checksum, applied_at) VALUES (?, ?, ?, ?)`, [
           migration.id,
           migration.name,
@@ -331,7 +296,7 @@ export function migrate(
       if (isBusyError(error)) {
         throw busyMigrationError(error)
       }
-      if (insertingLedgerRow && isUniqueViolation(error)) {
+      if (isUniqueViolation(error)) {
         // A concurrent runner committed this ledger row between our
         // SELECT and INSERT (possible when `transaction` does not
         // serialize writers upfront). Our transaction has rolled
@@ -399,41 +364,19 @@ export function rollback(
         `SELECT id FROM "${LEDGER}" ORDER BY id DESC LIMIT 1`,
       )
       if (newest?.id !== row.id) {
-        // Superseded by a newer row since the snapshot (or a
-        // concurrent rollback raced us): fail loudly instead of
-        // silently rolling back fewer steps than requested.
-        throw new MigrationError(
-          'migration_rollback_raced',
-          `Rollback of ${row.id} raced a concurrent change to the ledger — retry the rollback`,
-        )
+        return false
       }
-      // Adopt a legacy/accepted checksum to the current one in this
-      // transaction before deleting the row, so an accepted value is
-      // never rolled back without an adoption audit (the UPDATE and
-      // DELETE commit or roll back together).
-      const currentChecksum = migrationChecksum(migration)
-      if (current.checksum !== currentChecksum) {
-        db.run(`UPDATE "${LEDGER}" SET checksum = ? WHERE id = ? AND checksum = ?`, [
-          currentChecksum,
-          row.id,
-          current.checksum,
-        ])
-      }
-      migration.down(db)
-      db.run(`DELETE FROM "${LEDGER}" WHERE id = ?`, [row.id])
-      return true
+        migration.down(db)
+        db.run(`DELETE FROM "${LEDGER}" WHERE id = ?`, [row.id])
+        return true
       })
     } catch (error) {
       if (isBusyError(error)) throw busyMigrationError(error)
       throw error
     }
-    if (!ran) {
-      throw new MigrationError(
-        'migration_rollback_raced',
-        `Rollback of ${row.id} raced a concurrent change to the ledger — retry the rollback`,
-      )
+    if (ran) {
+      rolledBack.push(row.id)
     }
-    rolledBack.push(row.id)
   }
   return { rolledBack }
 }

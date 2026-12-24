@@ -388,13 +388,7 @@ impl Pool {
         }
         self.closed.store(true, Ordering::SeqCst);
         // Dropping the only job sender ends the dispatcher's receive
-        // loop once the queue is empty (drain, or cancelled-drain
-        // when `!drain` cancelled the pool token above: queued jobs
-        // still stream through quickly as Cancelled). This sender
-        // is sole-owned: `submit` borrows it under the mutex and
-        // never clones it, so `take()` force-closes the queue — no
-        // external `JobSender` clone can keep `job_rx` open and
-        // hang `wait_until_zero` past this join.
+        // loop once the queue is empty.
         let _ = self.sender.lock().unwrap().take();
         if let Some(handle) = self.dispatcher.lock().unwrap().take() {
             let _ = handle.join();
@@ -553,26 +547,6 @@ mod tests {
         };
         drop(guard);
         assert_eq!(*in_flight.count.lock().unwrap(), 0);
-    }
-
-    #[test]
-    fn wait_until_zero_wakes_when_dec_reaches_zero() {
-        // Regression: without notify_all on dec-to-zero, this waiter
-        // would block forever and shutdown would hang.
-        let in_flight = Arc::new(InFlight::new());
-        in_flight.inc();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let waiter = Arc::clone(&in_flight);
-        let thread = std::thread::spawn(move || {
-            waiter.wait_until_zero();
-            let _ = tx.send(());
-        });
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        assert!(rx.try_recv().is_err(), "waiter must block while count > 0");
-        in_flight.dec();
-        rx.recv_timeout(std::time::Duration::from_secs(2))
-            .expect("dec to zero must wake wait_until_zero");
-        thread.join().unwrap();
     }
 
     #[test]

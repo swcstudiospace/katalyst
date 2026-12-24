@@ -55,15 +55,9 @@ database whose applied migration was edited or is missing from the
 list. Processes booting together apply each step once (with the
 SQLite adapter, via `BEGIN IMMEDIATE`; other adapters must serialize
 writers in `transaction` for the same guarantee). `rollback`
-unwinds the newest steps (and fails with `migration_rollback_raced`
-if a concurrent change superseded the requested steps). The SQLite
-adapter waits up to 5s per statement/transaction for another
-writer's lock (`busy_timeout`, override with
-`createSqliteDatabase(path, { busyTimeoutMs })`); a multi-migration
-run can therefore wait up to N × timeout — there is no whole-run
-deadline. A longer-held lock fails as `MigrationError` with code
-`migration_busy` — retry it; retries are safe because each step,
-and the whole checksum adoption, is transactional.
+unwinds the newest steps. The SQLite adapter waits up to 5s
+(`busy_timeout`) for another writer's lock; a longer-held lock fails
+as `MigrationError` with code `migration_busy` — retry it.
 
 Give each migration a `checksum` (its SQL text, or a revision you
 bump). Without one the checksum hashes the source of `up`/`down`,
@@ -72,10 +66,7 @@ it on an existing database, add `checksum` without changing the
 build output: `migrate` moves matching ledger rows to the new value.
 If the output has already changed, list the value stored in
 `_katalyst_migrations` in `acceptedChecksums`. After rows have moved,
-earlier builds without `checksum` report a mismatch. Remove an
-entry from `acceptedChecksums` once its rows have moved: leaving it
-listed would silently re-accept a ledger row later reverted to that
-old value. (An empty-string checksum is never accepted.)
+earlier builds without `checksum` report a mismatch.
 
 ```ts
 import { migrate, rollback } from '@swcstudio/db'
