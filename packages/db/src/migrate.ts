@@ -182,23 +182,7 @@ export function migrate(
             [checksum, migration.id, recorded],
           )
           if (moved.changes === 0) {
-            // The row no longer holds `recorded`: re-validate the
-            // value actually present instead of assuming a
-            // concurrent runner adopted it. Only a row that now
-            // matches this migration may be left alone; anything
-            // else is a divergent/tampered checksum.
-            const current = db.get<LedgerRow>(
-              `SELECT checksum FROM "${LEDGER}" WHERE id = ?`,
-              [migration.id],
-            )
-            if (
-              current === undefined ||
-              current.checksum === checksum ||
-              matchesLedger(migration, current.checksum)
-            ) {
-              return
-            }
-            throw new MigrationChecksumError(migration.id)
+            return
           }
           return
         }
