@@ -45,6 +45,14 @@ export class DeployError extends Error {
 
 const SERVER_OUTPUTS = ['dist/server/index.js', 'dist/client'] as const
 
+/**
+ * Host files that must never enter an image from a repo-root context:
+ * VCS history, env files and runtime data, at any depth. A
+ * `<Dockerfile>.dockerignore` replaces the root `.dockerignore`, so it has to
+ * be complete on its own.
+ */
+const PRIVATE_CONTEXT_PATHS = ['**/.git', '**/.env*', '**/.data', '**/.uploads']
+
 const nodeTarget: DeployTargetSpec = {
   id: 'node',
   name: 'Node server',
@@ -61,7 +69,9 @@ const nodeTarget: DeployTargetSpec = {
         'RUN corepack enable',
         'COPY . .',
         'RUN pnpm install --frozen-lockfile',
-        `RUN pnpm --filter ${app.packageName} build`,
+        // `...` builds the app's workspace dependencies first: the context
+        // carries no `dist` from the host.
+        `RUN pnpm --filter ${app.packageName}... build`,
         // Runtime: production mode and an unprivileged user (the build above needs
         // dev dependencies and root, the running server does not). The app's
         // writable data directories are handed to that user.
@@ -76,7 +86,13 @@ const nodeTarget: DeployTargetSpec = {
       // Docker reads `.dockerignore` beside the Dockerfile only as
       // `<Dockerfile>.dockerignore` when the build context is elsewhere
       // (SOTA-V06 A-06).
-      [`${app.dir}/Dockerfile.dockerignore`]: ['node_modules', 'dist', '.uploads', ''].join('\n'),
+      [`${app.dir}/Dockerfile.dockerignore`]: [
+        ...PRIVATE_CONTEXT_PATHS,
+        '**/node_modules',
+        '**/dist',
+        '**/.turbo',
+        '',
+      ].join('\n'),
     }
   },
 }
@@ -119,6 +135,9 @@ const denoTarget: DeployTargetSpec = {
           .join(', ')}, "server.ts"]`,
         '',
       ].join('\n'),
+      // The image neither installs nor builds, so unlike the node target it
+      // keeps the host's `node_modules` and `dist` in the context.
+      [`${app.dir}/Dockerfile.deno.dockerignore`]: [...PRIVATE_CONTEXT_PATHS, ''].join('\n'),
     }
   },
 }

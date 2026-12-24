@@ -25,7 +25,8 @@ await storage.list('docs/') // ['docs/hello.txt']
   disk adapter additionally verifies each resolved path stays
   under its root, writes via temp-file + rename (no half-written
   objects), and keeps content types in `<file>.kmeta.json`
-  sidecars that listings hide.
+  sidecars that listings hide. Key segments shaped like its
+  sidecar or temp files are reserved and throw `InvalidKeyError`.
 - **Capability URLs**: with a `capabilitySecret`, an adapter signs
   expiring HMAC URLs (`capabilityUrl`) that `verifyCapabilityUrl`
   resolves back to a key — constant-time, expiry-aware, and

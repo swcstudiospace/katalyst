@@ -12,7 +12,7 @@ code.
 | --------------------- | -------------------- | --------------------------------------------------------------------------- |
 | Auth & sessions       | `@swcstudio/auth`    | `src/services.ts`, `/api/sign-in`, `/api/sign-out`, protected `/notes`      |
 | Database & migrations | `@swcstudio/db`      | `notes` table via the typed layer; migration `0001` applied at boot         |
-| Storage               | `@swcstudio/storage` | `/api/upload` (disk adapter, limits + allowlist)                            |
+| Storage               | `@swcstudio/storage` | `/api/upload` (disk; session, per-user keys, limits + allowlist)            |
 | Email                 | `@swcstudio/email`   | `note-created` template via the capture transport; inspect at `/api/outbox` |
 | Jobs                  | `@swcstudio/jobs`    | `note-created` job enqueued on note creation; its handler sends the email   |
 | Cache                 | `@swcstudio/cache`   | note count via `getOrSet` (5s TTL, `notes` tag, invalidated on write)       |

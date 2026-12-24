@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from '@rstest/core'
-import { createDiskStorage, createMemoryStorage } from '../src/index'
+import { createDiskStorage, createMemoryStorage, InvalidKeyError } from '../src/index'
 import { describeStorageContract } from './contract'
 
 describeStorageContract('memory', () => createMemoryStorage({ capabilitySecret: 'test-secret' }))
@@ -76,6 +76,39 @@ describe('disk adapter concurrent writes (STOR-01)', () => {
       payloads.some((bytes) => Buffer.from(bytes).equals(Buffer.from(stored as Uint8Array))),
     ).toBe(true)
     expect(readdirSync(join(root, 'shared')).filter((name) => name.includes('.tmp-'))).toEqual([])
+  })
+})
+
+describe('disk adapter reserved names', () => {
+  it('rejects keys that would address its sidecar or temp files', async () => {
+    const storage = createDiskStorage({ root: join(diskRoot, 'reserved') })
+    await storage.put('a', 'payload', { contentType: 'application/json' })
+    const reserved = [
+      'a.kmeta.json',
+      'a.KMETA.JSON',
+      'b.kmeta.json/c',
+      'a.tmp-12-00000000-0000-4000-8000-000000000000',
+    ]
+    for (const key of reserved) {
+      await expect(storage.put(key, '{"contentType":"text/html"}')).rejects.toBeInstanceOf(
+        InvalidKeyError,
+      )
+      await expect(storage.get(key)).rejects.toBeInstanceOf(InvalidKeyError)
+      await expect(storage.delete(key)).rejects.toBeInstanceOf(InvalidKeyError)
+    }
+    expect((await storage.stat('a'))?.contentType).toBe('application/json')
+  })
+
+  it('lists while puts are renaming temp files into place', async () => {
+    const storage = createDiskStorage({ root: join(diskRoot, 'list-during-put') })
+    await storage.put('seed.txt', 'seed')
+    const puts = Array.from({ length: 48 }, (_, i) => storage.put(`k/${i}.txt`, 'x'.repeat(4096)))
+    const lists = Array.from({ length: 48 }, () => storage.list())
+    const [listed] = await Promise.all([Promise.all(lists), Promise.all(puts)])
+    for (const keys of listed) {
+      expect(keys).toContain('seed.txt')
+      expect(keys.filter((key) => key.includes('.tmp-'))).toEqual([])
+    }
   })
 })
 

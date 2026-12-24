@@ -123,10 +123,19 @@ describe('reference app over HTTP', () => {
     // Storage round-trip.
     const form = new FormData()
     form.set('file', new File(['reference upload'], 'ref.txt', { type: 'text/plain' }))
-    const uploaded = await fetch(`${BASE}/api/upload`, { method: 'POST', body: form })
+    expect((await fetch(`${BASE}/api/upload`, { method: 'POST', body: form })).status).toBe(401)
+    const uploaded = await fetch(`${BASE}/api/upload`, {
+      method: 'POST',
+      headers: { cookie: session },
+      body: form,
+    })
     expect(uploaded.status).toBe(201)
-    const downloaded = await (await fetch(`${BASE}/api/upload?key=ref.txt`)).text()
-    expect(downloaded).toBe('reference upload')
+    const { key } = (await uploaded.json()) as { key: string }
+    const downloadUrl = `${BASE}/api/upload?key=${encodeURIComponent(key)}`
+    expect((await fetch(downloadUrl)).status).toBe(401)
+    const downloaded = await fetch(downloadUrl, { headers: { cookie: session } })
+    expect(downloaded.headers.get('content-disposition')).toBe('attachment')
+    expect(await downloaded.text()).toBe('reference upload')
 
     // i18n: both locales, negotiation, plurals.
     const de = (await (

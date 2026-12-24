@@ -113,36 +113,53 @@ describe('rate limiter behaviour (findings 22, 24)', () => {
     expect((await checkApiRateLimit(request())).allowed).toBe(false)
   })
 
-  it('global ceiling caps authenticated callers too (finding 22, disposition pinned)', async () => {
+  it('does not charge the global ceiling for requests already denied per key', async () => {
+    const { checkApiRateLimit, mintAnonymousVisitor } = await import('../src/security')
+    // The shared 'anonymous' bucket is spent by the test above; hammer it
+    // past the ceiling (30 in this module instance).
+    for (let i = 0; i < 40; i++) {
+      expect((await checkApiRateLimit(request())).allowed).toBe(false)
+    }
+    const visitor = mintAnonymousVisitor()
+    const result = await checkApiRateLimit(request({ cookie: `katalyst-anon=${visitor.id}` }))
+    expect(result.allowed).toBe(true)
+  })
+
+  it('caps anonymous callers and sessions with separate global ceilings', async () => {
     const { checkApiRateLimit, mintAnonymousVisitor } = await import('../src/security')
     const { getAuthService } = await import('../src/auth')
-    // Exhaust the anonymous-global ceiling (RATE_LIMIT_PER_MINUTE * 10
-    // = 30 in this module instance) with distinct visitor keys, each
-    // under its own per-key budget.
+    const allowedAsVisitor = async () => {
+      const visitor = mintAnonymousVisitor()
+      return (await checkApiRateLimit(request({ cookie: `katalyst-anon=${visitor.id}` }))).allowed
+    }
+    // Distinct visitors, each under its own budget, exhaust the ceiling.
     let denied = false
     for (let i = 0; i < 40 && !denied; i++) {
-      const visitor = mintAnonymousVisitor()
-      const result = await checkApiRateLimit(request({ cookie: `katalyst-anon=${visitor.id}` }))
-      denied = !result.allowed
+      denied = !(await allowedAsVisitor())
     }
     expect(denied).toBe(true)
-    // An authenticated caller does not escape the global ceiling:
-    // sessions are not exempt, so minting sessions cannot multiply
-    // the aggregate budget (deliberate, see checkApiRateLimit docs).
+
     const auth = await getAuthService()
     if (auth === null) {
       throw new Error('demo auth service not configured')
     }
-    const signedIn = await auth.signIn({
-      email: 'middleware@example.com',
-      password: 'middleware-' + 'password',
-    })
-    const result = await checkApiRateLimit(
-      request({ cookie: `katalyst_session=${signedIn.session.token}` }),
-    )
-    expect(result.allowed).toBe(false)
-    // The global-ceiling loop performs up to 40 full limiter checks
-    // plus a demo sign-in; on a loaded host that exceeds the default
-    // 5s test timeout, so this test carries an explicit budget.
+    // Signed-in callers are unaffected, but minting sessions does not
+    // escape their own aggregate ceiling.
+    let allowed = 0
+    for (let i = 0; i < 11; i++) {
+      const { session } = await auth.signIn({
+        email: 'middleware@example.com',
+        password: 'middleware-' + 'password',
+      })
+      for (let j = 0; j < 3; j++) {
+        const result = await checkApiRateLimit(
+          request({ cookie: `katalyst_session=${session.token}` }),
+        )
+        allowed += result.allowed ? 1 : 0
+      }
+    }
+    expect(allowed).toBe(30)
+    // Sign-ins hash passwords; on a loaded host this exceeds the default
+    // 5s test timeout.
   }, 30_000)
 })

@@ -10,10 +10,27 @@ describe('deploy hardening (SOTA-V06 A-06, A-08)', () => {
     }
   })
 
-  it('the node target emits Dockerfile.dockerignore beside the Dockerfile', () => {
+  it('container targets keep env files, data and history out of the context at any depth', () => {
+    for (const [target, ignoreFile] of [
+      ['node', 'apps/app/Dockerfile.dockerignore'],
+      ['deno', 'apps/app/Dockerfile.deno.dockerignore'],
+    ] as const) {
+      const lines = (generateDeployFiles(target, APP)[ignoreFile] as string).split('\n')
+      expect(lines).toEqual(
+        expect.arrayContaining(['**/.git', '**/.env*', '**/.data', '**/.uploads']),
+      )
+    }
+  })
+
+  it('the node image drops host build output and builds workspace dependencies itself', () => {
     const files = generateDeployFiles('node', APP)
-    expect(files['apps/app/Dockerfile.dockerignore']).toContain('node_modules')
-    expect(files['apps/app/.dockerignore']).toBeUndefined()
+    const ignored = (files['apps/app/Dockerfile.dockerignore'] as string).split('\n')
+    expect(ignored).toEqual(expect.arrayContaining(['**/node_modules', '**/dist']))
+    expect(files['apps/app/Dockerfile']).toContain('RUN pnpm --filter @swcstudio/app... build')
+    // The deno image has no build step, so it must keep both.
+    const deno = generateDeployFiles('deno', APP)['apps/app/Dockerfile.deno.dockerignore']
+    expect(deno).not.toContain('node_modules')
+    expect(deno).not.toContain('dist')
   })
 
   it('rejects unsafe app info before generating shell-interpolated files', () => {

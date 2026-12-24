@@ -34,9 +34,11 @@ const { logger } = createObservability()
 /* TRUSTED_PROXY_HOPS recorded by the outermost trusted proxy when    */
 /* TRUSTED_PROXY_HOPS >= 1 (the header is ignored entirely at 0),     */
 /* else the per-visitor anonymous key, else the shared anonymous      */
-/* bucket — which is additionally capped by a global anonymous        */
-/* limiter so rotating cookies/headers cannot mint unlimited          */
-/* attempts. Secrets/limits come from the env contract                */
+/* bucket. Requests allowed by their own key then count against an    */
+/* aggregate ceiling, one for sessions and one for everyone else, so  */
+/* rotating cookies/headers cannot mint unlimited attempts and        */
+/* anonymous traffic cannot use up the budget of signed-in users.     */
+/* Secrets/limits come from the env contract                          */
 /* (CSRF_SECRET, RATE_LIMIT_PER_MINUTE in ../env.ts); an unset        */
 /* CSRF secret means a per-boot random one (development posture,       */
 /* logged loudly) so the template runs unconfigured without ever      */
@@ -63,22 +65,41 @@ export const csrf = createCsrfProtection({ secret: csrfSecret })
 // The schema guarantees a positive-integer string, so Number() here
 // cannot coerce garbage into a silent default.
 const perMinute = Number(bootEnv.RATE_LIMIT_PER_MINUTE)
-export const apiRateLimiter = createRateLimiter({
+/** Per-session budget. */
+export const sessionRateLimiter = createRateLimiter({
   limit: perMinute,
   windowMs: 60_000,
-  // Session keys live here: fail closed at capacity rather than letting
-  // key rotation evict (and reset) live session counters.
+  // Fail closed at capacity rather than letting key rotation evict
+  // (and reset) live session counters.
   failClosedOnFull: true,
 })
 
 /**
- * Ceiling for callers with no trustworthy identity (no session and
- * no trusted client IP): rotating visitor cookies still lands here,
- * so anonymous attempts stay bounded in aggregate. Sized above the
- * per-key limit so ordinary distinct visitors do not share fate at
- * the per-key threshold.
+ * Per-IP / per-visitor budget. A separate store that evicts when
+ * full: anonymous keys are cheap to rotate and must never fill the
+ * store the session counters live in.
+ */
+export const anonymousRateLimiter = createRateLimiter({
+  limit: perMinute,
+  windowMs: 60_000,
+})
+
+/**
+ * Aggregate ceiling for callers without a session: rotating visitor
+ * cookies still lands here. Sized above the per-key limit so ordinary
+ * distinct visitors do not share fate at the per-key threshold.
  */
 export const anonymousGlobalRateLimiter = createRateLimiter({
+  limit: perMinute * 10,
+  windowMs: 60_000,
+})
+
+/**
+ * Aggregate ceiling for sessions, so minting many sessions does not
+ * multiply into unbounded per-session budgets. Separate from the
+ * anonymous one: anonymous load must not deny signed-in users.
+ */
+export const sessionGlobalRateLimiter = createRateLimiter({
   limit: perMinute * 10,
   windowMs: 60_000,
 })
@@ -280,21 +301,22 @@ export async function rateLimitKey(request: Request): Promise<string> {
 }
 
 /**
- * Layered `/api/*` check: a global ceiling covering EVERY key
- * (sessions included) plus the per-key limiter. Sessions are not
- * exempt: a caller who minted many sessions must not convert one
- * anonymous-global budget into unbounded per-session budgets, and
- * rotating session keys must not churn the shared per-key store
- * past the aggregate. Global-first means a globally-denied request
- * does not also consume per-key budget.
+ * Layered `/api/*` check: the caller's own budget first, then the
+ * aggregate ceiling for its class (session or anonymous). Only
+ * requests the per-key limiter allows consume the shared ceiling, so
+ * one caller over its limit cannot spend everyone else's budget.
  */
 export async function checkApiRateLimit(request: Request) {
   const key = await rateLimitKey(request)
-  const global = await anonymousGlobalRateLimiter.check('anonymous-global')
-  if (!global.allowed) {
-    return global
+  const isSession = key.startsWith('session:')
+  const own = await (isSession ? sessionRateLimiter : anonymousRateLimiter).check(key)
+  if (!own.allowed) {
+    return own
   }
-  return apiRateLimiter.check(key)
+  const global = await (isSession ? sessionGlobalRateLimiter : anonymousGlobalRateLimiter).check(
+    'global',
+  )
+  return global.allowed ? own : global
 }
 
 export { rateLimitHeaders, readCookie }
