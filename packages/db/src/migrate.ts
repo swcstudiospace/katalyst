@@ -142,7 +142,7 @@ export function migrate(
 ): { applied: Array<string> } {
   const byId = indexMigrations(migrations)
   const applied = appliedRows(db)
-  const outdated: Array<[migration: Migration, recorded: string, checksum: string]> = []
+  const outdated: Array<[id: string, checksum: string]> = []
   for (const row of applied) {
     const migration = byId.get(row.id)
     if (migration === undefined) {
@@ -156,44 +156,11 @@ export function migrate(
     }
     const checksum = migrationChecksum(migration)
     if (checksum !== row.checksum) {
-      outdated.push([migration, row.checksum, checksum])
+      outdated.push([row.id, checksum])
     }
   }
-  for (const [migration, recorded, checksum] of outdated) {
-    // Re-read and move the row inside one transaction, conditional on
-    // the value just read, so a concurrent runner's move is never
-    // clobbered and a failure here rolls the update back.
-    db.transaction(() => {
-      const row = db.get<LedgerRow>(
-        `SELECT checksum FROM "${LEDGER}" WHERE id = ?`,
-        [migration.id],
-      )
-      if (row === undefined || row.checksum === checksum) {
-        return
-      }
-      if (!matchesLedger(migration, row.checksum)) {
-        // A concurrent runner moved this row off the value this
-        // runner accepted. If it moved the row this runner had
-        // already accepted (recorded), the migration was adopted
-        // by that runner: do not clobber or fail on its value.
-        if (row.checksum !== recorded && matchesLedger(migration, recorded)) {
-          const moved = db.run(
-            `UPDATE "${LEDGER}" SET checksum = ? WHERE id = ? AND checksum = ?`,
-            [checksum, migration.id, recorded],
-          )
-          if (moved.changes === 0) {
-            return
-          }
-          return
-        }
-        throw new MigrationChecksumError(migration.id)
-      }
-      db.run(`UPDATE "${LEDGER}" SET checksum = ? WHERE id = ? AND checksum = ?`, [
-        checksum,
-        migration.id,
-        row.checksum,
-      ])
-    })
+  for (const [id, checksum] of outdated) {
+    db.run(`UPDATE "${LEDGER}" SET checksum = ? WHERE id = ?`, [checksum, id])
   }
   const appliedIds = new Set(applied.map((row) => row.id))
   const pending = migrations
@@ -249,24 +216,8 @@ export function rollback(
       throw new MigrationChecksumError(row.id)
     }
     const ran = db.transaction(() => {
-      // Another runner may have rolled it back (or rewritten its
-      // checksum) since the snapshot above: re-read and re-validate
-      // the row actually present, and only roll back while it is
-      // still the newest applied row.
-      const current = db.get<LedgerRow>(
-        `SELECT checksum FROM "${LEDGER}" WHERE id = ?`,
-        [row.id],
-      )
-      if (current === undefined) {
-        return false
-      }
-      if (!matchesLedger(migration, current.checksum)) {
-        throw new MigrationChecksumError(row.id)
-      }
-      const newest = db.get<LedgerRow>(
-        `SELECT id FROM "${LEDGER}" ORDER BY id DESC LIMIT 1`,
-      )
-      if (newest?.id !== row.id) {
+      // Another runner may have rolled it back since the snapshot above.
+      if (db.get(`SELECT id FROM "${LEDGER}" WHERE id = ?`, [row.id]) === undefined) {
         return false
       }
       migration.down(db)

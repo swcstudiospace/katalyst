@@ -72,8 +72,6 @@ export class WorkerPoolCore implements Pool {
   #capacity: number
   #useSab: boolean
   #closed = false
-  /** True only while `close(true)` drains; abort-closing never dispatches. */
-  #draining = false
   #nextId = 1
   #submitted = 0
   #completed = 0
@@ -171,12 +169,7 @@ export class WorkerPoolCore implements Pool {
   }
 
   #dispatch(): void {
-    // Runs while drain-closing (`close(true)` waits for the queue to
-    // empty) but never while abort-closing: queued jobs are cancelled
-    // by `close(false)`, not handed to a terminating endpoint.
-    if (this.#closed && !this.#draining) {
-      return
-    }
+    // Runs while closing too: `close(true)` waits for the queue to empty.
     while (this.#idle.length > 0 && this.#queue.length > 0) {
       const endpoint = this.#idle[0] as WorkerEndpoint
       const job = this.#queue[0] as CoreJob
@@ -301,7 +294,6 @@ export class WorkerPoolCore implements Pool {
       return
     }
     this.#closed = true
-    this.#draining = drain
     if (!drain) {
       const queued = this.#queue.splice(0)
       for (const job of queued) {
