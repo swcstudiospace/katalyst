@@ -54,8 +54,7 @@ inside EMP; this app is the server path.
   content-type allowlist (413 / 415 on violation), stores under a
   sanitised filename key in the signed-in user's namespace;
   `GET /api/upload?key=` downloads the caller's own objects as
-  `application/octet-stream` attachments with `nosniff` — never the
-  attacker-chosen stored content type. Both require a session
+  attachments with the stored content type. Both require a session
   (401 without, 503 when auth is not configured). With the
   in-memory auth stores, user ids change on restart, so earlier
   uploads are no longer reachable through the route. Proof over HTTP:

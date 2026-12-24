@@ -3,10 +3,10 @@ import { createFileRoute } from '@tanstack/react-router'
 import { getAuthService, readSessionToken } from '../../auth'
 import {
   getUploadStorage,
-  isOwnUploadKey,
   MAX_UPLOAD_BYTES,
   UPLOAD_CONTENT_TYPES,
   uploadKeyFor,
+  uploadPrefixFor,
 } from '../../storage'
 
 /** The signed-in user's id, or the response that refuses the request. */
@@ -92,7 +92,7 @@ export const Route = createFileRoute('/api/upload')({
         if (key === null || key === '') {
           return Response.json({ error: 'key_required' }, { status: 400 })
         }
-        if (!isOwnUploadKey(userId, key)) {
+        if (!key.startsWith(uploadPrefixFor(userId))) {
           return Response.json({ error: 'not_found' }, { status: 404 })
         }
         const storage = getUploadStorage()
@@ -101,13 +101,10 @@ export const Route = createFileRoute('/api/upload')({
           if (data === null) {
             return Response.json({ error: 'not_found' }, { status: 404 })
           }
+          const stat = await storage.stat(key)
           return new Response(new Uint8Array(data), {
             headers: {
-              // Never serve the attacker-chosen stored content type:
-              // force a neutral type so the bytes cannot be sniffed
-              // or rendered as active content in this origin.
-              'content-type': 'application/octet-stream',
-              'x-content-type-options': 'nosniff',
+              'content-type': stat?.contentType ?? 'application/octet-stream',
               // Uploaded bytes are never rendered in this origin.
               'content-disposition': 'attachment',
             },

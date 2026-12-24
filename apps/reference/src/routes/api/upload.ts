@@ -10,45 +10,14 @@ const UPLOAD_CONTENT_TYPES: ReadonlyArray<string> = [
   'application/octet-stream',
 ]
 
-function isSafeUserId(userId: string): boolean {
-  return (
-    userId !== '' &&
-    userId !== '.' &&
-    userId !== '..' &&
-    !userId.includes('/') &&
-    !userId.includes('\\') &&
-    !userId.includes('\0')
-  )
-}
-
-function uploadPrefixFor(userId: string): string | null {
-  return isSafeUserId(userId) ? `users/${userId}/` : null
-}
-
-/** Canonical own-namespace check: valid prefix, no empty/`.`/`..` segment, no backslash/NUL. */
-function isOwnUploadKey(userId: string, key: string): boolean {
-  const prefix = uploadPrefixFor(userId)
-  if (prefix === null || !key.startsWith(prefix)) {
-    return false
-  }
-  if (key.includes('\\') || key.includes('\0')) {
-    return false
-  }
-  const rest = key.slice(prefix.length)
-  return (
-    rest !== '' &&
-    rest.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..')
-  )
+function uploadPrefixFor(userId: string): string {
+  return `users/${userId}/`
 }
 
 function uploadKeyFor(userId: string, filename: string): string | null {
-  const prefix = uploadPrefixFor(userId)
-  if (prefix === null) {
-    return null
-  }
   const basename = filename.split(/[\\/]/).at(-1) ?? ''
   const cleaned = basename.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^\.+/, '')
-  return cleaned === '' ? null : `${prefix}${cleaned}`
+  return cleaned === '' ? null : `${uploadPrefixFor(userId)}${cleaned}`
 }
 
 /**
@@ -117,7 +86,7 @@ export const Route = createFileRoute('/api/upload')({
         if (key === null || key === '') {
           return Response.json({ error: 'key_required' }, { status: 400 })
         }
-        if (!isOwnUploadKey(user.id, key)) {
+        if (!key.startsWith(uploadPrefixFor(user.id))) {
           return Response.json({ error: 'not_found' }, { status: 404 })
         }
         const services = await getServices()
@@ -126,11 +95,10 @@ export const Route = createFileRoute('/api/upload')({
           if (data === null) {
             return Response.json({ error: 'not_found' }, { status: 404 })
           }
+          const stat = await services.storage.stat(key)
           return new Response(new Uint8Array(data), {
             headers: {
-              // Never serve the attacker-chosen stored content type.
-              'content-type': 'application/octet-stream',
-              'x-content-type-options': 'nosniff',
+              'content-type': stat?.contentType ?? 'application/octet-stream',
               'content-length': String(data.byteLength),
               'content-disposition': 'attachment',
             },

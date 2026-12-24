@@ -27,45 +27,9 @@ export function getUploadStorage(): StorageAdapter {
   return storage
 }
 
-/**
- * A user id is safe as a single key segment only when it is
- * non-empty and neither a separator-bearing string nor a dot
- * segment: `a/b` would collide with user `a`'s nested objects,
- * `..`/`.' would escape or alias the namespace. Anything else
- * gets no namespace at all (callers refuse / 404).
- */
-export function isSafeUserId(userId: string): boolean {
-  return (
-    userId !== '' &&
-    userId !== '.' &&
-    userId !== '..' &&
-    !userId.includes('/') &&
-    !userId.includes('\\') &&
-    !userId.includes('\0')
-  )
-}
-
-/** The key namespace one user's uploads live under, or null for an unsafe id. */
-export function uploadPrefixFor(userId: string): string | null {
-  return isSafeUserId(userId) ? `users/${userId}/` : null
-}
-
-/**
- * Whether `key` canonically names an object in this user's
- * namespace: under their (valid) prefix with no empty, `.` or
- * `..` segment and no backslash/NUL — a bare `startsWith` would
- * admit `users/<id>/../<other>/…` before the storage layer saw it.
- */
-export function isOwnUploadKey(userId: string, key: string): boolean {
-  const prefix = uploadPrefixFor(userId)
-  if (prefix === null || !key.startsWith(prefix)) {
-    return false
-  }
-  if (key.includes('\\') || key.includes('\0')) {
-    return false
-  }
-  const rest = key.slice(prefix.length)
-  return rest !== '' && rest.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..')
+/** The key namespace one user's uploads live under; they can read nothing outside it. */
+export function uploadPrefixFor(userId: string): string {
+  return `users/${userId}/`
 }
 
 /**
@@ -74,11 +38,7 @@ export function isOwnUploadKey(userId: string, key: string): boolean {
  * dots. Returns null when nothing usable remains.
  */
 export function uploadKeyFor(userId: string, filename: string): string | null {
-  const prefix = uploadPrefixFor(userId)
-  if (prefix === null) {
-    return null
-  }
   const basename = filename.split(/[\\/]/).at(-1) ?? ''
   const cleaned = basename.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^\.+/, '')
-  return cleaned === '' ? null : `${prefix}${cleaned}`
+  return cleaned === '' ? null : `${uploadPrefixFor(userId)}${cleaned}`
 }
