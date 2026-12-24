@@ -32,7 +32,7 @@
 use std::fmt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
@@ -261,7 +261,15 @@ impl Pool {
             std::thread::Builder::new()
                 .name("katalyst-dispatch".to_string())
                 .spawn(move || {
-                    dispatcher_loop(job_rx, token_rx, token_tx, rayon_pool, counters, cancel_all);
+                    dispatcher_loop(
+                        job_rx,
+                        token_rx,
+                        token_tx,
+                        rayon_pool,
+                        counters,
+                        cancel_all,
+                        Arc::new(InFlight::new()),
+                    );
                 })
                 .map_err(|e| {
                     PoolError::Kernel(KernelError::InvalidInput {
@@ -396,6 +404,56 @@ impl Drop for Pool {
     }
 }
 
+/// Explicit count of jobs handed to rayon but not yet finished.
+/// Shutdown waits on this, never on channel capacity: a token
+/// return can be dropped (full channel, panic) while this counter
+/// is decremented unconditionally by the guard below.
+struct InFlight {
+    count: Mutex<u64>,
+    drained: Condvar,
+}
+
+impl InFlight {
+    fn new() -> Self {
+        Self {
+            count: Mutex::new(0),
+            drained: Condvar::new(),
+        }
+    }
+    fn inc(&self) {
+        *self.count.lock().unwrap() += 1;
+    }
+    fn dec(&self) {
+        let mut count = self.count.lock().unwrap();
+        *count -= 1;
+        if *count == 0 {
+            self.drained.notify_all();
+        }
+    }
+    fn wait_until_zero(&self) {
+        let mut count = self.count.lock().unwrap();
+        while *count > 0 {
+            count = self.drained.wait(count).unwrap();
+        }
+    }
+}
+
+/// Returns the worker token and decrements the in-flight count on
+/// drop — including when the job body panics past `catch_unwind`.
+struct CompletionGuard {
+    token_tx: Sender<()>,
+    in_flight: Arc<InFlight>,
+}
+
+impl Drop for CompletionGuard {
+    fn drop(&mut self) {
+        // Blocking send: the consumed token guarantees a free slot
+        // while the dispatcher lives, and errs harmlessly after it.
+        let _ = self.token_tx.send(());
+        self.in_flight.dec();
+    }
+}
+
 fn dispatcher_loop(
     job_rx: Receiver<Job>,
     token_rx: Receiver<()>,
@@ -403,24 +461,26 @@ fn dispatcher_loop(
     rayon_pool: Arc<rayon::ThreadPool>,
     counters: Arc<Counters>,
     cancel_all: Arc<CancelToken>,
+    in_flight: Arc<InFlight>,
 ) {
     while let Ok(job) = job_rx.recv() {
         if token_rx.recv().is_err() {
             let _ = job.result_tx.send(Err(PoolError::Cancelled));
             continue;
         }
-        let token_tx = token_tx.clone();
+        in_flight.inc();
+        let guard = CompletionGuard {
+            token_tx: token_tx.clone(),
+            in_flight: Arc::clone(&in_flight),
+        };
         let counters = Arc::clone(&counters);
         let cancel_all = Arc::clone(&cancel_all);
         rayon_pool.spawn(move || {
+            let _guard = guard;
             run_job(job, &counters, &cancel_all);
-            let _ = token_tx.try_send(());
         });
     }
-    // Each running job holds one token, so owning all of them means none is left.
-    for _ in 0..token_rx.capacity().unwrap_or(0) {
-        let _ = token_rx.recv();
-    }
+    in_flight.wait_until_zero();
 }
 
 fn run_job(job: Job, counters: &Counters, cancel_all: &CancelToken) {
