@@ -135,6 +135,8 @@ describe('reference app over HTTP', () => {
     expect((await fetch(downloadUrl)).status).toBe(401)
     const downloaded = await fetch(downloadUrl, { headers: { cookie: session } })
     expect(downloaded.headers.get('content-disposition')).toBe('attachment')
+    expect(downloaded.headers.get('content-type')).toBe('application/octet-stream')
+    expect(downloaded.headers.get('x-content-type-options')).toBe('nosniff')
     expect(await downloaded.text()).toBe('reference upload')
 
     // i18n: both locales, negotiation, plurals.

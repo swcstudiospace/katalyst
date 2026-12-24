@@ -113,7 +113,7 @@ describe('rate limiter behaviour (findings 22, 24)', () => {
     expect((await checkApiRateLimit(request())).allowed).toBe(false)
   })
 
-  it('does not charge the global ceiling for requests already denied per key', async () => {
+  it('checks the single global ceiling first, before per-key buckets', async () => {
     const { checkApiRateLimit, mintAnonymousVisitor } = await import('../src/security')
     // The shared 'anonymous' bucket is spent by the test above; hammer it
     // past the ceiling (30 in this module instance).
@@ -122,10 +122,12 @@ describe('rate limiter behaviour (findings 22, 24)', () => {
     }
     const visitor = mintAnonymousVisitor()
     const result = await checkApiRateLimit(request({ cookie: `katalyst-anon=${visitor.id}` }))
-    expect(result.allowed).toBe(true)
+    // The aggregate is exhausted, so even a fresh visitor is denied
+    // at the global check — before any per-key entry is created.
+    expect(result.allowed).toBe(false)
   })
 
-  it('caps anonymous callers and sessions with separate global ceilings', async () => {
+  it('gives sessions no second global budget: one shared ceiling for all callers', async () => {
     const { checkApiRateLimit, mintAnonymousVisitor } = await import('../src/security')
     const { getAuthService } = await import('../src/auth')
     const allowedAsVisitor = async () => {
@@ -143,8 +145,8 @@ describe('rate limiter behaviour (findings 22, 24)', () => {
     if (auth === null) {
       throw new Error('demo auth service not configured')
     }
-    // Signed-in callers are unaffected, but minting sessions does not
-    // escape their own aggregate ceiling.
+    // Signed-in callers share the exhausted anonymous ceiling:
+    // minting sessions grants no second aggregate budget.
     let allowed = 0
     for (let i = 0; i < 11; i++) {
       const { session } = await auth.signIn({
@@ -158,7 +160,7 @@ describe('rate limiter behaviour (findings 22, 24)', () => {
         allowed += result.allowed ? 1 : 0
       }
     }
-    expect(allowed).toBe(30)
+    expect(allowed).toBe(0)
     // Sign-ins hash passwords; on a loaded host this exceeds the default
     // 5s test timeout.
   }, 30_000)

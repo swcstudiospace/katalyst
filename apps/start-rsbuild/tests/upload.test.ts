@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterAll, describe, expect, it } from '@rstest/core'
 import { getAuthService } from '../src/auth'
 import { Route } from '../src/routes/api/upload'
+import { isOwnUploadKey, uploadKeyFor, uploadPrefixFor } from '../src/storage'
 
 // The upload route's access rules. Env is read lazily (first auth/storage
 // use), so setting it here, before any test runs, is early enough.
@@ -64,11 +65,31 @@ describe('upload route access', () => {
 
     const mine = await download(key, owner)
     expect(mine.headers.get('content-disposition')).toBe('attachment')
+    // Never the attacker-chosen stored type, and never sniffable.
+    expect(mine.headers.get('content-type')).toBe('application/octet-stream')
+    expect(mine.headers.get('x-content-type-options')).toBe('nosniff')
     expect(await mine.text()).toBe('mine')
 
     expect((await download(key)).status).toBe(401)
     expect((await download(key, await cookieFor('other@example.com'))).status).toBe(404)
+    // A traversal spelling of an own key is not the owner's key.
+    const prefix = key.slice(0, key.lastIndexOf('/') + 1)
+    expect((await download(`${prefix}../note.txt`, owner)).status).toBe(404)
+    expect((await download(`${prefix}./note.txt`, owner)).status).toBe(404)
   }, 30_000)
+
+  it('gives separator/dot-segment user ids no namespace', () => {
+    for (const bad of ['', '.', '..', 'a/b', 'a\\b', '../evil']) {
+      expect(uploadPrefixFor(bad)).toBeNull()
+      expect(uploadKeyFor(bad, 'x.txt')).toBeNull()
+      expect(isOwnUploadKey(bad, `users/${bad}/x.txt`)).toBe(false)
+    }
+    expect(uploadPrefixFor('user-1')).toBe('users/user-1/')
+    expect(isOwnUploadKey('user-1', 'users/user-1/a/b.txt')).toBe(true)
+    expect(isOwnUploadKey('user-1', 'users/user-1/../user-2/x.txt')).toBe(false)
+    expect(isOwnUploadKey('user-1', 'users/user-1//x.txt')).toBe(false)
+    expect(isOwnUploadKey('user-1', 'users/user-1x/x.txt')).toBe(false)
+  })
 
   it('refuses a filename the storage adapter reserves', async () => {
     const owner = await cookieFor('owner@example.com')
