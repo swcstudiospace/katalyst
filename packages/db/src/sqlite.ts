@@ -29,11 +29,7 @@ class SqliteDatabase implements Database {
 
   constructor(path: string) {
     this.#db = openSqlite(path)
-    // Wait, bounded (5s), for another writer's lock instead of failing at
-    // once. Set at open, before any transaction, so it is never a no-op
-    // inside one. A lock held longer than this surfaces as a busy error,
-    // which `migrate`/`rollback` convert to `MigrationError`
-    // (`migration_busy`) for the caller to retry.
+    // Wait, bounded, for another process's write lock instead of failing at once.
     this.#db.exec('PRAGMA busy_timeout = 5000')
     this.#db.exec('PRAGMA foreign_keys = ON')
   }

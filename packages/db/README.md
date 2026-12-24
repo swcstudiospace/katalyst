@@ -52,12 +52,8 @@ Migrations are code with sortable ids; applied steps are recorded
 with a SHA-256 checksum. `migrate` applies pending steps in order,
 each in a transaction, and refuses — loudly — to run against a
 database whose applied migration was edited or is missing from the
-list. Processes booting together apply each step once (with the
-SQLite adapter, via `BEGIN IMMEDIATE`; other adapters must serialize
-writers in `transaction` for the same guarantee). `rollback`
-unwinds the newest steps. The SQLite adapter waits up to 5s
-(`busy_timeout`) for another writer's lock; a longer-held lock fails
-as `MigrationError` with code `migration_busy` — retry it.
+list. Processes booting together apply each step once. `rollback`
+unwinds the newest steps.
 
 Give each migration a `checksum` (its SQL text, or a revision you
 bump). Without one the checksum hashes the source of `up`/`down`,
