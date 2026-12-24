@@ -27,13 +27,18 @@ export function getUploadStorage(): StorageAdapter {
   return storage
 }
 
+/** The key namespace one user's uploads live under; they can read nothing outside it. */
+export function uploadPrefixFor(userId: string): string {
+  return `users/${userId}/`
+}
+
 /**
- * Reduce an uploaded filename to a safe storage key: basename only,
- * conservative character set, no leading dots. Returns null when
- * nothing usable remains.
+ * Reduce an uploaded filename to a safe storage key in the user's
+ * namespace: basename only, conservative character set, no leading
+ * dots. Returns null when nothing usable remains.
  */
-export function uploadKeyFor(filename: string): string | null {
+export function uploadKeyFor(userId: string, filename: string): string | null {
   const basename = filename.split(/[\\/]/).at(-1) ?? ''
   const cleaned = basename.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^\.+/, '')
-  return cleaned === '' ? null : cleaned
+  return cleaned === '' ? null : `${uploadPrefixFor(userId)}${cleaned}`
 }

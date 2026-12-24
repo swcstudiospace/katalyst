@@ -52,8 +52,12 @@ inside EMP; this app is the server path.
   `src/storage.ts` (disk adapter, `UPLOAD_DIR`): `POST /api/upload`
   takes a multipart `file` field under a 1 MiB limit and a
   content-type allowlist (413 / 415 on violation), stores under a
-  sanitised filename key; `GET /api/upload?key=` downloads with
-  the stored content type. Proof over HTTP:
+  sanitised filename key in the signed-in user's namespace;
+  `GET /api/upload?key=` downloads the caller's own objects as
+  attachments with the stored content type. Both require a session
+  (401 without, 503 when auth is not configured). With the
+  in-memory auth stores, user ids change on restart, so earlier
+  uploads are no longer reachable through the route. Proof over HTTP:
   [`.planning/research/STORAGE-TEMPLATE-PROOF.md`](../../.planning/research/STORAGE-TEMPLATE-PROOF.md).
 - **Middleware composition** — `src/middleware.ts` defines a
   request middleware (request id, response-time header, one

@@ -22,10 +22,16 @@ verifyBuildOutputOnDisk('node', 'apps/start-rsbuild')
 
 | Target   | Generates                                                      | Requires                              |
 | -------- | -------------------------------------------------------------- | ------------------------------------- |
-| `node`   | `Dockerfile` (node:24, pnpm, the custom host), `.dockerignore` | `dist/server/index.js`, `dist/client` |
-| `deno`   | `deno.json` tasks, `Dockerfile.deno`                           | `dist/server/index.js`, `dist/client` |
+| `node`   | `Dockerfile` (node:24, pnpm, the custom host) and ignore file  | `dist/server/index.js`, `dist/client` |
+| `deno`   | `deno.json` tasks, `Dockerfile.deno` and ignore file           | `dist/server/index.js`, `dist/client` |
 | `vercel` | `vercel.json` (install/build/output wired to the app)          | `dist/server/index.js`, `dist/client` |
 | `static` | `Dockerfile.static` (nginx over `dist/client`)                 | `dist/client`                         |
+
+The ignore files (`<Dockerfile>.dockerignore`) keep `.git`, env
+files, `.data` and `.uploads` out of the image at any depth. The
+node image installs and builds inside the container; the deno image
+runs the host's `node_modules` and `dist`, so build before
+`docker build`.
 
 Proof is **output verification** — the v0.2/v0.4 precedent: the
 generated files are asserted in tests (the template's committed

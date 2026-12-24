@@ -1,24 +1,47 @@
 import { InvalidKeyError } from '@swcstudio/storage'
 import { createFileRoute } from '@tanstack/react-router'
+import { getAuthService, readSessionToken } from '../../auth'
 import {
   getUploadStorage,
   MAX_UPLOAD_BYTES,
   UPLOAD_CONTENT_TYPES,
   uploadKeyFor,
+  uploadPrefixFor,
 } from '../../storage'
+
+/** The signed-in user's id, or the response that refuses the request. */
+async function requireUserId(request: Request): Promise<string | Response> {
+  const auth = await getAuthService()
+  if (auth === null) {
+    return Response.json({ error: 'auth_not_configured' }, { status: 503 })
+  }
+  const token = readSessionToken(request)
+  const resolved = token === null ? null : await auth.authenticate(token)
+  return resolved === null
+    ? Response.json({ error: 'unauthenticated' }, { status: 401 })
+    : resolved.user.id
+}
 
 /**
  * The template's upload route (SPE-47627), backed by
- * `@swcstudio/storage`. POST takes a multipart form with a `file`
- * field, enforces the size limit and content-type allowlist, and
- * stores under a sanitised filename key; GET `?key=` downloads.
+ * `@swcstudio/storage`. Both methods require a session. POST takes a
+ * multipart form with a `file` field, enforces the size limit and
+ * content-type allowlist, and stores under a sanitised filename key
+ * in the caller's own namespace; GET `?key=` downloads one of the
+ * caller's objects as an attachment.
  * Every failure shape is a distinct status: 400 malformed,
- * 413 too large, 415 disallowed type, 404 unknown key.
+ * 401 unauthenticated, 413 too large, 415 disallowed type,
+ * 404 unknown key (another user's key included), 503 auth not
+ * configured.
  */
 export const Route = createFileRoute('/api/upload')({
   server: {
     handlers: {
       POST: async ({ request }) => {
+        const userId = await requireUserId(request)
+        if (userId instanceof Response) {
+          return userId
+        }
         let form: FormData
         try {
           form = await request.formData()
@@ -41,21 +64,36 @@ export const Route = createFileRoute('/api/upload')({
             { status: 415 },
           )
         }
-        const key = uploadKeyFor(file.name)
+        const key = uploadKeyFor(userId, file.name)
         if (key === null) {
           return Response.json({ error: 'invalid_filename' }, { status: 400 })
         }
         const data = new Uint8Array(await file.arrayBuffer())
-        const stored = await getUploadStorage().put(key, data, { contentType: file.type })
-        return Response.json(
-          { key: stored.key, size: stored.size, contentType: stored.contentType },
-          { status: 201 },
-        )
+        try {
+          const stored = await getUploadStorage().put(key, data, { contentType: file.type })
+          return Response.json(
+            { key: stored.key, size: stored.size, contentType: stored.contentType },
+            { status: 201 },
+          )
+        } catch (error) {
+          // A reserved or over-long name is the caller's error, not ours.
+          if (error instanceof InvalidKeyError) {
+            return Response.json({ error: 'invalid_filename' }, { status: 400 })
+          }
+          throw error
+        }
       },
       GET: async ({ request }) => {
+        const userId = await requireUserId(request)
+        if (userId instanceof Response) {
+          return userId
+        }
         const key = new URL(request.url).searchParams.get('key')
         if (key === null || key === '') {
           return Response.json({ error: 'key_required' }, { status: 400 })
+        }
+        if (!key.startsWith(uploadPrefixFor(userId))) {
+          return Response.json({ error: 'not_found' }, { status: 404 })
         }
         const storage = getUploadStorage()
         try {
@@ -65,7 +103,11 @@ export const Route = createFileRoute('/api/upload')({
           }
           const stat = await storage.stat(key)
           return new Response(new Uint8Array(data), {
-            headers: { 'content-type': stat?.contentType ?? 'application/octet-stream' },
+            headers: {
+              'content-type': stat?.contentType ?? 'application/octet-stream',
+              // Uploaded bytes are never rendered in this origin.
+              'content-disposition': 'attachment',
+            },
           })
         } catch (error) {
           if (error instanceof InvalidKeyError) {

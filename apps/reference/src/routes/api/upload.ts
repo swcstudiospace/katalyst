@@ -1,6 +1,6 @@
 import { InvalidKeyError } from '@swcstudio/storage'
 import { createFileRoute } from '@tanstack/react-router'
-import { getServices } from '../../services'
+import { currentUser, getServices } from '../../services'
 
 const MAX_UPLOAD_BYTES = 1024 * 1024
 const UPLOAD_CONTENT_TYPES: ReadonlyArray<string> = [
@@ -10,22 +10,32 @@ const UPLOAD_CONTENT_TYPES: ReadonlyArray<string> = [
   'application/octet-stream',
 ]
 
-function uploadKeyFor(filename: string): string | null {
+function uploadPrefixFor(userId: string): string {
+  return `users/${userId}/`
+}
+
+function uploadKeyFor(userId: string, filename: string): string | null {
   const basename = filename.split(/[\\/]/).at(-1) ?? ''
   const cleaned = basename.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^\.+/, '')
-  return cleaned === '' ? null : cleaned
+  return cleaned === '' ? null : `${uploadPrefixFor(userId)}${cleaned}`
 }
 
 /**
  * Upload/download over @swcstudio/storage (SPE-47633), the same
- * shape as the server template's route: multipart `file` field,
- * 1 MiB limit, content-type allowlist, sanitised keys; GET `?key=`
- * downloads. Distinct statuses per failure: 400 / 413 / 415 / 404.
+ * shape as the server template's route: session required, multipart
+ * `file` field, 1 MiB limit, content-type allowlist, sanitised keys
+ * in the caller's namespace; GET `?key=` downloads the caller's own
+ * objects as attachments. Distinct statuses per failure:
+ * 400 / 401 / 413 / 415 / 404.
  */
 export const Route = createFileRoute('/api/upload')({
   server: {
     handlers: {
       POST: async ({ request }) => {
+        const user = await currentUser(request)
+        if (user === null) {
+          return Response.json({ error: 'unauthenticated' }, { status: 401 })
+        }
         let form: FormData
         try {
           form = await request.formData()
@@ -48,22 +58,36 @@ export const Route = createFileRoute('/api/upload')({
             { status: 415 },
           )
         }
-        const key = uploadKeyFor(file.name)
+        const key = uploadKeyFor(user.id, file.name)
         if (key === null) {
           return Response.json({ error: 'invalid_filename' }, { status: 400 })
         }
         const services = await getServices()
         const data = new Uint8Array(await file.arrayBuffer())
-        const stored = await services.storage.put(key, data, { contentType: file.type })
-        return Response.json(
-          { key: stored.key, size: stored.size, contentType: stored.contentType },
-          { status: 201 },
-        )
+        try {
+          const stored = await services.storage.put(key, data, { contentType: file.type })
+          return Response.json(
+            { key: stored.key, size: stored.size, contentType: stored.contentType },
+            { status: 201 },
+          )
+        } catch (error) {
+          if (error instanceof InvalidKeyError) {
+            return Response.json({ error: 'invalid_filename' }, { status: 400 })
+          }
+          throw error
+        }
       },
       GET: async ({ request }) => {
+        const user = await currentUser(request)
+        if (user === null) {
+          return Response.json({ error: 'unauthenticated' }, { status: 401 })
+        }
         const key = new URL(request.url).searchParams.get('key')
         if (key === null || key === '') {
           return Response.json({ error: 'key_required' }, { status: 400 })
+        }
+        if (!key.startsWith(uploadPrefixFor(user.id))) {
+          return Response.json({ error: 'not_found' }, { status: 404 })
         }
         const services = await getServices()
         try {
@@ -76,6 +100,7 @@ export const Route = createFileRoute('/api/upload')({
             headers: {
               'content-type': stat?.contentType ?? 'application/octet-stream',
               'content-length': String(data.byteLength),
+              'content-disposition': 'attachment',
             },
           })
         } catch (error) {
