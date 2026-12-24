@@ -85,12 +85,7 @@ export const Route = createFileRoute('/api/upload')({
         }
         if (!UPLOAD_CONTENT_TYPES.includes(file.type)) {
           return Response.json(
-            {
-              error: 'content_type_not_allowed',
-              received: file.type,
-              // Spread to an array: a Set serialises to {} via Response.json().
-              allowed: [...UPLOAD_CONTENT_TYPES],
-            },
+            { error: 'content_type_not_allowed', received: file.type },
             { status: 415 },
           )
         }

@@ -91,23 +91,6 @@ describe('upload route access', () => {
     expect(isOwnUploadKey('user-1', 'users/user-1x/x.txt')).toBe(false)
   })
 
-  it('serialises the allowed content types as an array, not a Set ({})', async () => {
-    const owner = await cookieFor('owner@example.com')
-    const form = new FormData()
-    form.set('file', new File(['mine'], 'x.html', { type: 'text/html' }))
-    const res = await POST({
-      request: new Request('http://localhost/api/upload', {
-        method: 'POST',
-        body: form,
-        headers: { cookie: owner },
-      }),
-    })
-    expect(res.status).toBe(415)
-    const body = (await res.json()) as { allowed: unknown }
-    expect(Array.isArray(body.allowed)).toBe(true)
-    expect(body.allowed).toContain('text/plain')
-  }, 30_000)
-
   it('refuses a filename the storage adapter reserves', async () => {
     const owner = await cookieFor('owner@example.com')
     expect((await upload('note.txt.kmeta.json', owner)).status).toBe(400)
