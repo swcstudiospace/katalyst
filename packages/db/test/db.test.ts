@@ -8,6 +8,8 @@ import {
   MigrationChecksumError,
   MigrationError,
   migrate,
+  migrationStatus,
+  rollback,
 } from '../src/index'
 import { describeDatabaseContract } from './contract'
 import { fixtureMigrations } from './fixtures'
@@ -50,6 +52,61 @@ describe('migration failure shapes', () => {
     )
     expect(() => migrate(db, tampered)).toThrow(MigrationChecksumError)
     db.close()
+  })
+
+  it('keeps matching an explicit checksum when the function source changes', () => {
+    const db = createSqliteDatabase(':memory:')
+    migrate(db, fixtureMigrations)
+    const recorded = db.all<{ checksum: string }>(
+      'SELECT checksum FROM "_katalyst_migrations" ORDER BY id',
+    )
+    // Same build as the ledger: adopting `checksum` moves the rows.
+    const adopted = fixtureMigrations.map((migration) => ({ ...migration, checksum: '1' }))
+    expect(migrate(db, adopted).applied).toEqual([])
+    const rebuilt = adopted.map((migration) => ({ ...migration, up: () => {} }))
+    expect(migrate(db, rebuilt).applied).toEqual([])
+    expect(migrationStatus(db, rebuilt).every((status) => status.checksumOk)).toBe(true)
+    const revised = rebuilt.map((migration) => ({ ...migration, checksum: '2' }))
+    expect(() => migrate(db, revised)).toThrow(MigrationChecksumError)
+
+    // Build changed before adoption: the stored value has to be listed.
+    db.run('UPDATE "_katalyst_migrations" SET checksum = ? WHERE id = ?', [
+      recorded[0]?.checksum ?? '',
+      '0001',
+    ])
+    expect(() => migrate(db, rebuilt)).toThrow(MigrationChecksumError)
+    const listed = rebuilt.map((migration) =>
+      migration.id === '0001'
+        ? { ...migration, acceptedChecksums: [recorded[0]?.checksum ?? ''] }
+        : migration,
+    )
+    expect(rollback(db, listed, 3).rolledBack).toEqual(['0003', '0002', '0001'])
+    db.close()
+  })
+
+  it('applies each step once when another connection migrates after the snapshot', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'katalyst-db-race-'))
+    const first = createSqliteDatabase(join(dir, 'app.db'))
+    const second = createSqliteDatabase(join(dir, 'app.db'))
+    let raced = false
+    const late: Database = {
+      exec: (sql) => first.exec(sql),
+      run: (sql, params) => first.run(sql, params),
+      get: (sql, params) => first.get(sql, params),
+      all: (sql, params) => first.all(sql, params),
+      transaction: (fn) => {
+        if (!raced) {
+          raced = true
+          migrate(second, fixtureMigrations)
+        }
+        return first.transaction(fn)
+      },
+      close: () => first.close(),
+    }
+    expect(migrate(late, fixtureMigrations).applied).toEqual([])
+    first.close()
+    second.close()
+    rmSync(dir, { recursive: true, force: true })
   })
 
   it('refuses duplicate ids and applied-but-missing migrations', () => {

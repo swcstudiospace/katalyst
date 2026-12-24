@@ -106,6 +106,10 @@ export class WorkerPoolCore implements Pool {
       if (options?.signal?.aborted) {
         throw new CancelledError()
       }
+      if (this.#endpoints.length === 0) {
+        // Nothing would ever take the job off the queue.
+        throw new WorkerError('worker endpoint failed: no workers left')
+      }
       if (this.#queue.length >= this.#capacity) {
         throw new QueueFullError()
       }
@@ -165,7 +169,8 @@ export class WorkerPoolCore implements Pool {
   }
 
   #dispatch(): void {
-    while (!this.#closed && this.#idle.length > 0 && this.#queue.length > 0) {
+    // Runs while closing too: `close(true)` waits for the queue to empty.
+    while (this.#idle.length > 0 && this.#queue.length > 0) {
       const endpoint = this.#idle[0] as WorkerEndpoint
       const job = this.#queue[0] as CoreJob
       let transport: ReturnType<typeof payloadToTransport>

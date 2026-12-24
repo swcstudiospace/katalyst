@@ -29,6 +29,8 @@ class SqliteDatabase implements Database {
 
   constructor(path: string) {
     this.#db = openSqlite(path)
+    // Wait, bounded, for another process's write lock instead of failing at once.
+    this.#db.exec('PRAGMA busy_timeout = 5000')
     this.#db.exec('PRAGMA foreign_keys = ON')
   }
 
