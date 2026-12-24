@@ -109,6 +109,40 @@ describe('migration failure shapes', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
+  it('refuses a checksum moved to a divergent value during outdated adoption', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'katalyst-db-race-tamper-'))
+    const first = createSqliteDatabase(join(dir, 'app.db'))
+    const second = createSqliteDatabase(join(dir, 'app.db'))
+    migrate(first, fixtureMigrations)
+    // Ledger holds source checksums; adopting `checksum: '1'` makes
+    // every row outdated. A concurrent writer then moves 0001 to a
+    // value matching nothing, between the snapshot and the
+    // adoption transaction: migrate must throw, not silently accept.
+    const adopted = fixtureMigrations.map((migration) => ({ ...migration, checksum: '1' }))
+    let tampered = false
+    const late: Database = {
+      exec: (sql) => first.exec(sql),
+      run: (sql, params) => first.run(sql, params),
+      get: (sql, params) => first.get(sql, params),
+      all: (sql, params) => first.all(sql, params),
+      transaction: (fn) => {
+        if (!tampered) {
+          tampered = true
+          second.run('UPDATE "_katalyst_migrations" SET checksum = ? WHERE id = ?', [
+            'tampered',
+            '0001',
+          ])
+        }
+        return first.transaction(fn)
+      },
+      close: () => first.close(),
+    }
+    expect(() => migrate(late, adopted)).toThrow(MigrationChecksumError)
+    first.close()
+    second.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
   it('refuses duplicate ids and applied-but-missing migrations', () => {
     const db = createSqliteDatabase(':memory:')
     const [first] = fixtureMigrations as [(typeof fixtureMigrations)[0], ...unknown[]]

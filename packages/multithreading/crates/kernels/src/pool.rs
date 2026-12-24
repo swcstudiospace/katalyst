@@ -447,10 +447,13 @@ struct CompletionGuard {
 
 impl Drop for CompletionGuard {
     fn drop(&mut self) {
-        // Blocking send: the consumed token guarantees a free slot
-        // while the dispatcher lives, and errs harmlessly after it.
-        let _ = self.token_tx.send(());
+        // Decrement first and never block on the token return: the
+        // counter is the authoritative shutdown signal
+        // (`wait_until_zero`). A blocking send could park here
+        // forever once the dispatcher has left its recv loop (no
+        // receiver drains the channel), wedging shutdown.
         self.in_flight.dec();
+        let _ = self.token_tx.try_send(());
     }
 }
 
@@ -512,6 +515,27 @@ fn run_job(job: Job, counters: &Counters, cancel_all: &CancelToken) {
         }
     };
     let _ = job.result_tx.send(mapped);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completion_guard_never_blocks_on_token_return() {
+        // Channel full and never drained (dispatcher gone): drop
+        // must still decrement the counter and return promptly.
+        let (token_tx, _token_rx) = bounded::<()>(1);
+        token_tx.try_send(()).unwrap();
+        let in_flight = Arc::new(InFlight::new());
+        in_flight.inc();
+        let guard = CompletionGuard {
+            token_tx,
+            in_flight: Arc::clone(&in_flight),
+        };
+        drop(guard);
+        assert_eq!(*in_flight.count.lock().unwrap(), 0);
+    }
 }
 
 fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
