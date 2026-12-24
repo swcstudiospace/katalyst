@@ -300,11 +300,81 @@ fn shutdown_returns_only_after_in_flight_jobs_finish() {
             None,
         )
         .unwrap();
+    let start = Instant::now();
     pool.shutdown(true);
+    // Not just eventual completion: shutdown itself waited out the
+    // 200ms job (the InFlight count reached zero before it returned).
+    assert!(
+        start.elapsed() >= Duration::from_millis(150),
+        "shutdown returned after {:?}, before the in-flight job finished",
+        start.elapsed()
+    );
     let stats = pool.stats();
     assert_eq!(stats.completed, 1);
     assert_eq!(stats.active, 0);
     handle.wait().unwrap();
+}
+
+#[test]
+fn shutdown_false_cancels_running_and_queued_beyond_workers() {
+    // 1 worker, 1 running + 3 queued: shutdown(false) must close the
+    // queue explicitly (sole-owned sender dropped, pool token
+    // cancelled), return promptly, and settle every handle.
+    let pool = test_pool(1, 16);
+    let running = pool
+        .submit("test.sleep", 1, f64_data(&[1.0]), KernelParams::One(3000.0), None)
+        .unwrap();
+    let mut queued = Vec::new();
+    for i in 0..3 {
+        queued.push(
+            pool.submit(
+                "map.square",
+                1,
+                f64_data(&[i as f64]),
+                KernelParams::None,
+                None,
+            )
+            .unwrap(),
+        );
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    let start = Instant::now();
+    pool.shutdown(false);
+    assert!(
+        start.elapsed() < Duration::from_millis(2000),
+        "shutdown(false) hung for {:?}",
+        start.elapsed()
+    );
+    assert_eq!(running.wait(), Err(PoolError::Cancelled));
+    for handle in queued {
+        assert_eq!(handle.wait(), Err(PoolError::Cancelled));
+    }
+}
+
+#[test]
+fn shutdown_drain_runs_more_queued_jobs_than_workers() {
+    let pool = test_pool(1, 16);
+    let mut handles = Vec::new();
+    for i in 0..4 {
+        handles.push(
+            pool.submit(
+                "map.square",
+                1,
+                f64_data(&[i as f64]),
+                KernelParams::None,
+                None,
+            )
+            .unwrap(),
+        );
+    }
+    pool.shutdown(true);
+    for (i, handle) in handles.into_iter().enumerate() {
+        let out = handle.wait().unwrap();
+        assert_eq!(
+            out,
+            KernelOutput::Array(ArrayData::F64(vec![(i as f64) * (i as f64)]))
+        );
+    }
 }
 
 #[test]

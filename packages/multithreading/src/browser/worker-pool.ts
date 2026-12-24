@@ -182,12 +182,19 @@ export class WorkerPoolCore implements Pool {
     if (this.#queue.length > 0 && this.#endpoints.length === 0) {
       // Last endpoint gone while jobs were queued: reject them rather
       // than leave promises unsettled (also unblocks close(true)).
-      const failure = new WorkerError('worker endpoint failed: no workers left')
+      // Each job gets its OWN error, and an already-aborted signal
+      // takes precedence (CancelledError) over the endpoint failure.
       const queued = this.#queue.splice(0)
       for (const pending of queued) {
+        const aborted = pending.options?.signal?.aborted === true
         this.#settle(pending, () => {
-          this.#failed++
-          pending.reject(failure)
+          if (aborted) {
+            this.#cancelled++
+            pending.reject(new CancelledError())
+          } else {
+            this.#failed++
+            pending.reject(new WorkerError('worker endpoint failed: no workers left'))
+          }
         })
       }
       return
@@ -242,25 +249,39 @@ export class WorkerPoolCore implements Pool {
 
   #onEndpointError(endpoint: WorkerEndpoint, error: unknown): void {
     const message = error instanceof Error ? error.message : String(error)
-    const failure = new WorkerError(`worker endpoint failed: ${message}`)
     const job = this.#busy.get(endpoint)
     if (job) {
       this.#busy.delete(endpoint)
+      // Per-job error instance (never one shared Error across
+      // rejections); an aborted signal wins as CancelledError.
+      const aborted = job.options?.signal?.aborted === true
       this.#settle(job, () => {
-        this.#failed++
-        job.reject(failure)
+        if (aborted) {
+          this.#cancelled++
+          job.reject(new CancelledError())
+        } else {
+          this.#failed++
+          job.reject(new WorkerError(`worker endpoint failed: ${message}`))
+        }
       })
     }
     this.#idle = this.#idle.filter((candidate) => candidate !== endpoint)
     this.#endpoints = this.#endpoints.filter((candidate) => candidate !== endpoint)
     endpoint.terminate()
     if (this.#endpoints.length === 0) {
-      // No workers left: fail every queued job instead of hanging.
+      // No workers left: fail every queued job instead of hanging,
+      // each with its own error (CancelledError if already aborted).
       const queued = this.#queue.splice(0)
       for (const pending of queued) {
+        const aborted = pending.options?.signal?.aborted === true
         this.#settle(pending, () => {
-          this.#failed++
-          pending.reject(failure)
+          if (aborted) {
+            this.#cancelled++
+            pending.reject(new CancelledError())
+          } else {
+            this.#failed++
+            pending.reject(new WorkerError(`worker endpoint failed: ${message}`))
+          }
         })
       }
     } else {
@@ -335,6 +356,12 @@ export class WorkerPoolCore implements Pool {
       this.#busy.clear()
     } else {
       while (this.#queue.length > 0 || this.#busy.size > 0) {
+        // No endpoints left: nothing can ever settle the remaining
+        // jobs (e.g. a lost/malformed reply); stop waiting and let
+        // the termination sweep below reject them instead of hanging.
+        if (this.#endpoints.length === 0) {
+          break
+        }
         await new Promise((resolve) => setTimeout(resolve, 1))
       }
     }
@@ -343,6 +370,21 @@ export class WorkerPoolCore implements Pool {
     // work to a terminating endpoint.
     this.#draining = false
     this.#terminated = true
+    // Reject anything still outstanding (busy jobs whose reply was
+    // lost, queued leftovers) rather than clearing #busy silently
+    // and leaving their promises pending forever.
+    for (const job of [...this.#busy.values(), ...this.#queue.splice(0)]) {
+      const aborted = job.options?.signal?.aborted === true
+      this.#settle(job, () => {
+        if (aborted) {
+          this.#cancelled++
+          job.reject(new CancelledError())
+        } else {
+          this.#failed++
+          job.reject(new WorkerError('worker terminated before the job settled'))
+        }
+      })
+    }
     for (const endpoint of this.#endpoints) {
       endpoint.postMessage({ type: 'close' })
       endpoint.terminate()

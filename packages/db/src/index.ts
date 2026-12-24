@@ -105,4 +105,4 @@ export {
   type RowOf,
   type TableDef,
 } from './schema'
-export { createSqliteDatabase } from './sqlite'
+export { createSqliteDatabase, type SqliteDatabaseOptions } from './sqlite'

@@ -8,6 +8,7 @@ import {
   MigrationChecksumError,
   MigrationError,
   migrate,
+  migrationChecksum,
   migrationStatus,
   rollback,
 } from '../src/index'
@@ -171,42 +172,97 @@ describe('migration failure shapes', () => {
     db.close()
   })
 
-  it('fails adoption when a concurrent writer moves the row to another accepted value', () => {
-    const db = createSqliteDatabase(':memory:')
-    migrate(db, fixtureMigrations)
-    db.run('UPDATE "_katalyst_migrations" SET checksum = ? WHERE id = ?', ['old-accepted', '0001'])
+  // Two real connections on a file DB (not a same-connection hook,
+  // which cannot model cross-connection visibility): the second
+  // connection moves 0001 to another value this runner accepts,
+  // between the snapshot and the adoption transaction. Adoption
+  // must re-validate and adopt from that acceptable value, in one
+  // transaction covering every outdated row.
+  it('adopts from another accepted value moved by a second connection', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'katalyst-db-race-accepted-'))
+    const first = createSqliteDatabase(join(dir, 'app.db'))
+    const second = createSqliteDatabase(join(dir, 'app.db'))
+    migrate(first, fixtureMigrations)
+    second.run('UPDATE "_katalyst_migrations" SET checksum = ? WHERE id = ?', [
+      'old-accepted',
+      '0001',
+    ])
     const adopted = fixtureMigrations.map((migration) =>
       migration.id === '0001'
         ? { ...migration, checksum: '1', acceptedChecksums: ['old-accepted', 'other-accepted'] }
         : { ...migration, checksum: '1' },
     )
     let staged = false
-    let moved = false
-    const hooked: Database = {
-      exec: (sql) => db.exec(sql),
-      run: (sql, params) => {
-        if (!moved && sql.startsWith('UPDATE "_katalyst_migrations"') && params?.[1] === '0001') {
-          moved = true
-          db.run('UPDATE "_katalyst_migrations" SET checksum = ? WHERE id = ?', [
+    const late: Database = {
+      exec: (sql) => first.exec(sql),
+      run: (sql, params) => first.run(sql, params),
+      get: (sql, params) => first.get(sql, params),
+      all: (sql, params) => first.all(sql, params),
+      transaction: (fn) => {
+        if (!staged) {
+          staged = true
+          second.run('UPDATE "_katalyst_migrations" SET checksum = ? WHERE id = ?', [
             'other-accepted',
             '0001',
           ])
         }
-        return db.run(sql, params)
+        return first.transaction(fn)
       },
-      get: (sql, params) => db.get(sql, params),
-      all: (sql, params) => db.all(sql, params),
+      close: () => first.close(),
+    }
+    expect(migrate(late, adopted).applied).toEqual([])
+    expect(migrationStatus(second, adopted).every((s) => s.checksumOk)).toBe(true)
+    expect(
+      second.get<{ checksum: string }>('SELECT checksum FROM "_katalyst_migrations" WHERE id = ?', [
+        '0001',
+      ])?.checksum,
+    ).toBe(migrationChecksum(adopted[0] as (typeof adopted)[0]))
+    first.close()
+    second.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  // Atomicity (F-2): tampering the SECOND outdated row on another
+  // connection must roll back the first row's adoption too.
+  it('leaves every outdated row unmoved when adoption fails on a later row', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'katalyst-db-race-atomic-'))
+    const first = createSqliteDatabase(join(dir, 'app.db'))
+    const second = createSqliteDatabase(join(dir, 'app.db'))
+    migrate(first, fixtureMigrations)
+    const before = second.all<{ id: string; checksum: string }>(
+      'SELECT id, checksum FROM "_katalyst_migrations" ORDER BY id',
+    )
+    const adopted = fixtureMigrations.map((migration) => ({ ...migration, checksum: '1' }))
+    let staged = false
+    const late: Database = {
+      exec: (sql) => first.exec(sql),
+      run: (sql, params) => first.run(sql, params),
+      get: (sql, params) => first.get(sql, params),
+      all: (sql, params) => first.all(sql, params),
       transaction: (fn) => {
         if (!staged) {
           staged = true
-          db.run('UPDATE "_katalyst_migrations" SET checksum = ? WHERE id = ?', ['tampered', '0001'])
+          second.run('UPDATE "_katalyst_migrations" SET checksum = ? WHERE id = ?', [
+            'tampered',
+            '0002',
+          ])
         }
-        return db.transaction(fn)
+        return first.transaction(fn)
       },
-      close: () => db.close(),
+      close: () => first.close(),
     }
-    expect(() => migrate(hooked, adopted)).toThrow(MigrationChecksumError)
-    db.close()
+    expect(() => migrate(late, adopted)).toThrow(MigrationChecksumError)
+    const after = second.all<{ id: string; checksum: string }>(
+      'SELECT id, checksum FROM "_katalyst_migrations" ORDER BY id',
+    )
+    // 0001 was NOT half-adopted; only the external tamper on 0002 stands.
+    expect(after.find((r) => r.id === '0001')?.checksum).toBe(
+      before.find((r) => r.id === '0001')?.checksum,
+    )
+    expect(after.find((r) => r.id === '0002')?.checksum).toBe('tampered')
+    first.close()
+    second.close()
+    rmSync(dir, { recursive: true, force: true })
   })
 
   it('refuses duplicate ids and applied-but-missing migrations', () => {
