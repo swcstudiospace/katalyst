@@ -224,3 +224,33 @@ describe('close() honours its deadline (JOB-02)', () => {
     expect(Date.now() - startedAt).toBeLessThan(2000)
   })
 })
+
+describe('close() after its deadline', () => {
+  it('starts no further job once it has timed out', async () => {
+    const queue = createJobQueue()
+    let release: () => void = () => undefined
+    let entered: () => void = () => undefined
+    const started = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const seen: Array<string> = []
+    queue.register('slow', () => {
+      entered()
+      return new Promise<void>((resolve) => {
+        release = resolve
+      })
+    })
+    queue.register('next', () => {
+      seen.push('next')
+    })
+    await queue.enqueue('slow', {})
+    await queue.enqueue('next', {})
+    const draining = queue.drain()
+    await started
+    await queue.close({ timeoutMs: 20 })
+    release()
+    await draining
+    expect(seen).toEqual([])
+    expect(queue.stats()).toMatchObject({ due: 1, completed: 1 })
+  })
+})

@@ -645,3 +645,58 @@ describe('fix-forward: persistent regressions', () => {
     queue.dispose()
   })
 })
+
+describe('persistent schedules across processes and upgrades', () => {
+  it('two queues sharing a file register one schedule between them', async () => {
+    const path = tempDbPath()
+    let now = new Date('2026-12-14T10:00:30').getTime()
+    const clock = { now: () => now }
+    const first = createSqliteJobQueue(path, { clock })
+    const second = createSqliteJobQueue(path, { clock })
+    let runs = 0
+    for (const queue of [first, second]) {
+      queue.register('tick', () => {
+        runs += 1
+      })
+      queue.schedule('tick', '* * * * *', {})
+    }
+    now = new Date('2026-12-14T10:01:00').getTime()
+    await first.drain()
+    await second.drain()
+    expect(runs).toBe(1)
+    first.dispose()
+    second.dispose()
+  })
+
+  it('opens a file from before schedule keys and replaces its stale rows', async () => {
+    const path = tempDbPath()
+    const raw = new DatabaseSync(path)
+    raw.exec(`CREATE TABLE katalyst_schedules (
+      n INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+      expression TEXT NOT NULL, data TEXT NOT NULL,
+      options TEXT, next_at INTEGER NOT NULL)`)
+    const due = new Date('2026-12-14T10:01:00').getTime()
+    const insert = raw.prepare(
+      'INSERT INTO katalyst_schedules (name, expression, data, options, next_at) VALUES (?, ?, ?, ?, ?)',
+    )
+    insert.run('tick', '* * * * *', '{"v":"old"}', null, due)
+    insert.run('tick', '* * * * *', '{"v":"current"}', null, due)
+    insert.run('tick', '* * * * *', '{"v":"current"}', null, due)
+    raw.close()
+
+    let now = new Date('2026-12-14T10:01:30').getTime()
+    const queue = createSqliteJobQueue(path, { clock: { now: () => now } })
+    const seen: Array<string> = []
+    queue.register<{ v: string }>('tick', (data) => {
+      seen.push(data.v)
+    })
+    queue.schedule('tick', '* * * * *', { v: 'current' })
+    await queue.drain()
+    // The occurrence pending before the upgrade still fires, once.
+    expect(seen).toEqual(['current'])
+    now = new Date('2026-12-14T10:02:00').getTime()
+    await queue.drain()
+    expect(seen).toEqual(['current', 'current'])
+    queue.dispose()
+  })
+})

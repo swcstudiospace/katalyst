@@ -29,14 +29,24 @@ await queue.close()
 - **Retries** — attempt _n_ (1-based) waits `backoffMs · 2^(n−1)`;
   after `maxAttempts` (default 3) the job lands in
   `deadLetters()` with its error name/message recorded, and the
-  `onDeadLetter` hook fires.
-- **Graceful close** — stops timers and schedules, rejects new
-  enqueues (`queue_closed`), waits for the in-flight job and
-  drains due jobs, bounded by a real-time timeout (default 5s).
-  Not-yet-due jobs are left and visible in `stats()`.
+  `onDeadLetter` hook fires. `requeue(id)` moves a dead letter
+  back onto the queue, due now, with a fresh attempt budget.
+- **Graceful close** — stops the timer, rejects new enqueues and
+  schedule changes (`queue_closed`), waits for the in-flight job
+  and drains due jobs (including cron occurrences that are due),
+  bounded by a real-time timeout (default 5s). No job starts after
+  the timeout. Jobs left over are visible in `stats()` on the
+  embedded queue and stay in the file on the persistent one.
 - **Cron** — five fields, `*`, ranges, steps, lists; 0 and 7 are
   Sunday; the classic dom/dow OR rule; local-timezone matching.
-  `parseCron` / `nextCronTime` are exported for direct use.
+  `parseCron` / `nextCronTime` are exported for direct use. When
+  clocks fall back, a schedule with a fixed minute and hour runs
+  once; `*` minutes or hours run through both passes.
+- **Schedule identity** — each schedule has a queue-wide `key`,
+  by default the job name. Scheduling the same key replaces the
+  schedule, so a redeploy with a new expression or payload leaves
+  nothing stale behind; `unschedule(key)` removes it. Give each
+  schedule its own `key` when one job has several.
 
 External queue adapters (broker/hosted) implement the same
 `JobQueue` surface and run the shared contract in

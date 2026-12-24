@@ -49,6 +49,15 @@ export interface EnqueueOptions {
   backoffMs?: number
 }
 
+export interface ScheduleOptions extends EnqueueOptions {
+  /**
+   * Identity of the schedule, unique across the queue. Scheduling an existing
+   * key replaces that schedule. Default: the job name, so give each schedule
+   * its own key when one job has several.
+   */
+  key?: string
+}
+
 export interface DeadLetter {
   id: string
   name: string
@@ -116,13 +125,18 @@ export function validateEnqueueOptions(options: EnqueueOptions | undefined): voi
 export interface JobQueue {
   register<TData>(name: string, handler: JobHandler<TData>): void
   enqueue<TData>(name: string, data: TData, options?: EnqueueOptions): Promise<string>
-  /** Register a cron schedule that enqueues `name` with `data` at each matching minute. */
+  /**
+   * Register a cron schedule that enqueues `name` with `data` at each matching
+   * minute, replacing any schedule with the same key (see `ScheduleOptions`).
+   */
   schedule<TData>(
     name: string,
     expression: string | CronSchedule,
     data: TData,
-    options?: EnqueueOptions,
+    options?: ScheduleOptions,
   ): void
+  /** Remove the schedule with `key` (the job name unless one was given). Jobs it already enqueued stay. Returns whether one existed. */
+  unschedule(key: string): boolean
   /** Process every job that is due (per the queue clock), including retries whose backoff has elapsed and jobs enqueued by handlers, until none remain due. */
   drain(): Promise<void>
   /** Timer mode: pump on the poll interval with the queue clock. */
@@ -135,6 +149,12 @@ export interface JobQueue {
    */
   close(options?: { timeoutMs?: number }): Promise<void>
   deadLetters(): Array<DeadLetter>
+  /**
+   * Move a dead letter back onto the queue, due now, with the same id and a
+   * fresh attempt budget, in one atomic step. Resolves `false` when no dead
+   * letter has that id.
+   */
+  requeue(id: string): Promise<boolean>
   stats(): QueueStats
 }
 
@@ -167,8 +187,8 @@ const MAX_CRON_CATCHUP_REPLAY = 10
 class InProcessJobQueue implements JobQueue {
   readonly #handlers = new Map<string, JobHandler>()
   readonly #entries: Array<Entry> = []
-  readonly #schedules: Array<ScheduleEntry> = []
-  readonly #dead: Array<DeadLetter> = []
+  readonly #schedules = new Map<string, ScheduleEntry>()
+  readonly #dead: Array<{ letter: DeadLetter; backoffMs: number }> = []
   readonly #clock: Clock
   readonly #pollMs: number
   readonly #onDeadLetter: ((letter: DeadLetter) => void) | undefined
@@ -181,6 +201,8 @@ class InProcessJobQueue implements JobQueue {
   #pumping: Promise<void> | undefined
   #closed = false
   #closing = false
+  /** Real time after which the pump starts no further job: the `close()` deadline. */
+  #stopAt = Number.POSITIVE_INFINITY
 
   constructor(options: JobQueueOptions) {
     this.#clock = options.clock ?? systemClock
@@ -230,7 +252,7 @@ class InProcessJobQueue implements JobQueue {
     name: string,
     expression: string | CronSchedule,
     data: TData,
-    options?: EnqueueOptions,
+    options?: ScheduleOptions,
   ): void {
     if (this.#closed) {
       throw new JobError('queue_closed', 'The queue is closed')
@@ -240,35 +262,26 @@ class InProcessJobQueue implements JobQueue {
     }
     validateEnqueueOptions(options)
     const parsed = typeof expression === 'string' ? parseCron(expression) : expression
-    // Idempotent: re-registering the identical schedule (same name,
-    // expression, data and options — the restart path) is a no-op
-    // instead of accumulating a duplicate that double-fires.
-    const optionsKey = JSON.stringify(options ?? null)
-    let dataKey: string | undefined
-    try {
-      dataKey = JSON.stringify(data ?? null)
-    } catch {
-      dataKey = undefined
-    }
-    const duplicate = this.#schedules.some(
-      (entry) =>
-        entry.name === name &&
-        entry.schedule.expression === parsed.expression &&
-        JSON.stringify(entry.options ?? null) === optionsKey &&
-        (dataKey === undefined
-          ? entry.data === data
-          : JSON.stringify(entry.data ?? null) === dataKey),
-    )
-    if (duplicate) {
-      return
-    }
-    this.#schedules.push({
+    const key = options?.key ?? name
+    const previous = this.#schedules.get(key)
+    this.#schedules.set(key, {
       name,
       schedule: parsed,
       data,
       options,
-      nextAt: nextCronTime(parsed, new Date(this.#clock.now())).getTime(),
+      // An unchanged expression keeps its pending occurrence.
+      nextAt:
+        previous?.schedule.expression === parsed.expression
+          ? previous.nextAt
+          : nextCronTime(parsed, new Date(this.#clock.now())).getTime(),
     })
+  }
+
+  unschedule(key: string): boolean {
+    if (this.#closed) {
+      throw new JobError('queue_closed', 'The queue is closed')
+    }
+    return this.#schedules.delete(key)
   }
 
   async drain(): Promise<void> {
@@ -315,8 +328,11 @@ class InProcessJobQueue implements JobQueue {
     try {
       const timeoutMs = options?.timeoutMs ?? 5000
       const deadline = Date.now() + timeoutMs
+      this.#stopAt = deadline
       for (;;) {
         if (!(await settlesWithin(this.drain(), deadline - Date.now()))) {
+          // Timers can fire a moment early; nothing may start after this.
+          this.#stopAt = 0
           return
         }
         if (
@@ -336,7 +352,33 @@ class InProcessJobQueue implements JobQueue {
   }
 
   deadLetters(): Array<DeadLetter> {
-    return [...this.#dead]
+    return this.#dead.map(({ letter }) => letter)
+  }
+
+  requeue(id: string): Promise<boolean> {
+    if (this.#closed) {
+      return Promise.reject(new JobError('queue_closed', 'The queue is closed'))
+    }
+    const index = this.#dead.findIndex(({ letter }) => letter.id === id)
+    const held = this.#dead[index]
+    if (held === undefined) {
+      return Promise.resolve(false)
+    }
+    this.#dead.splice(index, 1)
+    const { letter, backoffMs } = held
+    this.#seq += 1
+    this.#entries.push({
+      id: letter.id,
+      name: letter.name,
+      data: letter.data,
+      attempts: 0,
+      maxAttempts: letter.attempts,
+      backoffMs,
+      runAt: this.#clock.now(),
+      seq: this.#seq,
+      enqueuedAt: letter.enqueuedAt,
+    })
+    return Promise.resolve(true)
   }
 
   stats(): QueueStats {
@@ -365,7 +407,7 @@ class InProcessJobQueue implements JobQueue {
       return
     }
     const now = this.#clock.now()
-    for (const entry of this.#schedules) {
+    for (const entry of this.#schedules.values()) {
       const fireAts: Array<number> = []
       let missed = 0
       while (entry.nextAt <= now) {
@@ -406,6 +448,9 @@ class InProcessJobQueue implements JobQueue {
   async #pump(): Promise<void> {
     let executions = 0
     for (;;) {
+      if (Date.now() >= this.#stopAt) {
+        return
+      }
       this.#fireSchedules()
       const now = this.#clock.now()
       const due = this.#entries
@@ -453,7 +498,7 @@ class InProcessJobQueue implements JobQueue {
           enqueuedAt: entry.enqueuedAt,
           failedAt: this.#clock.now(),
         }
-        this.#dead.push(letter)
+        this.#dead.push({ letter, backoffMs: entry.backoffMs })
         try {
           this.#onDeadLetter?.(letter)
         } catch {
