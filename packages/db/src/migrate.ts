@@ -14,7 +14,12 @@ import type { Database } from './index'
  * Each migration applies inside its own transaction, which
  * re-reads the ledger so that concurrent runners apply a step only
  * once, and `rollback` unwinds the most recent applied steps in
- * reverse.
+ * reverse. Apply-once across runners requires `transaction` to
+ * serialize writers (the SQLite adapter uses `BEGIN IMMEDIATE`);
+ * an adapter with deferred transactions can let two runners enter
+ * `up()`, in which case the ledger primary-key backstop below
+ * treats the colliding INSERT (after that transaction rolls back)
+ * as already-applied.
  */
 export interface Migration {
   /** Sortable identifier, e.g. '0001'. Unique within the list. */
@@ -107,6 +112,30 @@ function matchesLedger(migration: Migration, recorded: string): boolean {
   )
 }
 
+function errorText(error: unknown): string {
+  if (error instanceof Error) {
+    const code = (error as { code?: unknown }).code
+    return `${error.name} ${error.message} ${typeof code === 'string' || typeof code === 'number' ? code : ''}`
+  }
+  return String(error)
+}
+
+function isBusyError(error: unknown): boolean {
+  return /busy|locked/i.test(errorText(error))
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return /unique|primary key|duplicate key/i.test(errorText(error))
+}
+
+function busyMigrationError(error: unknown): MigrationError {
+  const detail = error instanceof Error ? error.message : String(error)
+  return new MigrationError(
+    'migration_busy',
+    `Database stayed locked by another writer past the busy timeout — retry the migration: ${detail}`,
+  )
+}
+
 function ensureLedger(db: Database): void {
   db.exec(
     `CREATE TABLE IF NOT EXISTS "${LEDGER}" (id TEXT PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL)`,
@@ -163,53 +192,76 @@ export function migrate(
     // Re-read and move the row inside one transaction, conditional on
     // the value just read, so a concurrent runner's move is never
     // clobbered and a failure here rolls the update back.
-    db.transaction(() => {
-      const row = db.get<LedgerRow>(
-        `SELECT checksum FROM "${LEDGER}" WHERE id = ?`,
-        [migration.id],
-      )
-      if (row === undefined || row.checksum === checksum) {
-        return
-      }
-      if (!matchesLedger(migration, row.checksum)) {
-        // A concurrent runner moved this row off the value this
-        // runner accepted. If it moved the row this runner had
-        // already accepted (recorded), the migration was adopted
-        // by that runner: do not clobber or fail on its value.
-        if (row.checksum !== recorded && matchesLedger(migration, recorded)) {
-          const moved = db.run(
-            `UPDATE "${LEDGER}" SET checksum = ? WHERE id = ? AND checksum = ?`,
-            [checksum, migration.id, recorded],
-          )
-          if (moved.changes === 0) {
-            // The row no longer holds `recorded`: re-validate the
-            // value actually present instead of assuming a
-            // concurrent runner adopted it. Only a row that now
-            // matches this migration may be left alone; anything
-            // else is a divergent/tampered checksum.
-            const current = db.get<LedgerRow>(
-              `SELECT checksum FROM "${LEDGER}" WHERE id = ?`,
-              [migration.id],
-            )
-            if (
-              current === undefined ||
-              current.checksum === checksum ||
-              matchesLedger(migration, current.checksum)
-            ) {
-              return
-            }
-            throw new MigrationChecksumError(migration.id)
-          }
+    try {
+      db.transaction(() => {
+        const row = db.get<LedgerRow>(
+          `SELECT checksum FROM "${LEDGER}" WHERE id = ?`,
+          [migration.id],
+        )
+        if (row === undefined || row.checksum === checksum) {
           return
         }
-        throw new MigrationChecksumError(migration.id)
+        if (!matchesLedger(migration, row.checksum)) {
+          // A concurrent runner moved this row off the value this
+          // runner accepted. If it moved the row this runner had
+          // already accepted (recorded), the migration was adopted
+          // by that runner: do not clobber or fail on its value.
+          if (row.checksum !== recorded && matchesLedger(migration, recorded)) {
+            const moved = db.run(
+              `UPDATE "${LEDGER}" SET checksum = ? WHERE id = ? AND checksum = ?`,
+              [checksum, migration.id, recorded],
+            )
+            if (moved.changes === 0) {
+              // The row no longer holds `recorded`: this runner has
+              // NOT adopted it unless the row now holds exactly this
+              // runner's checksum. A row moved to another merely
+              // acceptable value (source hash / acceptedChecksums) by
+              // a writer outside `migrate` must fail loudly here, not
+              // be reported as adopted by this migrate.
+              const current = db.get<LedgerRow>(
+                `SELECT checksum FROM "${LEDGER}" WHERE id = ?`,
+                [migration.id],
+              )
+              if (current?.checksum === checksum) {
+                return
+              }
+              throw new MigrationChecksumError(migration.id)
+            }
+            return
+          }
+          throw new MigrationChecksumError(migration.id)
+        }
+        const moved = db.run(`UPDATE "${LEDGER}" SET checksum = ? WHERE id = ? AND checksum = ?`, [
+          checksum,
+          migration.id,
+          row.checksum,
+        ])
+        if (moved.changes === 0) {
+          // Concurrently deleted or rewritten between SELECT and
+          // UPDATE: only a row now holding exactly `checksum` (a
+          // concurrent adopter) may be left alone.
+          const current = db.get<LedgerRow>(
+            `SELECT checksum FROM "${LEDGER}" WHERE id = ?`,
+            [migration.id],
+          )
+          if (current?.checksum === checksum) {
+            return
+          }
+          if (current === undefined) {
+            throw new MigrationError(
+              'migration_ledger_missing',
+              `Migration ${migration.id} ledger row disappeared during checksum adoption`,
+            )
+          }
+          throw new MigrationChecksumError(migration.id)
+        }
+      })
+    } catch (error) {
+      if (isBusyError(error)) {
+        throw busyMigrationError(error)
       }
-      db.run(`UPDATE "${LEDGER}" SET checksum = ? WHERE id = ? AND checksum = ?`, [
-        checksum,
-        migration.id,
-        row.checksum,
-      ])
-    })
+      throw error
+    }
   }
   const appliedIds = new Set(applied.map((row) => row.id))
   const pending = migrations
@@ -218,24 +270,51 @@ export function migrate(
   const now = options?.now ?? (() => new Date())
   const appliedNow: Array<string> = []
   for (const migration of pending) {
-    const ran = db.transaction(() => {
-      // Another runner may have applied it since the snapshot above.
-      const row = db.get<LedgerRow>(`SELECT checksum FROM "${LEDGER}" WHERE id = ?`, [migration.id])
-      if (row !== undefined) {
-        if (!matchesLedger(migration, row.checksum)) {
-          throw new MigrationChecksumError(migration.id)
+    let ran: boolean
+    try {
+      ran = db.transaction(() => {
+        // Another runner may have applied it since the snapshot above.
+        const row = db.get<LedgerRow>(`SELECT checksum FROM "${LEDGER}" WHERE id = ?`, [
+          migration.id,
+        ])
+        if (row !== undefined) {
+          if (!matchesLedger(migration, row.checksum)) {
+            throw new MigrationChecksumError(migration.id)
+          }
+          return false
         }
-        return false
+        migration.up(db)
+        db.run(`INSERT INTO "${LEDGER}" (id, name, checksum, applied_at) VALUES (?, ?, ?, ?)`, [
+          migration.id,
+          migration.name,
+          migrationChecksum(migration),
+          now().toISOString(),
+        ])
+        return true
+      })
+    } catch (error) {
+      if (isBusyError(error)) {
+        throw busyMigrationError(error)
       }
-      migration.up(db)
-      db.run(`INSERT INTO "${LEDGER}" (id, name, checksum, applied_at) VALUES (?, ?, ?, ?)`, [
-        migration.id,
-        migration.name,
-        migrationChecksum(migration),
-        now().toISOString(),
-      ])
-      return true
-    })
+      if (isUniqueViolation(error)) {
+        // A concurrent runner committed this ledger row between our
+        // SELECT and INSERT (possible when `transaction` does not
+        // serialize writers upfront). Our transaction has rolled
+        // back, so `up()` here did not take effect; if the row now
+        // present validates, this is a clean already-applied no-op
+        // instead of a raw primary-key driver error.
+        const row = db.get<LedgerRow>(`SELECT checksum FROM "${LEDGER}" WHERE id = ?`, [
+          migration.id,
+        ])
+        if (row !== undefined) {
+          if (!matchesLedger(migration, row.checksum)) {
+            throw new MigrationChecksumError(migration.id)
+          }
+          continue
+        }
+      }
+      throw error
+    }
     if (ran) {
       appliedNow.push(migration.id)
     }
@@ -264,8 +343,10 @@ export function rollback(
     if (!matchesLedger(migration, row.checksum)) {
       throw new MigrationChecksumError(row.id)
     }
-    const ran = db.transaction(() => {
-      // Another runner may have rolled it back (or rewritten its
+    let ran: boolean
+    try {
+      ran = db.transaction(() => {
+        // Another runner may have rolled it back (or rewritten its
       // checksum) since the snapshot above: re-read and re-validate
       // the row actually present, and only roll back while it is
       // still the newest applied row.
@@ -285,10 +366,14 @@ export function rollback(
       if (newest?.id !== row.id) {
         return false
       }
-      migration.down(db)
-      db.run(`DELETE FROM "${LEDGER}" WHERE id = ?`, [row.id])
-      return true
-    })
+        migration.down(db)
+        db.run(`DELETE FROM "${LEDGER}" WHERE id = ?`, [row.id])
+        return true
+      })
+    } catch (error) {
+      if (isBusyError(error)) throw busyMigrationError(error)
+      throw error
+    }
     if (ran) {
       rolledBack.push(row.id)
     }

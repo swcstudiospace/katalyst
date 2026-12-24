@@ -84,6 +84,11 @@ describe('migration failure shapes', () => {
     db.close()
   })
 
+  // NOTE (test-quality): this models a sequential after-snapshot
+  // interleaving (the other runner finishes before this runner's
+  // transaction begins), not simultaneous writers holding locks.
+  // True writer serialization comes from SQLite's BEGIN IMMEDIATE +
+  // busy_timeout in the adapter under test.
   it('applies each step once when another connection migrates after the snapshot', () => {
     const dir = mkdtempSync(join(tmpdir(), 'katalyst-db-race-'))
     const first = createSqliteDatabase(join(dir, 'app.db'))
@@ -141,6 +146,67 @@ describe('migration failure shapes', () => {
     first.close()
     second.close()
     rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('fails adoption when the conditional UPDATE affects 0 rows on the normal path', () => {
+    const db = createSqliteDatabase(':memory:')
+    migrate(db, fixtureMigrations)
+    const adopted = fixtureMigrations.map((migration) => ({ ...migration, checksum: '1' }))
+    let moved = false
+    const hooked: Database = {
+      exec: (sql) => db.exec(sql),
+      run: (sql, params) => {
+        if (!moved && sql.startsWith('UPDATE "_katalyst_migrations"') && params?.[1] === '0001') {
+          moved = true
+          db.run('UPDATE "_katalyst_migrations" SET checksum = ? WHERE id = ?', ['tampered', '0001'])
+        }
+        return db.run(sql, params)
+      },
+      get: (sql, params) => db.get(sql, params),
+      all: (sql, params) => db.all(sql, params),
+      transaction: (fn) => db.transaction(fn),
+      close: () => db.close(),
+    }
+    expect(() => migrate(hooked, adopted)).toThrow(MigrationChecksumError)
+    db.close()
+  })
+
+  it('fails adoption when a concurrent writer moves the row to another accepted value', () => {
+    const db = createSqliteDatabase(':memory:')
+    migrate(db, fixtureMigrations)
+    db.run('UPDATE "_katalyst_migrations" SET checksum = ? WHERE id = ?', ['old-accepted', '0001'])
+    const adopted = fixtureMigrations.map((migration) =>
+      migration.id === '0001'
+        ? { ...migration, checksum: '1', acceptedChecksums: ['old-accepted', 'other-accepted'] }
+        : { ...migration, checksum: '1' },
+    )
+    let staged = false
+    let moved = false
+    const hooked: Database = {
+      exec: (sql) => db.exec(sql),
+      run: (sql, params) => {
+        if (!moved && sql.startsWith('UPDATE "_katalyst_migrations"') && params?.[1] === '0001') {
+          moved = true
+          db.run('UPDATE "_katalyst_migrations" SET checksum = ? WHERE id = ?', [
+            'other-accepted',
+            '0001',
+          ])
+        }
+        return db.run(sql, params)
+      },
+      get: (sql, params) => db.get(sql, params),
+      all: (sql, params) => db.all(sql, params),
+      transaction: (fn) => {
+        if (!staged) {
+          staged = true
+          db.run('UPDATE "_katalyst_migrations" SET checksum = ? WHERE id = ?', ['tampered', '0001'])
+        }
+        return db.transaction(fn)
+      },
+      close: () => db.close(),
+    }
+    expect(() => migrate(hooked, adopted)).toThrow(MigrationChecksumError)
+    db.close()
   })
 
   it('refuses duplicate ids and applied-but-missing migrations', () => {

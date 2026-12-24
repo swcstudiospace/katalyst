@@ -425,7 +425,10 @@ impl InFlight {
     }
     fn dec(&self) {
         let mut count = self.count.lock().unwrap();
-        *count -= 1;
+        // Saturating: a guard dropped without a matching `inc` (e.g.
+        // spawn failure paths) must never underflow to u64::MAX and
+        // hang `wait_until_zero` forever.
+        *count = count.saturating_sub(1);
         if *count == 0 {
             self.drained.notify_all();
         }
@@ -478,10 +481,19 @@ fn dispatcher_loop(
         };
         let counters = Arc::clone(&counters);
         let cancel_all = Arc::clone(&cancel_all);
-        rayon_pool.spawn(move || {
-            let _guard = guard;
-            run_job(job, &counters, &cancel_all);
-        });
+        // `run_job` sends the result before returning; dropping the
+        // guard explicitly LAST (not via variable drop order) keeps
+        // the in-flight decrement after result delivery and after
+        // any future cleanup added above it. If `spawn` panics, the
+        // closure is dropped during unwind: the guard decrements
+        // (saturating) and `result_tx` drops, so the waiter gets
+        // `PoolError::Closed` instead of hanging.
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            rayon_pool.spawn(move || {
+                run_job(job, &counters, &cancel_all);
+                drop(guard);
+            });
+        }));
     }
     in_flight.wait_until_zero();
 }
@@ -535,6 +547,16 @@ mod tests {
         };
         drop(guard);
         assert_eq!(*in_flight.count.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn in_flight_dec_saturates_at_zero() {
+        // A decrement without a matching increment must not underflow
+        // to u64::MAX (which would hang wait_until_zero on shutdown).
+        let in_flight = InFlight::new();
+        in_flight.dec();
+        assert_eq!(*in_flight.count.lock().unwrap(), 0);
+        in_flight.wait_until_zero();
     }
 }
 

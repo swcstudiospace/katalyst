@@ -74,6 +74,8 @@ export class WorkerPoolCore implements Pool {
   #closed = false
   /** True only while `close(true)` drains; abort-closing never dispatches. */
   #draining = false
+  /** True once endpoints are being terminated; no dispatch afterwards. */
+  #terminated = false
   #nextId = 1
   #submitted = 0
   #completed = 0
@@ -174,6 +176,22 @@ export class WorkerPoolCore implements Pool {
     // Runs while drain-closing (`close(true)` waits for the queue to
     // empty) but never while abort-closing: queued jobs are cancelled
     // by `close(false)`, not handed to a terminating endpoint.
+    if (this.#terminated) {
+      return
+    }
+    if (this.#queue.length > 0 && this.#endpoints.length === 0) {
+      // Last endpoint gone while jobs were queued: reject them rather
+      // than leave promises unsettled (also unblocks close(true)).
+      const failure = new WorkerError('worker endpoint failed: no workers left')
+      const queued = this.#queue.splice(0)
+      for (const pending of queued) {
+        this.#settle(pending, () => {
+          this.#failed++
+          pending.reject(failure)
+        })
+      }
+      return
+    }
     if (this.#closed && !this.#draining) {
       return
     }
@@ -263,7 +281,9 @@ export class WorkerPoolCore implements Pool {
       return
     }
     this.#busy.delete(endpoint)
-    this.#idle.push(endpoint)
+    if (!this.#terminated && this.#endpoints.includes(endpoint)) {
+      this.#idle.push(endpoint)
+    }
     if (message.type === 'result') {
       const result = wireToResult(message.result)
       this.#settle(job, () => {
@@ -318,11 +338,17 @@ export class WorkerPoolCore implements Pool {
         await new Promise((resolve) => setTimeout(resolve, 1))
       }
     }
+    // Drain finished (or abort-cancelled): stop dispatching before
+    // terminating so a late completion callback cannot hand queued
+    // work to a terminating endpoint.
+    this.#draining = false
+    this.#terminated = true
     for (const endpoint of this.#endpoints) {
       endpoint.postMessage({ type: 'close' })
       endpoint.terminate()
     }
     this.#idle = []
+    this.#busy.clear()
   }
 }
 
