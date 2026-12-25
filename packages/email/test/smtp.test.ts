@@ -1,3 +1,4 @@
+import { createServer } from 'node:net'
 import { afterEach, describe, expect, it } from '@rstest/core'
 import { createMailer, createSmtpTransport, SmtpError } from '../src/index'
 import { createTlsMaterial, type SmtpDouble, startSmtpDouble } from './smtp-double'
@@ -257,5 +258,80 @@ describe('smtp transport security (MAIL-01)', () => {
         auth: { user: 'ada', pass: 'correct horse' },
       }),
     ).toThrow(/plaintext/)
+  })
+})
+
+describe('smtp message format', () => {
+  const deliver = async (body: { text?: string; html?: string }) => {
+    double = await startSmtpDouble()
+    const mailer = createMailer({
+      transport: createSmtpTransport({ host: '127.0.0.1', port: double.port }),
+      from: 'no-reply@katalyst.dev',
+    })
+    await mailer.send({ to: 'ada@example.com', subject: 'Format', ...body })
+    return double.received[0]?.data ?? ''
+  }
+
+  it('carries Date and Message-ID', async () => {
+    const data = await deliver({ text: 'hello' })
+    expect(data).toMatch(/^Date: \w{3}, \d{2} \w{3} \d{4} \d{2}:\d{2}:\d{2} \+0000\r$/m)
+    expect(data).toMatch(/^Message-ID: <[^@\s]+@katalyst\.dev>\r$/m)
+  })
+
+  it('sends non-ASCII and over-long bodies as base64 with bounded lines', async () => {
+    for (const text of ['Grüße — ✓', 'x'.repeat(2000)]) {
+      const data = await deliver({ text })
+      expect(data).toContain('Content-Transfer-Encoding: base64')
+      expect(data.split('\r\n').every((line) => line.length <= 998)).toBe(true)
+      const encoded = data.slice(data.indexOf('\r\n\r\n') + 4)
+      expect(Buffer.from(encoded, 'base64').toString('utf8')).toBe(text)
+      await double?.close()
+    }
+    double = undefined
+  })
+})
+
+describe('smtp sessions that cannot finish', () => {
+  const sendTo = async (
+    onConnection: Parameters<typeof createServer>[1],
+    options: { sessionTimeoutMs?: number },
+  ) => {
+    const server = createServer(onConnection)
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    const port = typeof address === 'object' && address !== null ? address.port : 0
+    try {
+      await createSmtpTransport({ host: '127.0.0.1', port, ...options }).send({
+        from: 'no-reply@katalyst.dev',
+        to: ['ada@example.com'],
+        subject: 'Hi',
+        text: 'x',
+        headers: {},
+      })
+    } finally {
+      server.close()
+    }
+  }
+
+  it('rejects when the server closes mid-dialogue', async () => {
+    await expect(
+      sendTo((socket) => {
+        socket.write('220 ready\r\n')
+        socket.once('data', () => socket.end())
+      }, {}),
+    ).rejects.toMatchObject({ name: 'SmtpError', message: /closed the connection/ })
+  })
+
+  it('rejects at the session deadline when replies only trickle', async () => {
+    await expect(
+      sendTo(
+        (socket) => {
+          const drip = setInterval(() => socket.write('220-still here\r\n'), 10)
+          socket.on('close', () => clearInterval(drip))
+          socket.on('error', () => undefined)
+        },
+        { sessionTimeoutMs: 100 },
+      ),
+    ).rejects.toMatchObject({ name: 'SmtpError', message: /session exceeded/ })
   })
 })

@@ -152,5 +152,51 @@ export function describeJobsContract(
       await Promise.all([draining, closing])
       expect(seen).toEqual(['slow', 'queued'])
     })
+
+    it('rescheduling a key replaces the schedule; unschedule() removes it', async () => {
+      const { queue, clock } = make()
+      const seen: Array<string> = []
+      queue.register('tick', (data: { v: string }) => {
+        seen.push(data.v)
+      })
+      queue.schedule('tick', '* * * * *', { v: 'old' })
+      queue.schedule('tick', '* * * * *', { v: 'new' })
+      queue.schedule('tick', '* * * * *', { v: 'other' }, { key: 'second' })
+      clock.advance(60_000)
+      await queue.drain()
+      expect(seen).toEqual(['new', 'other'])
+      expect(queue.unschedule('tick')).toBe(true)
+      expect(queue.unschedule('tick')).toBe(false)
+      clock.advance(60_000)
+      await queue.drain()
+      expect(seen).toEqual(['new', 'other', 'other'])
+    })
+
+    it('requeue() runs a dead letter again with a fresh attempt budget', async () => {
+      const { queue, clock } = make()
+      const attempts: Array<number> = []
+      let broken = true
+      queue.register('held', (_data: unknown, context) => {
+        attempts.push(context.attempt)
+        if (broken) {
+          throw new Error('dependency down')
+        }
+      })
+      const id = await queue.enqueue('held', { n: 1 }, { maxAttempts: 2, backoffMs: 50 })
+      await queue.drain()
+      clock.advance(50)
+      await queue.drain()
+      expect(queue.deadLetters()).toHaveLength(1)
+
+      expect(await queue.requeue(id)).toBe(true)
+      expect(await queue.requeue(id)).toBe(false)
+      expect(queue.stats()).toMatchObject({ due: 1, deadLettered: 0 })
+      await queue.drain()
+      broken = false
+      clock.advance(50)
+      await queue.drain()
+      expect(attempts).toEqual([1, 2, 1, 2])
+      expect(queue.stats()).toMatchObject({ completed: 1, deadLettered: 0 })
+    })
   })
 }

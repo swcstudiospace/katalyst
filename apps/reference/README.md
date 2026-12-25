@@ -26,9 +26,10 @@ DEMO_AUTH_EMAIL=demo@example.com DEMO_AUTH_PASSWORD=<redacted> pnpm --filter @sw
 
 The demo user exists only when both env vars are set — no
 baked-in credentials; without them the sign-in route answers 503.
-State lives in `.data/reference.db` and `.uploads/` (override
-with `REF_DB_PATH` / `REF_UPLOAD_DIR`); both are runtime data,
-gitignored.
+State lives in `.data/reference.db`, `.data/reference-jobs.db`
+(the job queue, kept beside the database) and `.uploads/`
+(override with `REF_DB_PATH` / `REF_UPLOAD_DIR`); all are runtime
+data, gitignored.
 
 ## Proof
 

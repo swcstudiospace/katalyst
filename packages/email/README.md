@@ -34,7 +34,11 @@ await mailer.send({ to: 'ada@example.com', subject: 'Hi', text: 'Direct send' })
   it) or `'tls'` (implicit TLS, port 465) verify the server
   certificate, `tlsOptions` passes `ca`/`servername`/`minVersion`
   to `node:tls`, and `auth: { user, pass }` sends SMTP AUTH (PLAIN,
-  else LOGIN). The default `security: 'none'` is the plain-relay
+  else LOGIN). Every message carries `Date` and `Message-ID`; a
+  body that is not ASCII with lines of at most 998 characters is
+  sent base64. `timeoutMs` bounds idle time (default 10s) and
+  `sessionTimeoutMs` the whole send (default 60s); a connection
+  closed mid-dialogue rejects. The default `security: 'none'` is the plain-relay
   shape for a trusted network, and refuses `auth` rather than send
   credentials in the clear. Not covered: OAuth2/XOAUTH2, retry on
   4xx replies, 8BITMIME negotiation.

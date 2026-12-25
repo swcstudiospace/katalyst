@@ -17,7 +17,7 @@ import {
   defineTemplate,
   type Mailer,
 } from '@swcstudio/email'
-import { createJobQueue, type JobQueue } from '@swcstudio/jobs'
+import { createSqliteJobQueue, type JobQueue } from '@swcstudio/jobs'
 import { createDiskStorage, type StorageAdapter } from '@swcstudio/storage'
 import { v } from '@swcstudio/validation'
 
@@ -26,7 +26,7 @@ import { v } from '@swcstudio/validation'
  * capability wired the way an app consumes it — auth over the
  * in-memory embedded stores, a SQLite file via @swcstudio/db with
  * its migration applied at boot, disk storage, the capture mailer,
- * an in-process job queue whose handler sends the notification
+ * a SQLite-backed job queue whose handler sends the notification
  * email, and a memory cache. Configuration is env-only; the demo
  * user exists only when DEMO_AUTH_EMAIL/DEMO_AUTH_PASSWORD are set.
  */
@@ -143,7 +143,10 @@ async function build(): Promise<Services> {
   const outbox = createCaptureTransport()
   const mailer = createMailer({ transport: outbox, from: 'no-reply@reference.katalyst.dev' })
 
-  const jobs = createJobQueue()
+  // Queued notifications survive a restart.
+  const jobs = createSqliteJobQueue(
+    dbPath === ':memory:' ? dbPath : join(dirname(dbPath), 'reference-jobs.db'),
+  )
   jobs.register('note-created', async (data: { to: string; body: string }) => {
     await mailer.sendTemplate(noteCreatedTemplate, data, { to: data.to })
   })

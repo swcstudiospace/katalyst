@@ -8,6 +8,7 @@ import type {
   JobQueue,
   JobQueueOptions,
   QueueStats,
+  ScheduleOptions,
 } from './index'
 import { settlesWithin, validateEnqueueOptions } from './index'
 
@@ -214,6 +215,15 @@ class SqliteJobQueue implements PersistentJobQueue {
     this.#db.exec(
       `INSERT OR IGNORE INTO katalyst_counters (name, value) VALUES ('seq', 0), ('counter', 0), ('completed', 0)`,
     )
+    // Columns added after the first release, for files created before them.
+    this.#transaction(() => {
+      this.#addColumn('katalyst_schedules', 'schedule_key', 'TEXT')
+      this.#addColumn('katalyst_dead_letters', 'backoff_ms', 'INTEGER')
+    })
+    // Rows written before keys existed hold NULL, which never collides.
+    this.#db.exec(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_schedules_key ON katalyst_schedules (schedule_key)',
+    )
     // Claim/stats scans filter and order by run_at; schedules scan
     // by next_at. Without indexes every pump tick is a full scan.
     this.#db.exec('CREATE INDEX IF NOT EXISTS idx_jobs_due ON katalyst_jobs (run_at, seq)')
@@ -223,6 +233,32 @@ class SqliteJobQueue implements PersistentJobQueue {
     this.#pollMs = options.pollMs ?? 250
     this.#onDeadLetter = options.onDeadLetter
     this.#onError = options.onError
+  }
+
+  /** Run `work` in one immediate (write-locked) transaction. */
+  #transaction<T>(work: () => T): T {
+    this.#db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = work()
+      this.#db.exec('COMMIT')
+      return result
+    } catch (error) {
+      try {
+        this.#db.exec('ROLLBACK')
+      } catch {
+        // No transaction was active (e.g. COMMIT already landed).
+      }
+      throw error
+    }
+  }
+
+  #addColumn(table: string, column: string, type: string): void {
+    const columns = this.#db.prepare(`PRAGMA table_info(${table})`).all() as Array<{
+      name: string
+    }>
+    if (!columns.some((existing) => existing.name === column)) {
+      this.#db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+    }
   }
 
   /** Prepared statements are cached and reused (F10). */
@@ -266,19 +302,7 @@ class SqliteJobQueue implements PersistentJobQueue {
     // Counter allocation + insert in one immediate transaction, so
     // two processes sharing the file cannot interleave id/seq
     // allocation with another process's insert.
-    this.#db.exec('BEGIN IMMEDIATE')
-    try {
-      const id = this.#insertJobRow(fields)
-      this.#db.exec('COMMIT')
-      return id
-    } catch (error) {
-      try {
-        this.#db.exec('ROLLBACK')
-      } catch {
-        // No transaction was active (e.g. COMMIT already landed).
-      }
-      throw error
-    }
+    return this.#transaction(() => this.#insertJobRow(fields))
   }
 
   /** Counter allocation + INSERT only; the caller must hold a transaction. */
@@ -356,7 +380,7 @@ class SqliteJobQueue implements PersistentJobQueue {
     name: string,
     expression: string | CronSchedule,
     data: TData,
-    options?: EnqueueOptions,
+    options?: ScheduleOptions,
   ): void {
     if (this.#closed) {
       throw new JobError('queue_closed', 'The queue is closed')
@@ -367,24 +391,48 @@ class SqliteJobQueue implements PersistentJobQueue {
     validateEnqueueOptions(options)
     const parsed = typeof expression === 'string' ? parseCron(expression) : expression
     const dataText = serialize(data, name)
-    // Idempotent: re-registering the identical schedule on restart
-    // must not accumulate a duplicate row that double-fires.
-    const optionsText = options === undefined ? null : JSON.stringify(options)
-    const existing = this.#prepare(
-      'SELECT COUNT(*) AS n FROM katalyst_schedules WHERE name = ? AND expression = ? AND data = ? AND options IS ?',
-    ).get(name, parsed.expression, dataText, optionsText) as { n: number }
-    if (Number(existing.n) > 0) {
-      return
+    const { key = name, ...enqueueOptions } = options ?? {}
+    const optionsText =
+      Object.keys(enqueueOptions).length === 0 ? null : JSON.stringify(enqueueOptions)
+    // Read and write under one lock, so processes sharing the file
+    // cannot both insert the same schedule.
+    this.#transaction(() => {
+      // The row for this key, else an identical one written before keys
+      // existed: an unchanged expression keeps its pending occurrence.
+      const keyed = this.#prepare(
+        'SELECT expression, next_at FROM katalyst_schedules WHERE schedule_key = ?',
+      ).get(key)
+      const unkeyed = this.#prepare(
+        'SELECT expression, next_at FROM katalyst_schedules WHERE schedule_key IS NULL AND name = ? AND expression = ? AND data = ? AND options IS ?',
+      ).get(name, parsed.expression, dataText, optionsText)
+      const previous = (keyed ?? unkeyed) as { expression: string; next_at: number } | undefined
+      // Unkeyed rows of this job are superseded by the keyed one.
+      this.#prepare('DELETE FROM katalyst_schedules WHERE schedule_key IS NULL AND name = ?').run(
+        name,
+      )
+      this.#prepare(
+        'INSERT INTO katalyst_schedules (schedule_key, name, expression, data, options, next_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (schedule_key) DO UPDATE SET name = excluded.name, expression = excluded.expression, data = excluded.data, options = excluded.options, next_at = excluded.next_at',
+      ).run(
+        key,
+        name,
+        parsed.expression,
+        dataText,
+        optionsText,
+        previous?.expression === parsed.expression
+          ? previous.next_at
+          : nextCronTime(parsed, new Date(this.#clock.now())).getTime(),
+      )
+    })
+  }
+
+  unschedule(key: string): boolean {
+    if (this.#closed) {
+      throw new JobError('queue_closed', 'The queue is closed')
     }
-    this.#prepare(
-      'INSERT INTO katalyst_schedules (name, expression, data, options, next_at) VALUES (?, ?, ?, ?, ?)',
-    ).run(
-      name,
-      parsed.expression,
-      dataText,
-      options === undefined ? null : JSON.stringify(options),
-      nextCronTime(parsed, new Date(this.#clock.now())).getTime(),
-    )
+    const removed = this.#prepare(
+      'DELETE FROM katalyst_schedules WHERE schedule_key = ? OR (schedule_key IS NULL AND name = ?)',
+    ).run(key, key)
+    return Number(removed.changes) > 0
   }
 
   async drain(): Promise<void> {
@@ -513,6 +561,46 @@ class SqliteJobQueue implements PersistentJobQueue {
       enqueuedAt: row.enqueued_at,
       failedAt: row.failed_at,
     }))
+  }
+
+  requeue(id: string): Promise<boolean> {
+    if (this.#closed) {
+      return Promise.reject(new JobError('queue_closed', 'The queue is closed'))
+    }
+    try {
+      // Delete and insert commit together: the job is always exactly one of
+      // dead-lettered or queued, even with another process requeueing it.
+      const moved = this.#transaction(() => {
+        const row = this.#prepare(
+          'DELETE FROM katalyst_dead_letters WHERE id = ? RETURNING name, data, attempts, backoff_ms, enqueued_at',
+        ).get(id) as
+          | {
+              name: string
+              data: string
+              attempts: number
+              backoff_ms: number | null
+              enqueued_at: number
+            }
+          | undefined
+        if (row === undefined) {
+          return false
+        }
+        this.#insertJobRow({
+          id,
+          name: row.name,
+          dataText: row.data,
+          attempts: 0,
+          maxAttempts: row.attempts,
+          backoffMs: row.backoff_ms ?? 1000,
+          runAt: this.#clock.now(),
+          enqueuedAt: row.enqueued_at,
+        })
+        return true
+      })
+      return Promise.resolve(moved)
+    } catch (error) {
+      return Promise.reject(error as Error)
+    }
   }
 
   stats(): QueueStats {
@@ -741,12 +829,13 @@ class SqliteJobQueue implements PersistentJobQueue {
       failedAt: this.#clock.now(),
     }
     this.#prepare(
-      'INSERT INTO katalyst_dead_letters (id, name, data, attempts, error_name, error_message, enqueued_at, failed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO katalyst_dead_letters (id, name, data, attempts, backoff_ms, error_name, error_message, enqueued_at, failed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ).run(
       letter.id,
       letter.name,
       row.data,
       letter.attempts,
+      row.backoff_ms,
       letter.error.name,
       letter.error.message,
       letter.enqueuedAt,

@@ -124,6 +124,20 @@ export function parseCron(expression: string): CronSchedule {
   }
 }
 
+const MINUTE_MS = 60_000
+
+/** True on the second pass through a wall-clock time the zone repeats. */
+function isRepeatedWallTime(date: Date): boolean {
+  const first = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+    date.getHours(),
+    date.getMinutes(),
+  )
+  return first.getTime() < date.getTime()
+}
+
 /**
  * The next minute boundary strictly after `from` at which the
  * schedule matches. Searches a full leap cycle (4 years + a day)
@@ -136,15 +150,20 @@ export function parseCron(expression: string): CronSchedule {
  */
 export function nextCronTime(expression: string | CronSchedule, from: Date): Date {
   const schedule = typeof expression === 'string' ? parseCron(expression) : expression
-  const cursor = new Date(from.getTime())
-  cursor.setSeconds(0, 0)
-  cursor.setMinutes(cursor.getMinutes() + 1)
-  const deadline = cursor.getTime() + (4 * 366 + 1) * 24 * 60 * 60 * 1000
-  while (cursor.getTime() <= deadline) {
-    if (schedule.matches(cursor)) {
-      return new Date(cursor.getTime())
+  // Step in epoch time: local setters resolve a repeated (DST fall-back)
+  // wall time to its first instant, which can lie before `from`.
+  const start = (Math.floor(from.getTime() / MINUTE_MS) + 1) * MINUTE_MS
+  const deadline = start + (4 * 366 + 1) * 24 * 60 * MINUTE_MS
+  // As in classic cron, a schedule with a fixed minute and hour runs once when
+  // the clock repeats; `*` minutes or hours run through both passes.
+  const [minute = '', hour = ''] = schedule.expression.trim().split(/\s+/)
+  const runsRepeats = minute.includes('*') || hour.includes('*')
+  const cursor = new Date(start)
+  for (let time = start; time <= deadline; time += MINUTE_MS) {
+    cursor.setTime(time)
+    if (schedule.matches(cursor) && (runsRepeats || !isRepeatedWallTime(cursor))) {
+      return cursor
     }
-    cursor.setMinutes(cursor.getMinutes() + 1)
   }
   throw new JobError(
     'no_next_time',

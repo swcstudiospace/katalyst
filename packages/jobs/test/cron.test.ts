@@ -90,3 +90,36 @@ describe('fix-forward: cron regressions', () => {
     expect(byDom.matches(new Date(2026, 1, 14, 0, 0))).toBe(false)
   })
 })
+
+describe('nextCronTime when clocks fall back', () => {
+  // America/New_York repeats 01:00-01:59 on 2026-11-01: EDT from 05:00Z, EST from 06:00Z.
+  const inNewYork = (run: () => void) => {
+    const previous = process.env.TZ
+    process.env.TZ = 'America/New_York'
+    try {
+      run()
+    } finally {
+      if (previous === undefined) {
+        delete process.env.TZ
+      } else {
+        process.env.TZ = previous
+      }
+    }
+  }
+
+  it('stays after `from` inside the repeated hour', () => {
+    inNewYork(() => {
+      expect(nextCronTime('* * * * *', new Date('2026-11-01T06:30:00Z'))).toEqual(
+        new Date('2026-11-01T06:31:00Z'),
+      )
+    })
+  })
+
+  it('runs a fixed-time schedule once', () => {
+    inNewYork(() => {
+      expect(nextCronTime('30 1 * * *', new Date('2026-11-01T05:30:00Z'))).toEqual(
+        new Date('2026-11-02T06:30:00Z'),
+      )
+    })
+  })
+})
