@@ -107,6 +107,21 @@ function matchesLedger(migration: Migration, recorded: string): boolean {
   )
 }
 
+/**
+ * Re-read one ledger row, inside a transaction: another runner may have
+ * changed it since the caller's snapshot. False when the row is gone.
+ */
+function isRecorded(db: Database, migration: Migration): boolean {
+  const row = db.get<LedgerRow>(`SELECT checksum FROM "${LEDGER}" WHERE id = ?`, [migration.id])
+  if (row === undefined) {
+    return false
+  }
+  if (!matchesLedger(migration, row.checksum)) {
+    throw new MigrationChecksumError(migration.id)
+  }
+  return true
+}
+
 function ensureLedger(db: Database): void {
   db.exec(
     `CREATE TABLE IF NOT EXISTS "${LEDGER}" (id TEXT PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL)`,
@@ -142,7 +157,7 @@ export function migrate(
 ): { applied: Array<string> } {
   const byId = indexMigrations(migrations)
   const applied = appliedRows(db)
-  const outdated: Array<[id: string, checksum: string]> = []
+  const outdated: Array<Migration> = []
   for (const row of applied) {
     const migration = byId.get(row.id)
     if (migration === undefined) {
@@ -154,13 +169,19 @@ export function migrate(
     if (!matchesLedger(migration, row.checksum)) {
       throw new MigrationChecksumError(row.id)
     }
-    const checksum = migrationChecksum(migration)
-    if (checksum !== row.checksum) {
-      outdated.push([row.id, checksum])
+    if (migrationChecksum(migration) !== row.checksum) {
+      outdated.push(migration)
     }
   }
-  for (const [id, checksum] of outdated) {
-    db.run(`UPDATE "${LEDGER}" SET checksum = ? WHERE id = ?`, [checksum, id])
+  for (const migration of outdated) {
+    db.transaction(() => {
+      if (isRecorded(db, migration)) {
+        db.run(`UPDATE "${LEDGER}" SET checksum = ? WHERE id = ?`, [
+          migrationChecksum(migration),
+          migration.id,
+        ])
+      }
+    })
   }
   const appliedIds = new Set(applied.map((row) => row.id))
   const pending = migrations
@@ -170,12 +191,7 @@ export function migrate(
   const appliedNow: Array<string> = []
   for (const migration of pending) {
     const ran = db.transaction(() => {
-      // Another runner may have applied it since the snapshot above.
-      const row = db.get<LedgerRow>(`SELECT checksum FROM "${LEDGER}" WHERE id = ?`, [migration.id])
-      if (row !== undefined) {
-        if (!matchesLedger(migration, row.checksum)) {
-          throw new MigrationChecksumError(migration.id)
-        }
+      if (isRecorded(db, migration)) {
         return false
       }
       migration.up(db)
@@ -216,8 +232,7 @@ export function rollback(
       throw new MigrationChecksumError(row.id)
     }
     const ran = db.transaction(() => {
-      // Another runner may have rolled it back since the snapshot above.
-      if (db.get(`SELECT id FROM "${LEDGER}" WHERE id = ?`, [row.id]) === undefined) {
+      if (!isRecorded(db, migration)) {
         return false
       }
       migration.down(db)

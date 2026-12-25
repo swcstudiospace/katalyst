@@ -5,9 +5,11 @@ import { describe, expect, it } from '@rstest/core'
 import {
   createSqliteDatabase,
   type Database,
+  type Migration,
   MigrationChecksumError,
   MigrationError,
   migrate,
+  migrationChecksum,
   migrationStatus,
   rollback,
 } from '../src/index'
@@ -35,6 +37,25 @@ describe('node:sqlite is loaded on open, not on import (DB-01)', () => {
     }
   })
 })
+
+/** `db`, with `action` run once just before its first transaction. */
+function beforeFirstTransaction(db: Database, action: () => void): Database {
+  let ran = false
+  return {
+    exec: (sql) => db.exec(sql),
+    run: (sql, params) => db.run(sql, params),
+    get: (sql, params) => db.get(sql, params),
+    all: (sql, params) => db.all(sql, params),
+    transaction: (fn) => {
+      if (!ran) {
+        ran = true
+        action()
+      }
+      return db.transaction(fn)
+    },
+    close: () => db.close(),
+  }
+}
 
 describe('migration failure shapes', () => {
   it('refuses to re-run an applied migration whose source changed', () => {
@@ -88,25 +109,38 @@ describe('migration failure shapes', () => {
     const dir = mkdtempSync(join(tmpdir(), 'katalyst-db-race-'))
     const first = createSqliteDatabase(join(dir, 'app.db'))
     const second = createSqliteDatabase(join(dir, 'app.db'))
-    let raced = false
-    const late: Database = {
-      exec: (sql) => first.exec(sql),
-      run: (sql, params) => first.run(sql, params),
-      get: (sql, params) => first.get(sql, params),
-      all: (sql, params) => first.all(sql, params),
-      transaction: (fn) => {
-        if (!raced) {
-          raced = true
-          migrate(second, fixtureMigrations)
-        }
-        return first.transaction(fn)
-      },
-      close: () => first.close(),
-    }
+    const late = beforeFirstTransaction(first, () => {
+      migrate(second, fixtureMigrations)
+    })
     expect(migrate(late, fixtureMigrations).applied).toEqual([])
     first.close()
     second.close()
     rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('leaves a ledger row another runner changed after the snapshot', () => {
+    const db = createSqliteDatabase(':memory:')
+    migrate(db, fixtureMigrations)
+    const change = (id: string) => () => {
+      db.run('UPDATE "_katalyst_migrations" SET checksum = ? WHERE id = ?', ['other', id])
+    }
+    expect(() => rollback(beforeFirstTransaction(db, change('0003')), fixtureMigrations)).toThrow(
+      MigrationChecksumError,
+    )
+    expect(migrationStatus(db, fixtureMigrations).every((status) => status.applied)).toBe(true)
+
+    db.run('UPDATE "_katalyst_migrations" SET checksum = ? WHERE id = ?', [
+      migrationChecksum(fixtureMigrations[2] as Migration),
+      '0003',
+    ])
+    const adopted = fixtureMigrations.map((migration) => ({ ...migration, checksum: '1' }))
+    expect(() => migrate(beforeFirstTransaction(db, change('0001')), adopted)).toThrow(
+      MigrationChecksumError,
+    )
+    expect(db.get('SELECT checksum FROM "_katalyst_migrations" WHERE id = ?', ['0001'])).toEqual({
+      checksum: 'other',
+    })
+    db.close()
   })
 
   it('refuses duplicate ids and applied-but-missing migrations', () => {
