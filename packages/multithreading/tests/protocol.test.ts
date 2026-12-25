@@ -9,6 +9,7 @@ import {
   QueueFullError,
   runFallbackKernel,
   UnknownKernelError,
+  WorkerError,
   WorkerPoolCore,
 } from '../src/browser'
 
@@ -169,6 +170,35 @@ describe('WorkerPoolCore over fake endpoints (protocol in Node, no browser)', ()
     })) as Int32Array
     expect([...out]).toEqual([4, -4])
     await pool.close()
+  })
+
+  it('rejects new jobs once every worker has failed', async () => {
+    let fail: (error: unknown) => void = () => {}
+    const pool = new WorkerPoolCore([
+      {
+        postMessage: () => {},
+        setMessageHandler: () => {},
+        setErrorHandler: (handler) => {
+          fail = handler
+        },
+        terminate: () => {},
+      },
+    ])
+    fail(new Error('worker failed to load'))
+    await expect(pool.run('map.square', new Float64Array([2]))).rejects.toBeInstanceOf(WorkerError)
+    await pool.close()
+  })
+
+  it('close(true) runs the queued jobs before terminating', async () => {
+    const { executor, release } = gatedExecutor()
+    const pool = new WorkerPoolCore([new FakeEndpoint(executor)])
+    const first = pool.run('map.square', new Float64Array([2]))
+    const second = pool.run('map.square', new Float64Array([3]))
+    const closed = pool.close(true)
+    release()
+    await closed
+    expect([...((await first) as Float64Array)]).toEqual([4])
+    expect([...((await second) as Float64Array)]).toEqual([9])
   })
 
   it('close terminates endpoints and later runs reject ClosedError', async () => {

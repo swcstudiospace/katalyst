@@ -289,6 +289,25 @@ fn shutdown_cancel_completes_queued_jobs_as_cancelled() {
 }
 
 #[test]
+fn shutdown_returns_only_after_in_flight_jobs_finish() {
+    let pool = test_pool(2, 16);
+    let handle = pool
+        .submit(
+            "test.sleep",
+            1,
+            f64_data(&[1.0]),
+            KernelParams::One(200.0),
+            None,
+        )
+        .unwrap();
+    pool.shutdown(true);
+    let stats = pool.stats();
+    assert_eq!(stats.completed, 1);
+    assert_eq!(stats.active, 0);
+    handle.wait().unwrap();
+}
+
+#[test]
 fn stats_are_measured_not_hardcoded() {
     let pool = test_pool(2, 16);
     let s0 = pool.stats();

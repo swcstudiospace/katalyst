@@ -22,8 +22,9 @@
 //!   panic becomes [`PoolError::Panicked`] and the pool keeps serving.
 //! - **Shutdown:** [`Pool::shutdown`] with `drain = true` runs the
 //!   queue to completion; with `drain = false` it cancels queued and
-//!   running work (via the pool-wide token) and joins. No detached
-//!   threads: the dispatcher is joined and the rayon pool is dropped.
+//!   running work (via the pool-wide token). Both return only once no
+//!   job is running: the dispatcher reclaims every worker token before
+//!   it exits, and is joined.
 //! - **Stats are measured, never hardcoded:** counters are atomics
 //!   incremented by the actual job lifecycle; queue depth is the real
 //!   channel length; active is the number of jobs executing now.
@@ -364,7 +365,8 @@ impl Pool {
         self.closed.load(Ordering::SeqCst)
     }
 
-    /// Shut the pool down and join its threads.
+    /// Shut the pool down and wait for its jobs. Must not be called
+    /// from inside one of this pool's own jobs.
     ///
     /// `drain = true`: queued jobs run to completion.
     /// `drain = false`: queued jobs complete as cancelled and running
@@ -383,7 +385,7 @@ impl Pool {
         if let Some(handle) = self.dispatcher.lock().unwrap().take() {
             let _ = handle.join();
         }
-        // Dropping the rayon pool waits for in-flight jobs to finish.
+        // Signals the workers to exit; the dispatcher already waited for their jobs.
         let _ = self.rayon.lock().unwrap().take();
     }
 }
@@ -414,6 +416,10 @@ fn dispatcher_loop(
             run_job(job, &counters, &cancel_all);
             let _ = token_tx.try_send(());
         });
+    }
+    // Each running job holds one token, so owning all of them means none is left.
+    for _ in 0..token_rx.capacity().unwrap_or(0) {
+        let _ = token_rx.recv();
     }
 }
 

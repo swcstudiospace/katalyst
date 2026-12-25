@@ -49,10 +49,20 @@ typed.select(users).where(eq(users.c.email, 'ada@example.com')).get()
 ## Migrations
 
 Migrations are code with sortable ids; applied steps are recorded
-with a SHA-256 checksum of their source. `migrate` applies pending
-steps in order, each in a transaction, and refuses — loudly — to
-run against a database whose applied migration was edited or is
-missing from the list. `rollback` unwinds the newest steps.
+with a SHA-256 checksum. `migrate` applies pending steps in order,
+each in a transaction, and refuses — loudly — to run against a
+database whose applied migration was edited or is missing from the
+list. Processes booting together apply each step once. `rollback`
+unwinds the newest steps.
+
+Give each migration a `checksum` (its SQL text, or a revision you
+bump). Without one the checksum hashes the source of `up`/`down`,
+which a bundler, minifier or compiler upgrade can change. To adopt
+it on an existing database, add `checksum` without changing the
+build output: `migrate` moves matching ledger rows to the new value.
+If the output has already changed, list the value stored in
+`_katalyst_migrations` in `acceptedChecksums`. After rows have moved,
+earlier builds without `checksum` report a mismatch.
 
 ```ts
 import { migrate, rollback } from '@swcstudio/db'
