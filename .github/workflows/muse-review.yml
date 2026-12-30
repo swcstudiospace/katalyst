@@ -73,7 +73,7 @@ jobs:
       # through the five-bot hierarchy", merged to ultrathink main 2026-12-19) and
       # was identical to ultrathink main at the time of this bump. It is the same
       # edit in every caller repo.
-      REVIEWER_REF: "d88edb35086d20a50f5220ab277cd56d753d76ef"
+      REVIEWER_REF: "aa65293ccc1069cd371b7158a594ee31d0d3ed46"
       # Five-bot review hierarchy driver (ultrathink PRs #499+#500 introduced the
       # hierarchy; #556 added the Claude and DeepSeek legs): Muse > Claude >
       # DeepSeek > Qwen > OpenRouter, falling through on any transport failure.
